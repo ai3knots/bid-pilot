@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { PricingError, computeBidPrice, resolvePeriod, type FixedPriceRule, type ProjectBudget } from "../../src/modules/pricing/index.js";
+import { seededRng } from "../../src/shared/domain/random.js";
+
+const usd = (min: number, max: number, type: "fixed" | "hourly" = "fixed"): ProjectBudget => ({ type, min, max, exchangeRate: 1 });
+const zero = () => 0;
+const nearOne = () => 0.999999999;
+
+describe("computeBidPrice: PRD acceptance examples (budget 250 to 750 USD)", () => {
+  it("100/100 gives the average, 500", () => {
+    expect(computeBidPrice(usd(250, 750), { lowerPct: 100, higherPct: 100 }, []).amount).toBe(500);
+  });
+
+  it("70/90 stays between 350 and 450 (cheap)", () => {
+    const s = { lowerPct: 70, higherPct: 90 };
+    expect(computeBidPrice(usd(250, 750), s, [], undefined, zero).amount).toBe(350);
+    expect(computeBidPrice(usd(250, 750), s, [], undefined, () => 0.5).amount).toBe(400);
+    expect(computeBidPrice(usd(250, 750), s, [], undefined, nearOne).amount).toBeCloseTo(450, 1);
+  });
+
+  it("110/130 stays between 550 and 650 (expensive) and 70/130 between 350 and 650 (random)", () => {
+    expect(computeBidPrice(usd(250, 750), { lowerPct: 110, higherPct: 130 }, [], { minimum: 0, maximum: 10_000 }, zero).amount).toBe(550);
+    expect(computeBidPrice(usd(250, 750), { lowerPct: 70, higherPct: 130 }, [], { minimum: 0, maximum: 10_000 }, zero).amount).toBe(350);
+    expect(computeBidPrice(usd(250, 750), { lowerPct: 70, higherPct: 130 }, [], { minimum: 0, maximum: 10_000 }, nearOne).amount).toBeCloseTo(650, 1);
+  });
+
+  it("any random draw lands inside the configured band (500 seeds)", () => {
+    const s = { lowerPct: 70, higherPct: 90 };
+    for (let seed = 1; seed <= 500; seed++) {
+      const { amount } = computeBidPrice(usd(250, 750), s, [], undefined, seededRng(seed));
+      expect(amount).toBeGreaterThanOrEqual(350);
+      expect(amount).toBeLessThanOrEqual(450);
+    }
+  });
+});
+
+describe("computeBidPrice: fixed price rules", () => {
+  const rules: FixedPriceRule[] = [
+    { projectType: "fixed", budgetMinUsd: 250, budgetMaxUsd: 750, priceUsd: 600 },
+    { projectType: "fixed", budgetMinUsd: 0, budgetMaxUsd: 10_000, priceUsd: 180 },
+    { projectType: "hourly", budgetMinUsd: 10, budgetMaxUsd: 30, priceUsd: 25 },
+  ];
+  const s = { lowerPct: 70, higherPct: 90 };
+
+  it("a fixed price wins over the formula", () => {
+    const r = computeBidPrice(usd(250, 750), s, rules);
+    expect(r).toMatchObject({ amount: 600, source: "fixed_rule", clamped: false });
+  });
+
+  it("the narrowest matching rule wins", () => {
+    expect(computeBidPrice(usd(300, 700), s, rules).amount).toBe(600);
+    expect(computeBidPrice(usd(100, 200), s, rules).amount).toBe(180);
+  });
+
+  it("a fixed price outside the allowed bid range is clamped into it", () => {
+    const r = computeBidPrice(usd(100, 150), s, rules);
+    expect(r).toMatchObject({ amount: 150, source: "fixed_rule", clamped: true });
+  });
+
+  it("rules only apply to their own project type", () => {
+    expect(computeBidPrice(usd(10, 30, "hourly"), s, rules).amount).toBe(25);
+    expect(computeBidPrice(usd(10, 30, "fixed"), s, rules.slice(0, 1)).source).toBe("formula");
+  });
+
+  it("falls back to the formula when no rule contains the project's budget", () => {
+    expect(computeBidPrice(usd(250, 20_000), { lowerPct: 100, higherPct: 100 }, rules).source).toBe("formula");
+  });
+});
+
+describe("computeBidPrice: currency and bounds", () => {
+  it("works in the project's currency (EUR at 1.08 USD)", () => {
+    const eur: ProjectBudget = { type: "fixed", min: 100, max: 300, exchangeRate: 1.08 };
+    const r = computeBidPrice(eur, { lowerPct: 100, higherPct: 100 }, []);
+    expect(r.amount).toBe(200); // the midpoint, in EUR
+    expect(r.amountUsd).toBe(216);
+  });
+
+  it("converts a fixed USD price back to the project's currency", () => {
+    const inr: ProjectBudget = { type: "fixed", min: 5000, max: 25_000, exchangeRate: 0.012 };
+    const r = computeBidPrice(inr, { lowerPct: 100, higherPct: 100 }, [{ projectType: "fixed", budgetMinUsd: 0, budgetMaxUsd: 1000, priceUsd: 120 }]);
+    expect(r.amount).toBe(10_000);
+  });
+
+  it("clamps into the allowed bid range and says so (FR-105)", () => {
+    const high = computeBidPrice(usd(250, 750), { lowerPct: 200, higherPct: 200 }, [], { minimum: 250, maximum: 750 });
+    expect(high).toMatchObject({ amount: 750, clamped: true });
+    const low = computeBidPrice(usd(250, 750), { lowerPct: 10, higherPct: 10 }, [], { minimum: 250, maximum: 750 });
+    expect(low).toMatchObject({ amount: 250, clamped: true });
+  });
+
+  it("never leaves the allowed range, whatever the settings (500 seeds)", () => {
+    for (let seed = 1; seed <= 500; seed++) {
+      const rng = seededRng(seed);
+      const lower = 1 + Math.floor(rng() * 400);
+      const higher = lower + Math.floor(rng() * 600);
+      const budget: ProjectBudget = { type: "fixed", min: 50 + Math.floor(rng() * 500), max: 600 + Math.floor(rng() * 5000), exchangeRate: 0.5 + rng() * 2 };
+      const bounds = { minimum: budget.min, maximum: budget.max };
+      const { amount } = computeBidPrice(budget, { lowerPct: lower, higherPct: higher }, [], bounds, rng);
+      expect(amount).toBeGreaterThanOrEqual(bounds.minimum);
+      expect(amount).toBeLessThanOrEqual(bounds.maximum);
+    }
+  });
+
+  it("defaults the allowed range to the project's own budget range", () => {
+    expect(computeBidPrice(usd(250, 750), { lowerPct: 500, higherPct: 500 }, []).amount).toBe(750);
+  });
+
+  it("rounds to two decimals", () => {
+    const r = computeBidPrice({ type: "fixed", min: 10, max: 11, exchangeRate: 1 }, { lowerPct: 100, higherPct: 100 }, []);
+    expect(r.amount).toBe(10.5);
+    expect(computeBidPrice({ type: "fixed", min: 1, max: 2, exchangeRate: 1 }, { lowerPct: 33, higherPct: 33 }, [], { minimum: 0, maximum: 5 }).amount).toBe(0.5);
+  });
+
+  it("rejects unusable input instead of producing a bad bid", () => {
+    expect(() => computeBidPrice({ type: "fixed", min: 1, max: 2, exchangeRate: 0 }, { lowerPct: 100, higherPct: 100 }, [])).toThrow(PricingError);
+    expect(() => computeBidPrice({ type: "fixed", min: 5, max: 2, exchangeRate: 1 }, { lowerPct: 100, higherPct: 100 }, [])).toThrow(PricingError);
+    expect(() => computeBidPrice(usd(1, 2), { lowerPct: 100, higherPct: 100 }, [], { minimum: 9, maximum: 1 })).toThrow(PricingError);
+  });
+});
+
+describe("resolvePeriod", () => {
+  const rules = [
+    { lowerPriceUsd: 0, higherPriceUsd: 100, days: 3 },
+    { lowerPriceUsd: 101, higherPriceUsd: 500, days: 7 },
+    { lowerPriceUsd: 0, higherPriceUsd: 1000, days: 14 },
+  ];
+
+  it("picks the narrowest matching row", () => {
+    expect(resolvePeriod(50, rules, 5)).toEqual({ days: 3, source: "rule" });
+    expect(resolvePeriod(300, rules, 5)).toEqual({ days: 7, source: "rule" });
+    expect(resolvePeriod(800, rules, 5)).toEqual({ days: 14, source: "rule" });
+  });
+
+  it("includes both ends of a range", () => {
+    expect(resolvePeriod(100, rules, 5).days).toBe(3);
+    expect(resolvePeriod(500, rules, 5).days).toBe(7);
+  });
+
+  it("uses the default period when the price matches no range (PRD acceptance)", () => {
+    expect(resolvePeriod(5000, rules, 5)).toEqual({ days: 5, source: "default" });
+    expect(resolvePeriod(10, [], 9)).toEqual({ days: 9, source: "default" });
+  });
+});

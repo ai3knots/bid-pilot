@@ -1,0 +1,97 @@
+# Production override. Use with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# POSTGRES_PASSWORD and TOKEN_ENC_KEY must be set in the environment: there are deliberately no defaults.
+x-prod-env: &prod-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgres://bidpilot:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bidpilot
+  REDIS_URL: redis://redis:6379
+  BIDS_LIVE: ${BIDS_LIVE:-false}
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+
+  redis:
+    ports: !reset []
+
+  migrate:
+    build:
+      target: runtime
+    command: ["node", "dist/entrypoints/migrate.js"]
+    environment: *prod-env
+    volumes: !reset []
+
+  worker-ingest:
+    build:
+      target: runtime
+    command: ["node", "dist/entrypoints/worker-ingest.js"]
+    env_file: !reset []
+    environment:
+      <<: *prod-env
+      TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?set TOKEN_ENC_KEY (32 random bytes, base64)}
+      TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
+    volumes: !reset []
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  worker-bid:
+    build:
+      target: runtime
+    command: ["node", "dist/entrypoints/worker-bid.js"]
+    env_file: !reset []
+    environment:
+      <<: *prod-env # BIDS_LIVE comes from here: false unless the operator sets it to exactly "true"
+      TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?set TOKEN_ENC_KEY (32 random bytes, base64)}
+      TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
+      BID_MAX_SIMILARITY: ${BID_MAX_SIMILARITY:-0.85}
+    volumes: !reset []
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  worker-ops:
+    build:
+      target: runtime
+    command: ["node", "dist/entrypoints/worker-ops.js"]
+    env_file: !reset []
+    environment:
+      <<: *prod-env
+      TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?set TOKEN_ENC_KEY (32 random bytes, base64)}
+      TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
+    volumes: !reset []
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 192M
+
+  api:
+    build:
+      target: runtime
+    command: ["node", "dist/entrypoints/api.js"]
+    env_file: !reset []
+    environment:
+      <<: *prod-env
+      PORT: "3000"
+      TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?set TOKEN_ENC_KEY (32 random bytes, base64)}
+      TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+    volumes: !reset []
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M

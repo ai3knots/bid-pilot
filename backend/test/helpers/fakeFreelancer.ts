@@ -1,0 +1,81 @@
+import { FlnError, type FreelancerReader, type ReaderFactory } from "../../src/infra/freelancer/reader.js";
+
+export interface FakeProfile {
+  id: number;
+  jobs: { id: number; name: string }[];
+}
+
+interface Call {
+  token: string;
+  path: string;
+  params: Record<string, unknown> | undefined;
+}
+
+/**
+ * A stand-in for Freelancer's read API, keyed by token. It answers with raw JSON in the shapes verified against the live
+ * service, so the application's real parsing code runs. Unknown or revoked tokens get a 401, like the real service.
+ * Every call is recorded, so tests can assert what was asked, how often, and with which token.
+ */
+export class FakeFreelancer {
+  readonly profiles = new Map<string, FakeProfile>();
+  readonly calls: Call[] = [];
+  /** Tokens that start answering 401 (an expired or revoked token). */
+  readonly revoked = new Set<string>();
+
+  /** Raw search results, newest first, as the API would return them. */
+  searchResults: unknown[] = [];
+  /** Raw details by Freelancer project id. A project with no entry is simply not returned. */
+  readonly details = new Map<number, unknown>();
+  readonly bidInfo = new Map<number, unknown>();
+  /** Number of upcoming details calls to fail with a 500 (a transient upstream error). */
+  failDetailsTimes = 0;
+
+  addToken(token: string, profile: FakeProfile): void {
+    this.profiles.set(token, profile);
+  }
+
+  callsTo(path: RegExp): Call[] {
+    return this.calls.filter((c) => path.test(c.path));
+  }
+
+  reset(): void {
+    this.calls.length = 0;
+  }
+
+  readonly factory: ReaderFactory = (token) => {
+    const reader: FreelancerReader = {
+      get: (path, params) => {
+        const p = params as Record<string, unknown> | undefined;
+        this.calls.push({ token, path, params: p });
+        const profile = this.profiles.get(token);
+        if (!profile || this.revoked.has(token)) {
+          return Promise.reject(new FlnError("HTTP 401 RestExceptionCodes.NOT_AUTHENTICATED", { status: 401, errorCode: "RestExceptionCodes.NOT_AUTHENTICATED", fatal: true }));
+        }
+        const ok = (body: unknown) => Promise.resolve({ status: 200, body: body as never, rateLimit: { limit: null, remaining: 199 }, ms: 1 });
+
+        if (path === "/api/users/0.1/self/") {
+          // Mirrors the real API: skills only appear with the explicit `jobs` projection, and the response also
+          // carries personal data that the application must not store.
+          const jobs = p?.["jobs"] === true ? profile.jobs : null;
+          return ok({ status: "success", result: { id: profile.id, username: "personal-username-must-not-be-stored", email: "private@example.com", jobs } });
+        }
+        if (path === "/api/projects/0.1/projects/active/") return ok({ status: "success", result: { projects: this.searchResults } });
+        if (path === "/api/projects/0.1/projects/") {
+          if (this.failDetailsTimes > 0) {
+            this.failDetailsTimes--;
+            return Promise.reject(new FlnError("HTTP 500", { status: 500, retryable: true }));
+          }
+          const ids = (p?.["projects"] as number[] | undefined) ?? [];
+          return ok({ status: "success", result: { projects: ids.flatMap((id) => (this.details.has(id) ? [this.details.get(id)] : [])) } });
+        }
+        const bid = /\/projects\/0\.1\/projects\/(\d+)\/bidinfo\/$/.exec(path);
+        if (bid) {
+          const info = this.bidInfo.get(Number(bid[1]));
+          return info ? ok({ status: "success", result: info }) : Promise.reject(new FlnError("HTTP 404", { status: 404 }));
+        }
+        return Promise.reject(new FlnError("HTTP 404", { status: 404 }));
+      },
+    };
+    return reader;
+  };
+}

@@ -1,0 +1,77 @@
+import { sql } from "drizzle-orm";
+import { bigint, boolean, check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { timestamps } from "../../infra/db/columns.js";
+import { freelancerAccounts } from "../accounts/accounts.schema.js";
+import { projects } from "../projects/projects.schema.js";
+
+/**
+ * Every bid BidPilot places or simulates. One bid per account and project (ADR-05), enforced by the database, so a
+ * retry, a redelivered job or a manual-plus-auto race cannot bid twice. This is history (My Projects), so it must
+ * outlive the short project retention: the project link is set to null when the project row is purged, and what
+ * My Projects shows is copied here when the bid is made (PRD FR-150, FR-152).
+ */
+export const bids = pgTable(
+  "bids",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    accountId: bigint("account_id", { mode: "number" })
+      .notNull()
+      .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
+    projectId: bigint("project_id", { mode: "number" }).references(() => projects.id, { onDelete: "set null" }),
+    freelancerProjectId: bigint("freelancer_project_id", { mode: "number" }).notNull(),
+    /** The project as it was when we bid. */
+    projectTitle: text("project_title").notNull(),
+    projectPostedAt: timestamp("project_posted_at", { withTimezone: true }).notNull(),
+    currencyCode: text("currency_code").notNull(),
+    budgetMin: numeric("budget_min", { precision: 14, scale: 2 }),
+    budgetMax: numeric("budget_max", { precision: 14, scale: 2 }),
+    /** Average bid and bid count at the moment we bid (Freelancer does not keep these for us). */
+    avgBidAtBid: numeric("avg_bid_at_bid", { precision: 14, scale: 2 }),
+    bidCountAtBid: integer("bid_count_at_bid"),
+    /** The bid's origin. Freelancer's own bid object has no such field, so we record it (PRD FR-152). */
+    source: text("source", { enum: ["autobid", "quick", "custom_ui", "external"] }).notNull(),
+    kind: text("kind", { enum: ["ai", "basic"] }).notNull(),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+    periodDays: integer("period_days").notNull(),
+    /** The exact proposal text sent. A snapshot: deleting a template never rewrites history. */
+    description: text("description").notNull(),
+    templateIds: bigint("template_ids", { mode: "number" }).array().notNull().default(sql`'{}'::bigint[]`),
+    /**
+     * pending: reserved, not yet sent. placed: Freelancer accepted it. simulated: recorded without sending (BIDS_LIVE is
+     * off). failed: refused or not sent; a failed bid can be reserved again (a retry keeps the same row and its attempts).
+     */
+    status: text("status", { enum: ["pending", "placed", "simulated", "failed"] }).notNull(),
+    freelancerBidId: bigint("freelancer_bid_id", { mode: "number" }),
+    errorCode: text("error_code"),
+    placedAt: timestamp("placed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("bids_account_project_uq").on(t.accountId, t.freelancerProjectId),
+    index("bids_account_created_idx").on(t.accountId, t.createdAt.desc(), t.id.desc()),
+    index("bids_pending_idx").on(t.createdAt).where(sql`${t.status} = 'pending'`),
+    check("bids_status_chk", sql`${t.status} in ('pending', 'placed', 'simulated', 'failed')`),
+    check("bids_source_chk", sql`${t.source} in ('autobid', 'quick', 'custom_ui', 'external')`),
+    check("bids_kind_chk", sql`${t.kind} in ('ai', 'basic')`),
+    check("bids_amount_chk", sql`${t.amount} > 0 and ${t.periodDays} between 1 and 365`),
+  ],
+);
+
+/** One row per try at sending a bid, for retries and diagnosis. */
+export const bidAttempts = pgTable(
+  "bid_attempts",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    bidId: bigint("bid_id", { mode: "number" })
+      .notNull()
+      .references(() => bids.id, { onDelete: "cascade" }),
+    attemptNo: integer("attempt_no").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    durationMs: integer("duration_ms").notNull().default(0),
+    httpStatus: integer("http_status"),
+    errorCode: text("error_code"),
+    retryable: boolean("retryable").notNull().default(false),
+    outcome: text("outcome", { enum: ["success", "simulated", "retry", "skip", "failed"] }).notNull(),
+  },
+  (t) => [uniqueIndex("bid_attempts_bid_attempt_uq").on(t.bidId, t.attemptNo), check("bid_attempts_outcome_chk", sql`${t.outcome} in ('success', 'simulated', 'retry', 'skip', 'failed')`)],
+);

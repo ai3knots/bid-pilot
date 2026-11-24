@@ -1,0 +1,94 @@
+import { z } from "zod";
+
+const bool = z
+  .enum(["true", "false"])
+  .default("false")
+  .transform((v) => v === "true");
+
+const postgresUrl = z.string().refine((v) => /^postgres(ql)?:\/\//.test(v), "must start with postgres:// or postgresql://");
+const redisUrl = z.string().refine((v) => /^rediss?:\/\//.test(v), "must start with redis:// or rediss://");
+const base64Key32 = z.string().refine((v) => {
+  try {
+    return Buffer.from(v, "base64").length === 32;
+  } catch {
+    return false;
+  }
+}, "must be 32 random bytes encoded as base64");
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+  DATABASE_URL: postgresUrl,
+  REDIS_URL: redisUrl,
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
+  /** Single allowed browser origin (credentials are enabled). Leave unset to disable CORS. */
+  CORS_ORIGIN: z.preprocess((v) => (v === "" ? undefined : v), z.string().url().optional()),
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(25_000),
+  /** Hard safety switch: real bids are impossible unless this is exactly "true" (Phase 3). */
+  BIDS_LIVE: bool,
+
+  /** Key that encrypts Freelancer tokens at rest (AES-256-GCM). 32 random bytes, base64. Losing it makes stored tokens unreadable. */
+  TOKEN_ENC_KEY: base64Key32,
+  /** Identifies the key in each stored token, so a future key rotation can tell old rows from new ones. */
+  TOKEN_ENC_KEY_ID: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/).default("k1"),
+  /** Days a personal Freelancer token is valid. 30 per the API documentation; not yet observed. */
+  FLN_TOKEN_LIFETIME_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  FLN_BASE: z.string().url().default("https://www.freelancer.com"),
+
+  /** Seconds between polls. Search and project details share a budget of 1000 calls per hour per token, so not below 10. */
+  INGEST_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(300).default(15),
+  INGEST_SEARCH_LIMIT: z.coerce.number().int().min(1).max(100).default(50),
+  /** Projects per details call (`projects[]=..`). */
+  INGEST_DETAILS_BATCH: z.coerce.number().int().min(1).max(50).default(20),
+  /** A project older than this when we first see it, or while it waits for details, is no longer worth a bid. */
+  INGEST_MAX_PROJECT_AGE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
+  INGEST_RETENTION_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  /** Skill ids per search call. The docs give no limit; probed live on 2026-11-24: 50, 150 and 400 ids all returned 200. */
+  INGEST_SKILLS_PER_QUERY: z.coerce.number().int().min(1).max(400).default(100),
+
+  /**
+   * Highest allowed similarity (0 to 1) between a new proposal and the account's recent ones (PRD FR-084). Template-built
+   * proposals share most of their wording, so a low value blocks bidding with few templates. 0.85 is a starting point to
+   * tune against real bids, not a measured value.
+   */
+  BID_MAX_SIMILARITY: z.coerce.number().min(0.1).max(1).default(0.85),
+
+  /** Idle lifetime of a login session (sliding). */
+  SESSION_TTL_SECONDS: z.coerce.number().int().min(60).max(30 * 86_400).default(12 * 3600),
+  /** Set to "true" only behind a reverse proxy you control, so client IPs come from X-Forwarded-For. */
+  TRUST_PROXY: bool,
+});
+
+export type Env = z.infer<typeof schema>;
+
+/** Migrations need only the database, so they run without the token encryption key or Redis. */
+const migrationSchema = schema.pick({ NODE_ENV: true, LOG_LEVEL: true, DATABASE_URL: true });
+export type MigrationEnv = z.infer<typeof migrationSchema>;
+
+export class ConfigError extends Error {
+  constructor(readonly problems: string[]) {
+    super(`Invalid environment configuration:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
+    this.name = "ConfigError";
+  }
+}
+
+/**
+ * Validates the environment once at start-up. Error messages name the variable and the rule only, never the value:
+ * DATABASE_URL, TOKEN_ENC_KEY and similar variables are secrets.
+ */
+export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
+  const parsed = schema.safeParse(source);
+  if (!parsed.success) {
+    throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`));
+  }
+  return parsed.data;
+}
+
+export function loadMigrationEnv(source: Record<string, string | undefined> = process.env): MigrationEnv {
+  const parsed = migrationSchema.safeParse(source);
+  if (!parsed.success) {
+    throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`));
+  }
+  return parsed.data;
+}

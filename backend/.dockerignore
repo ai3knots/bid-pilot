@@ -1,0 +1,17 @@
+# Secrets and local data must never enter an image or the build context.
+.env
+.env.*
+!.env.example
+**/.env
+**/*.sqlite
+**/*.sqlite-*
+
+# Not part of the service image
+node_modules
+dist
+coverage
+ingestor
+spikes
+test
+*.log
+.git

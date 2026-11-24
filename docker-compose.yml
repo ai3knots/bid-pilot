@@ -1,0 +1,176 @@
+# Development stack: PostgreSQL, Redis, a one-shot migration, and the API with hot reload.
+#   docker compose up --build
+# Production uses the same file plus the override:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Phase 1 runs the API only. worker-ingest, worker-bid and worker-ops are added when those processes exist (Phase 3).
+# Secrets: nothing from backend/.env (which holds the Freelancer token) is passed to any container in Phase 1.
+name: bidpilot
+
+# Dev bind mounts: only what the API needs. Mounting all of ./backend would also expose backend/.env (the Freelancer
+# token), the ingestor database and the spike samples inside the container.
+x-backend-mounts: &backend-mounts
+  - ./backend/src:/app/src
+  - ./backend/drizzle:/app/drizzle
+  - ./backend/package.json:/app/package.json:ro
+  - ./backend/tsconfig.json:/app/tsconfig.json:ro
+  - backend_node_modules:/app/node_modules
+
+x-backend-env: &backend-env
+  NODE_ENV: development
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgres://bidpilot:${POSTGRES_PASSWORD:-bidpilot_dev_only}@postgres:5432/bidpilot
+  REDIS_URL: redis://redis:6379
+  BIDS_LIVE: "false"
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bidpilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bidpilot_dev_only}
+      POSTGRES_DB: bidpilot
+    ports:
+      # Host port 5433 by default: a local PostgreSQL commonly owns 5432. Containers still use 5432 inside the network.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bidpilot -d bidpilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    # AOF so queued and delayed jobs survive a restart; noeviction because BullMQ requires it.
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build:
+      context: ./backend
+      target: dev
+    command: ["node_modules/.bin/tsx", "src/entrypoints/migrate.ts"]
+    environment:
+      <<: *backend-env
+    volumes: *backend-mounts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: ./backend
+      target: dev
+    init: true # reaps children and forwards signals (the production image uses tini)
+    # Only the token encryption key (TOKEN_ENC_KEY). The Freelancer token (backend/.env) is never given to a container.
+    env_file:
+      - path: ./backend/.env.keys
+        required: false
+    environment:
+      <<: *backend-env
+      PORT: "3000"
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-3000}:3000"
+    volumes: *backend-mounts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  # The poller: one active copy at a time (a Redis lease); extra copies stand by. It reads Freelancer with the token
+  # stored encrypted in the database, so it needs the encryption key and nothing else secret.
+  worker-ingest:
+    build:
+      context: ./backend
+      target: dev
+    command: ["node_modules/.bin/tsx", "src/entrypoints/worker-ingest.ts"]
+    init: true
+    env_file:
+      - path: ./backend/.env.keys
+        required: false
+    environment:
+      <<: *backend-env
+    volumes: *backend-mounts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    profiles: ["ingest"] # off by default: it makes real read-only calls to Freelancer. Start with: docker compose --profile ingest up -d worker-ingest
+
+  # Runs the bid queue. BIDS_LIVE is "false" here, so even with autobid switched on the gateway only records what it would
+  # have sent. There is deliberately no way to turn it on from this file: see docker-compose.prod.yml and the README.
+  worker-bid:
+    build:
+      context: ./backend
+      target: dev
+    command: ["node_modules/.bin/tsx", "src/entrypoints/worker-bid.ts"]
+    init: true
+    env_file:
+      - path: ./backend/.env.keys
+        required: false
+    environment:
+      <<: *backend-env
+    volumes: *backend-mounts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    profiles: ["bidding"]
+
+  # Re-creates lost bid jobs, closes abandoned reservations, switches off expired autobid limits. One active copy.
+  worker-ops:
+    build:
+      context: ./backend
+      target: dev
+    command: ["node_modules/.bin/tsx", "src/entrypoints/worker-ops.ts"]
+    init: true
+    env_file:
+      - path: ./backend/.env.keys
+        required: false
+    environment:
+      <<: *backend-env
+    volumes: *backend-mounts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    profiles: ["bidding"]
+
+volumes:
+  pgdata:
+  redisdata:
+  backend_node_modules:

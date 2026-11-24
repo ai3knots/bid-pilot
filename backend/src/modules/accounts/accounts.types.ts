@@ -1,0 +1,42 @@
+import type { accountTokens } from "./accountTokens.schema.js";
+import type { freelancerAccounts } from "./accounts.schema.js";
+
+export type AccountRecord = typeof freelancerAccounts.$inferSelect;
+export type TokenRecord = typeof accountTokens.$inferSelect;
+
+/** Everything about a token except the secret. Safe to return to a client. */
+export interface TokenStatus {
+  kind: "personal" | "oauth";
+  enteredAt: string;
+  expiresAt: string;
+  daysLeft: number;
+  expired: boolean;
+  /** True within 5 days of expiry (PRD FR-162). */
+  expiringSoon: boolean;
+}
+
+export interface AccountView {
+  id: number;
+  label: string;
+  freelancerUserId: number;
+  status: AccountRecord["status"];
+  executionMode: AccountRecord["executionMode"];
+  bidAllowancePerMonth: number | null;
+  allowanceResetDay: number;
+  pausedReason: string | null;
+  showExcludedSkillsInSearch: boolean;
+  token: TokenStatus | null;
+  createdAt: string;
+}
+
+export interface ProfileSkill {
+  id: number;
+  name: string;
+}
+
+/** Implemented by the skills module and injected by the container, so accounts never imports skills. */
+export interface ProfileSkillsSink {
+  applyProfileSkills(accountId: number, skills: readonly ProfileSkill[]): Promise<unknown>;
+}
+
+export const EXPIRY_WARNING_DAYS = 5;

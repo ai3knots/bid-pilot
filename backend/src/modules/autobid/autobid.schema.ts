@@ -1,0 +1,38 @@
+import { sql } from "drizzle-orm";
+import { bigint, boolean, check, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { timestamps } from "../../infra/db/columns.js";
+import { freelancerAccounts } from "../accounts/accounts.schema.js";
+
+/**
+ * Autobidding settings, one row per account (PRD FR-070 to FR-079). Nothing consumes these until the bid
+ * orchestrator exists (Phase 3), and real bids stay impossible while BIDS_LIVE is false.
+ */
+export const autobidSettings = pgTable(
+  "autobid_settings",
+  {
+    accountId: bigint("account_id", { mode: "number" })
+      .primaryKey()
+      .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(false),
+    /** Seconds between a project's posting and the first bid attempt (FR-071; 60 recommended). */
+    delaySeconds: integer("delay_seconds").notNull().default(60),
+    /** Seconds between consecutive automatic bids (FR-073). */
+    intervalSeconds: integer("interval_seconds").notNull().default(60),
+    /** The duration the user chose, kept for the summary message; null means no time limit (FR-074). */
+    timeLimitMinutes: integer("time_limit_minutes"),
+    /** When the time limit runs out; null means no time limit. */
+    timeLimitUntil: timestamp("time_limit_until", { withTimezone: true }),
+    /** Stop after this many autobid-placed bids; null means no limit (FR-075). Manual bids never count (FR-078). */
+    bidsLimit: integer("bids_limit"),
+    bidsPlaced: integer("bids_placed").notNull().default(0),
+    stoppedReason: text("stopped_reason"),
+    ...timestamps,
+  },
+  (t) => [
+    check("autobid_delay_chk", sql`${t.delaySeconds} between 0 and 3600`),
+    check("autobid_interval_chk", sql`${t.intervalSeconds} between 0 and 86400`),
+    check("autobid_time_limit_chk", sql`${t.timeLimitMinutes} is null or ${t.timeLimitMinutes} >= 1`),
+    check("autobid_bids_limit_chk", sql`${t.bidsLimit} is null or ${t.bidsLimit} >= 1`),
+    check("autobid_bids_placed_chk", sql`${t.bidsPlaced} >= 0`),
+  ],
+);

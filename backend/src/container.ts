@@ -1,0 +1,265 @@
+import type { Redis } from "ioredis";
+import type pg from "pg";
+import type { Env } from "./config/env.js";
+import { FLN_RATE_LIMITS } from "./config/limits.js";
+import { TokenVault } from "./infra/crypto/tokenVault.js";
+import { createDb, type Db } from "./infra/db/client.js";
+import { createPool } from "./infra/db/pool.js";
+import { LiveBidGateway, RecordingBidGateway, type BidGateway } from "./infra/freelancer/bidGateway.js";
+import { RateLimitedReader } from "./infra/freelancer/rateLimited.js";
+import { createReaderFactory, type ReaderFactory } from "./infra/freelancer/reader.js";
+import type { Closer } from "./infra/http/shutdown.js";
+import { createLogger, type Logger } from "./infra/logging/logger.js";
+import { BidQueue } from "./infra/queue/bidQueue.js";
+import { AttemptLimiter } from "./infra/redis/attemptLimiter.js";
+import { BidCoordinator } from "./infra/redis/bidCoordinator.js";
+import { createRedis } from "./infra/redis/connections.js";
+import { KillSwitch } from "./infra/redis/killSwitch.js";
+import { RateBudget } from "./infra/redis/rateBudget.js";
+import { SessionStore } from "./infra/redis/sessionStore.js";
+import { AccountsRepository, AccountsService } from "./modules/accounts/index.js";
+import { AdminService } from "./modules/admin/index.js";
+import { AiTemplatesRepository, AiTemplatesService } from "./modules/ai-templates/index.js";
+import { AuditRepository, AuditService } from "./modules/audit/index.js";
+import { AuthService } from "./modules/auth/index.js";
+import { AutobidRepository, AutobidService } from "./modules/autobid/index.js";
+import { BidPlanner, BidsRepository, BidsService } from "./modules/bids/index.js";
+import { FiltersRepository, FiltersService } from "./modules/filters/index.js";
+import { HealthService } from "./modules/health/index.js";
+import { IngestRepository, IngestService, type DecisionListener, type IngestSettings } from "./modules/ingest/index.js";
+import { MatchingRepository, MatchingService } from "./modules/matching/index.js";
+import { Orchestrator } from "./modules/orchestrator/index.js";
+import { PricingRepository, PricingService } from "./modules/pricing/index.js";
+import { ProjectsRepository, ProjectsService } from "./modules/projects/index.js";
+import { SkillSetsRepository, SkillSetsService } from "./modules/skill-sets/index.js";
+import { SkillsRepository, SkillsService } from "./modules/skills/index.js";
+import { TemplatesRepository, TemplatesService } from "./modules/templates/index.js";
+import { UsersRepository, UsersService } from "./modules/users/index.js";
+import { createLifecycle, type Lifecycle } from "./shared/domain/lifecycle.js";
+import type { Rng } from "./shared/domain/random.js";
+
+export interface Services {
+  users: UsersService;
+  auth: AuthService;
+  audit: AuditService;
+  accounts: AccountsService;
+  skills: SkillsService;
+  skillSets: SkillSetsService;
+  templates: TemplatesService;
+  aiTemplates: AiTemplatesService;
+  autobid: AutobidService;
+  filters: FiltersService;
+  pricing: PricingService;
+  projects: ProjectsService;
+  matching: MatchingService;
+  ingest: IngestService;
+  bids: BidsService;
+  admin: AdminService;
+}
+
+export interface Container {
+  env: Env;
+  logger: Logger;
+  pool: pg.Pool;
+  db: Db;
+  redis: Redis;
+  lifecycle: Lifecycle;
+  health: HealthService;
+  services: Services;
+  rateBudget: RateBudget;
+  ingestSettings: IngestSettings;
+  killSwitch: KillSwitch;
+  coordinator: BidCoordinator;
+  /** The only way a bid can leave BidPilot: a recorder unless BIDS_LIVE is exactly "true". */
+  gateway: BidGateway;
+  /** Present only in processes that schedule or run bid jobs (the ingest, bid and ops workers). */
+  bidding?: { queue: BidQueue; orchestrator: Orchestrator };
+  /** Resources in the order they must be closed: queues first, then Redis, then the database pool. */
+  closers: Closer[];
+}
+
+export interface ContainerOverrides {
+  logger?: Logger;
+  /** Tests inject a fake Freelancer here. Production uses the real read-only client. */
+  readers?: ReaderFactory;
+  /** Tests inject a recorder or a fake gateway. */
+  gateway?: BidGateway;
+  /** Receives every project that passes both matching stages, in addition to the orchestrator when it is present. */
+  listener?: DecisionListener;
+  /** Tests run the services against a fixed clock. */
+  now?: () => Date;
+  rng?: Rng;
+  /** Build the bid queue and orchestrator. The API does not need them; the workers do. */
+  bidding?: boolean;
+}
+
+/**
+ * Composition root: the only place that wires concrete infrastructure to services, by hand (no DI framework).
+ * Every entrypoint builds its own container; tests build one against Testcontainers.
+ */
+export function createContainer(env: Env, service: string, overrides: ContainerOverrides = {}): Container {
+  const logger = overrides.logger ?? createLogger({ level: env.LOG_LEVEL, service, pretty: env.NODE_ENV === "development" });
+  const pool = createPool({ connectionString: env.DATABASE_URL, max: env.DB_POOL_MAX, applicationName: `bidpilot-${service}` });
+  pool.on("error", (err: Error) => logger.error({ err }, "idle postgres client error"));
+  const db = createDb(pool);
+  const redis = createRedis({ url: env.REDIS_URL, name: `bidpilot-${service}`, logger });
+  const lifecycle = createLifecycle();
+  const now = overrides.now;
+  const clock = now ? { now } : {};
+
+  const health = new HealthService(
+    [
+      { name: "postgres", check: async () => void (await pool.query("SELECT 1")) },
+      { name: "redis", check: async () => void (await redis.ping()) },
+    ],
+    lifecycle,
+  );
+
+  const vault = new TokenVault(env.TOKEN_ENC_KEY, env.TOKEN_ENC_KEY_ID);
+  const readers = overrides.readers ?? createReaderFactory(env.FLN_BASE);
+  const rateBudget = new RateBudget(redis, FLN_RATE_LIMITS);
+  const killSwitch = new KillSwitch(redis);
+  const coordinator = new BidCoordinator(redis);
+  const limiter = new AttemptLimiter(redis);
+  const ingestSettings: IngestSettings = {
+    pollIntervalSeconds: env.INGEST_POLL_INTERVAL_SECONDS,
+    searchLimit: env.INGEST_SEARCH_LIMIT,
+    detailsBatch: env.INGEST_DETAILS_BATCH,
+    maxProjectAgeSeconds: env.INGEST_MAX_PROJECT_AGE_SECONDS,
+    retentionDays: env.INGEST_RETENTION_DAYS,
+    skillsPerQuery: env.INGEST_SKILLS_PER_QUERY,
+  };
+
+  const audit = new AuditService(db, new AuditRepository(), logger);
+  const users = new UsersService(db, new UsersRepository());
+  const auth = new AuthService(users, new SessionStore(redis, env.SESSION_TTL_SECONDS), limiter, audit);
+
+  // Accounts and skills need each other: connecting an account stores its profile skills, and syncing skills reads
+  // through the account's token. The sink below is bound once skills exist.
+  const late: { skills?: SkillsService } = {};
+  const accounts = new AccountsService({
+    db,
+    repo: new AccountsRepository(),
+    vault,
+    readers,
+    audit,
+    logger,
+    tokenLifetimeDays: env.FLN_TOKEN_LIFETIME_DAYS,
+    ...clock,
+    // Every call made with an account's token counts against that token's measured Freelancer budget.
+    limitReader: (reader, accountId) => new RateLimitedReader(reader, rateBudget, `account:${accountId}`),
+    skills: {
+      applyProfileSkills: (accountId, skills) => {
+        if (!late.skills) throw new Error("skills service is not initialised");
+        return late.skills.applyProfileSkills(accountId, skills);
+      },
+    },
+  });
+  const skills = new SkillsService(db, new SkillsRepository(), accounts, audit);
+  late.skills = skills;
+
+  const filters = new FiltersService(db, new FiltersRepository(), audit);
+  const pricing = new PricingService(db, new PricingRepository(), audit);
+  const templates = new TemplatesService(db, new TemplatesRepository(), skills);
+  const autobid = new AutobidService(db, new AutobidRepository(), audit, now);
+  const projects = new ProjectsService(db, new ProjectsRepository());
+  const matching = new MatchingService(db, new MatchingRepository(), accounts, skills, filters);
+  const bidsRepo = new BidsRepository();
+  const planner = new BidPlanner(db, bidsRepo, accounts, skills, templates, pricing, { maxSimilarity: env.BID_MAX_SIMILARITY });
+  const bids = new BidsService(db, bidsRepo, planner, projects, matching, now);
+
+  // The one place the "no real bid unless BIDS_LIVE=true" rule is enforced: a recorder, unless explicitly switched on.
+  const gateway: BidGateway =
+    overrides.gateway ?? (env.BIDS_LIVE ? new LiveBidGateway({ baseUrl: env.FLN_BASE, tokenFor: (id) => accounts.revealToken(id), budget: rateBudget }) : new RecordingBidGateway());
+
+  const closers: Closer[] = [];
+  let bidding: Container["bidding"];
+  if (overrides.bidding) {
+    // BullMQ needs a connection that never aborts blocking commands; it gets its own.
+    const queueRedis = createRedis({ url: env.REDIS_URL, name: `bidpilot-${service}-queue`, logger, forWorkers: true });
+    const queue = new BidQueue(queueRedis);
+    const orchestrator = new Orchestrator({
+      accounts,
+      autobid,
+      bids,
+      matching,
+      projects,
+      gateway,
+      kill: killSwitch,
+      coordinator,
+      queue,
+      failures: limiter,
+      audit,
+      logger,
+      maxProjectAgeSeconds: ingestSettings.maxProjectAgeSeconds,
+      ...clock,
+      ...(overrides.rng ? { rng: overrides.rng } : {}),
+    });
+    bidding = { queue, orchestrator };
+    closers.push({ name: "bid-queue", close: () => queue.close() }, { name: "queue-redis", close: async () => void (await queueRedis.quit()) });
+  }
+
+  // Matches reach the orchestrator (to schedule bids) and, in tests, any extra listener.
+  const listener: DecisionListener | undefined =
+    bidding || overrides.listener
+      ? {
+          onWouldBid: async (events) => {
+            if (bidding) await bidding.orchestrator.onWouldBid(events);
+            if (overrides.listener) await overrides.listener.onWouldBid(events);
+          },
+        }
+      : undefined;
+
+  const ingest = new IngestService({
+    db,
+    repo: new IngestRepository(),
+    accounts,
+    matching,
+    projects,
+    settings: ingestSettings,
+    logger,
+    ...(listener ? { listener } : {}),
+    ...clock,
+  });
+
+  const services: Services = {
+    users,
+    auth,
+    audit,
+    accounts,
+    skills,
+    skillSets: new SkillSetsService(db, new SkillSetsRepository(), skills),
+    templates,
+    aiTemplates: new AiTemplatesService(db, new AiTemplatesRepository(), skills),
+    autobid,
+    filters,
+    pricing,
+    projects,
+    matching,
+    ingest,
+    bids,
+    admin: new AdminService(killSwitch, accounts, audit),
+  };
+
+  return {
+    env,
+    logger,
+    pool,
+    db,
+    redis,
+    lifecycle,
+    health,
+    services,
+    rateBudget,
+    ingestSettings,
+    killSwitch,
+    coordinator,
+    gateway,
+    ...(bidding ? { bidding } : {}),
+    closers: [
+      ...closers,
+      { name: "redis", close: async () => void (await redis.quit()) },
+      { name: "postgres", close: () => pool.end() },
+    ],
+  };
+}

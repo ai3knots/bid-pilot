@@ -1,0 +1,46 @@
+import type { Request, Response } from "express";
+import { sendData } from "../../shared/http/envelope.js";
+import { pageMeta, type IdParam } from "../../shared/http/pagination.js";
+import { getValid } from "../../shared/http/validate.js";
+import { getAccount } from "../accounts/index.js";
+import type { SkillSetInput, SkillSetsService } from "./skillSets.service.js";
+import type { SkillSetSort } from "./skillSets.types.js";
+
+interface ListQuery {
+  page: number;
+  pageSize: number;
+  q?: string;
+  order: "asc" | "desc";
+  sort: SkillSetSort;
+}
+
+export class SkillSetsController {
+  constructor(private readonly service: SkillSetsService) {}
+
+  list = async (_req: Request, res: Response): Promise<void> => {
+    const { query } = getValid<unknown, ListQuery>(res);
+    const { rows, total } = await this.service.list(getAccount(res).id, query);
+    sendData(res, rows, pageMeta(total, query.page, query.pageSize));
+  };
+
+  get = async (_req: Request, res: Response): Promise<void> => {
+    const { params } = getValid<IdParam>(res);
+    sendData(res, await this.service.get(getAccount(res).id, params.id));
+  };
+
+  create = async (_req: Request, res: Response): Promise<void> => {
+    const { body } = getValid<unknown, unknown, SkillSetInput>(res);
+    sendData(res, await this.service.create(getAccount(res).id, body), {}, 201);
+  };
+
+  update = async (_req: Request, res: Response): Promise<void> => {
+    const { params, body } = getValid<IdParam, unknown, SkillSetInput>(res);
+    sendData(res, await this.service.update(getAccount(res).id, params.id, body));
+  };
+
+  remove = async (_req: Request, res: Response): Promise<void> => {
+    const { params } = getValid<IdParam>(res);
+    await this.service.remove(getAccount(res).id, params.id);
+    sendData(res, { deleted: true });
+  };
+}

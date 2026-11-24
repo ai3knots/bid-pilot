@@ -1,0 +1,61 @@
+{
+  "name": "bidpilot-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "BidPilot backend: API, ingest worker, bid worker (Phase 1: foundation).",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/entrypoints/api.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/entrypoints/api.js",
+    "migrate": "tsx --env-file-if-exists=.env src/entrypoints/migrate.ts",
+    "migrate:prod": "node dist/entrypoints/migrate.js",
+    "cli": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.keys --env-file-if-exists=.env.local src/entrypoints/cli/main.ts",
+    "ingest:once": "tsx --env-file-if-exists=.env.keys --env-file-if-exists=.env.local src/entrypoints/worker-ingest.ts --once",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "deps:check": "depcruise src --config .dependency-cruiser.cjs",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "verify": "npm run typecheck && npm run lint && npm run deps:check && npm run test:unit"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "bullmq": "6.7.10",
+    "cookie": "2.0.2",
+    "cors": "2.8.6",
+    "drizzle-orm": "0.45.4",
+    "express": "5.3.0",
+    "helmet": "8.3.0",
+    "ioredis": "6.1.0",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "pino-http": "11.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "12.2.2",
+    "@testcontainers/redis": "12.2.2",
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
+    "@types/supertest": "7.2.1",
+    "dependency-cruiser": "18.9.0",
+    "drizzle-kit": "0.31.11",
+    "eslint": "10.15.0",
+    "pino-pretty": "13.2.0",
+    "supertest": "7.3.2",
+    "testcontainers": "12.2.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.1"
+  }
+}

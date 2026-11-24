@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795528551130,
+      "tag": "0000_phase1_and_2_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795530134887,
+      "tag": "0001_ingest_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795531301952,
+      "tag": "0002_bids",
+      "breakpoints": true
+    }
+  ]
+}
