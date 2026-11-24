@@ -54,6 +54,18 @@ const schema = z.object({
    */
   BID_MAX_SIMILARITY: z.coerce.number().min(0.1).max(1).default(0.85),
 
+  /**
+   * AI proposals (PRD FR-050). "none" (the default) turns them off, and every bid is then built from templates. The model
+   * has no default on purpose: which one to use is a quality and cost decision for you to make from real proposals.
+   */
+  LLM_PROVIDER: z.enum(["none", "anthropic", "openai"]).default("none"),
+  LLM_API_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(8).optional()),
+  LLM_MODEL: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(2).max(100).optional()),
+  LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(3).max(120).default(20),
+  LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(100).max(4000).default(700),
+  /** A ceiling on provider calls per hour across all accounts, so a bug or a flood of projects cannot run up a bill. */
+  LLM_MAX_CALLS_PER_HOUR: z.coerce.number().int().min(1).max(100_000).default(200),
+
   /** Idle lifetime of a login session (sliding). */
   SESSION_TTL_SECONDS: z.coerce.number().int().min(60).max(30 * 86_400).default(12 * 3600),
   /** Set to "true" only behind a reverse proxy you control, so client IPs come from X-Forwarded-For. */
@@ -81,6 +93,12 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const parsed = schema.safeParse(source);
   if (!parsed.success) {
     throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`));
+  }
+  // A provider without its key and model would fail on the first bid, not at start-up: say so now, by variable name only.
+  const { LLM_PROVIDER, LLM_API_KEY, LLM_MODEL } = parsed.data;
+  if (LLM_PROVIDER !== "none") {
+    const missing = [LLM_API_KEY ? null : "LLM_API_KEY", LLM_MODEL ? null : "LLM_MODEL"].filter((v): v is string => v !== null);
+    if (missing.length) throw new ConfigError(missing.map((name) => `${name}: required when LLM_PROVIDER is "${LLM_PROVIDER}"`));
   }
   return parsed.data;
 }

@@ -37,8 +37,12 @@ export class MatchingService {
     return profiles;
   }
 
-  /** One account's skills and "bid" filters as they are right now, or null if it has no skill that is included and on. */
-  async profileFor(accountId: number): Promise<MatchProfile | null> {
+  /**
+   * One account's skills and filters as they are right now, or null if it has no skill that is included and on. `kind` picks
+   * the filter set: "bid" decides whether a project is eligible at all, "ai" whether an eligible project gets an AI bid
+   * rather than a template bid (PRD FR-120).
+   */
+  async profileFor(accountId: number, kind: "bid" | "ai" = "bid"): Promise<MatchProfile | null> {
     const skills = await this.skills.list(accountId);
     const included = new Set(skills.filter((s) => s.state === "included" && s.enabled).map((s) => s.skillId));
     if (!included.size) return null;
@@ -46,7 +50,7 @@ export class MatchingService {
       accountId,
       includedSkillIds: included,
       excludedSkillIds: new Set(skills.filter((s) => s.state === "excluded").map((s) => s.skillId)),
-      filters: await this.filters.get(accountId, "bid"),
+      filters: await this.filters.get(accountId, kind),
     };
   }
 
@@ -54,8 +58,8 @@ export class MatchingService {
    * Runs both stages again with the account's settings as they are now. Autobid waits (the bid delay), and settings
    * can change during the wait, so the orchestrator re-checks just before bidding rather than trusting the old decision.
    */
-  async recheck(accountId: number, project: ProjectFacts, client: ClientFacts | null, now: Date): Promise<Reason[]> {
-    const profile = await this.profileFor(accountId);
+  async recheck(accountId: number, project: ProjectFacts, client: ClientFacts | null, now: Date, kind: "bid" | "ai" = "bid"): Promise<Reason[]> {
+    const profile = await this.profileFor(accountId, kind);
     if (!profile) return [{ code: REASON.NO_MATCHING_SKILL, message: "the account has no skill that is included and switched on" }];
     // The age limit applies to detection, not to the bid delay, so it is not re-checked here.
     const stage1 = evaluateStage1(project, profile, now, Number.MAX_SAFE_INTEGER);

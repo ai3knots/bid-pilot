@@ -7,7 +7,7 @@ import type { AccountRecord } from "../accounts/index.js";
 import type { EvaluationRow, MatchingService } from "../matching/index.js";
 import type { ClientFacts, ProjectFacts, ProjectsService } from "../projects/index.js";
 import { allowanceStatus, allowanceWindowStart, type AllowanceStatus } from "./bids.allowance.js";
-import type { BidPlanner } from "./bids.planner.js";
+import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidsRepository } from "./bids.repository.js";
 import { sourceLabel, type BidPlan, type BidPlanRefusal, type BidRecord, type BidView, type NewBid } from "./bids.types.js";
 
@@ -63,7 +63,7 @@ export class BidsService {
    * What BidPilot would bid on a stored project: proposal, price, period, the allowed range and the quality verdict.
    * Read-only: it makes one bid-info call to Freelancer and writes nothing.
    */
-  async preview(account: AccountRecord, projectId: number, opts: { skillId?: number } = {}): Promise<Preview> {
+  async preview(account: AccountRecord, projectId: number, opts: { skillId?: number; mode?: ProposalMode } = {}): Promise<Preview> {
     const project = await this.projects.get(projectId);
     const [client, evaluation, existing] = await Promise.all([
       this.projects.clientOf(project.id),
@@ -120,7 +120,7 @@ export class BidsService {
   }
 
   /** The proposal, price and period for a project, without sending anything. Delegates to the planner. */
-  plan(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, rng?: Rng, opts?: { skillId?: number }): Promise<BidPlan | BidPlanRefusal> {
+  plan(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, rng?: Rng, opts?: { skillId?: number; mode?: ProposalMode }): Promise<BidPlan | BidPlanRefusal> {
     return this.planner.plan(account, project, client, rng, opts);
   }
 }

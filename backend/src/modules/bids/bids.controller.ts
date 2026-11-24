@@ -6,6 +6,7 @@ import { getValid } from "../../shared/http/validate.js";
 import { getAccount } from "../accounts/index.js";
 import { idempotencyKey } from "./bids.dto.js";
 import type { ManualBidInput, ManualBidService } from "./bids.manual.js";
+import type { ProposalMode } from "./bids.planner.js";
 import type { BidsService, Preview } from "./bids.service.js";
 
 function presentPreview(p: Preview) {
@@ -38,6 +39,9 @@ function presentPreview(p: Preview) {
           suggestedByFreelancer: plan.suggestedByFreelancer,
           skill: plan.skill,
           proposal: { text: plan.text, words: plan.text.trim().split(/\s+/).length, kind: plan.kind },
+          // For an AI proposal: which model wrote it and what it cost. When AI was tried and failed, why the bid fell back (FR-060).
+          ai: plan.ai ? { model: plan.ai.model, inputTokens: plan.ai.inputTokens, outputTokens: plan.ai.outputTokens } : null,
+          fallback: plan.fallback ?? null,
           quality: plan.quality,
           wouldSend: plan.quality.ok && evaluation?.decision === "would_bid" && !p.alreadyBid,
         }
@@ -62,7 +66,7 @@ export class BidsController {
   };
 
   preview = async (_req: Request, res: Response): Promise<void> => {
-    const { params, body } = getValid<{ projectId: number }, unknown, { skillId?: number }>(res);
+    const { params, body } = getValid<{ projectId: number }, unknown, { skillId?: number; mode?: ProposalMode }>(res);
     sendData(res, presentPreview(await this.service.preview(getAccount(res), params.projectId, body)));
   };
 

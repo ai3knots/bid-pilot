@@ -51,6 +51,13 @@ services:
       TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?set TOKEN_ENC_KEY (32 random bytes, base64)}
       TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
       BID_MAX_SIMILARITY: ${BID_MAX_SIMILARITY:-0.85}
+      # AI proposals: off unless a provider is set. Only the processes that build proposals (api, worker-bid) get these.
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+      LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-700}
+      LLM_MAX_CALLS_PER_HOUR: ${LLM_MAX_CALLS_PER_HOUR:-200}
     volumes: !reset []
     restart: unless-stopped
     deploy:
@@ -88,6 +95,14 @@ services:
       TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
+      # AI proposals: off unless a provider is set. Only the processes that build proposals (api, worker-bid) get these.
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+      LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-700}
+      LLM_MAX_CALLS_PER_HOUR: ${LLM_MAX_CALLS_PER_HOUR:-200}
+      BID_MAX_SIMILARITY: ${BID_MAX_SIMILARITY:-0.85}
     volumes: !reset []
     restart: unless-stopped
     deploy:

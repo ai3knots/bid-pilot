@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bigint, boolean, check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 import { freelancerAccounts } from "../accounts/accounts.schema.js";
+import { aiTemplates } from "../ai-templates/aiTemplates.schema.js";
 import { projects } from "../projects/projects.schema.js";
 
 /**
@@ -36,6 +37,11 @@ export const bids = pgTable(
     /** The exact proposal text sent. A snapshot: deleting a template never rewrites history. */
     description: text("description").notNull(),
     templateIds: bigint("template_ids", { mode: "number" }).array().notNull().default(sql`'{}'::bigint[]`),
+    /** For AI bids: which AI template was used, which model wrote the text and what it cost in tokens (null for template bids). */
+    aiTemplateId: bigint("ai_template_id", { mode: "number" }).references(() => aiTemplates.id, { onDelete: "set null" }),
+    aiModel: text("ai_model"),
+    aiInputTokens: integer("ai_input_tokens"),
+    aiOutputTokens: integer("ai_output_tokens"),
     /**
      * pending: reserved, not yet sent. placed: Freelancer accepted it. simulated: recorded without sending (BIDS_LIVE is
      * off). failed: refused or not sent; a failed bid can be reserved again (a retry keeps the same row and its attempts).

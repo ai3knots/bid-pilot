@@ -10,10 +10,10 @@ import type { AuditService } from "../audit/index.js";
 import type { MatchingService } from "../matching/index.js";
 import type { ProjectsService } from "../projects/index.js";
 import { checkProposalQuality } from "../proposals/index.js";
-import type { BidPlanner } from "./bids.planner.js";
+import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidSender } from "./bids.sender.js";
 import type { BidsService } from "./bids.service.js";
-import type { BidEvents, BidSource, BidView } from "./bids.types.js";
+import type { AiUsage, BidEvents, BidSource, BidView } from "./bids.types.js";
 
 const LOCK_TTL_MS = 120_000;
 const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
@@ -24,8 +24,10 @@ export interface ManualBidInput {
   /** Customize: the price, in the project's currency. Left out, the account's pricing rules decide. */
   amount?: number | undefined;
   periodDays?: number | undefined;
-  /** Customize: the proposal text as edited. Left out, it is generated from the account's templates. */
+  /** Customize: the proposal text as edited. Left out, it is generated (by AI or from the account's templates). */
   text?: string | undefined;
+  /** Which kind of proposal to generate: "auto" (the account's rules decide, the default), "ai" or "basic". */
+  mode?: ProposalMode | undefined;
 }
 
 export interface ManualBidResult {
@@ -119,14 +121,18 @@ export class ManualBidService {
     // What to send: generated from templates unless the user wrote the text; priced by the rules unless the user set a price.
     let text = input.text;
     let templateIds: number[] = [];
+    let kind: "ai" | "basic" = "basic"; // a person's own text is never marked as AI
+    let ai: AiUsage | undefined;
     let amount = input.amount;
     let periodDays = input.periodDays;
     if (text === undefined) {
-      const plan = await this.d.planner.plan(account, project, client, this.rng, { ...(input.skillId !== undefined ? { skillId: input.skillId } : {}), bidInfo });
+      const plan = await this.d.planner.plan(account, project, client, this.rng, { ...(input.skillId !== undefined ? { skillId: input.skillId } : {}), ...(input.mode ? { mode: input.mode } : {}), bidInfo });
       if (!plan.ok) throw new PreconditionFailedError(`A proposal could not be built: ${plan.detail}`, { code: plan.reason, detail: plan.detail });
       if (!plan.quality.ok) throw new PreconditionFailedError("The generated proposal did not pass the quality check.", { code: "QUALITY_FAILED", issues: plan.quality.issues });
       text = plan.text;
       templateIds = plan.templateIds;
+      kind = plan.kind;
+      ai = plan.ai;
       amount ??= plan.amount;
       periodDays ??= plan.periodDays;
     } else {
@@ -158,11 +164,12 @@ export class ManualBidService {
       avgBidAtBid: project.bidAvg,
       bidCountAtBid: project.bidCount,
       source,
-      kind: "basic",
+      kind,
       amount,
       periodDays,
       description: text,
       templateIds,
+      ai,
     });
     if (!reserved) throw new ConflictError("You have already bid on this project.", { code: "BID_EXISTS" });
 

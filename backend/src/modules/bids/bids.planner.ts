@@ -2,16 +2,19 @@ import type { Db } from "../../infra/db/client.js";
 import { fetchBidInfo, type FlnBidInfo } from "../../infra/freelancer/projectsApi.js";
 import { LocalRateLimitError } from "../../infra/freelancer/rateLimited.js";
 import { FlnError } from "../../infra/freelancer/reader.js";
+import { LlmError, type LlmGateway } from "../../infra/llm/gateway.js";
 import type { Rng } from "../../shared/domain/random.js";
 import { UpstreamError } from "../../shared/errors/appError.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
+import type { AiTemplatesService } from "../ai-templates/index.js";
+import type { MatchingService } from "../matching/index.js";
 import { PricingError, computeBidPrice, resolvePeriod, type PricingService } from "../pricing/index.js";
 import type { ClientFacts, ProjectFacts } from "../projects/index.js";
-import { assembleProposal, checkProposalQuality, type AccountSkill } from "../proposals/index.js";
+import { assembleProposal, buildAiPrompt, checkAiProposal, checkProposalQuality, cleanModelOutput, selectSkill, type AccountSkill } from "../proposals/index.js";
 import type { SkillsService } from "../skills/index.js";
 import type { TemplatesService } from "../templates/index.js";
 import type { BidsRepository } from "./bids.repository.js";
-import type { BidPlan, BidPlanRefusal } from "./bids.types.js";
+import type { AiUsage, BidPlan, BidPlanRefusal } from "./bids.types.js";
 
 const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
 
@@ -27,12 +30,36 @@ export interface Quote {
   clamped: boolean;
 }
 
+/** "auto" lets the account's rules decide between an AI bid and a template bid; the others force one (previews, Customize). */
+export type ProposalMode = "auto" | "ai" | "basic";
+
 export interface PlanOptions {
   /** Build the proposal around this project skill (a skill link, or per-skill generation in Customize). */
   skillId?: number;
   /** A bid range already fetched, so the call is not made twice. */
   bidInfo?: FlnBidInfo;
+  mode?: ProposalMode;
 }
+
+interface CallLimiter {
+  hit(scope: string, subject: string, limit: number, windowSeconds: number): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
+}
+
+export interface PlannerOptions {
+  maxSimilarity: number;
+  /** Absent when AI proposals are off: every bid is then built from templates. */
+  llm?: LlmGateway | undefined;
+  maxOutputTokens: number;
+  /** A ceiling on provider calls per hour across all accounts. */
+  maxLlmCallsPerHour: number;
+  callLimiter?: CallLimiter | undefined;
+  now?: () => Date;
+}
+
+type AiAttempt =
+  | { ok: true; text: string; ai: AiUsage; quality: { ok: boolean; issues: { code: string; message: string }[] } }
+  | { ok: false; reason: "NOT_CONFIGURED" | "NO_AI_TEMPLATE" | "FILTERS" }
+  | { ok: false; reason: "LLM_BUDGET" | "LLM_ERROR" | "AI_TEMPLATE_UNRESOLVED" | "AI_QUALITY"; detail: string };
 
 export class BidPlanner {
   constructor(
@@ -42,7 +69,9 @@ export class BidPlanner {
     private readonly skills: SkillsService,
     private readonly templates: TemplatesService,
     private readonly pricing: PricingService,
-    private readonly options: { maxSimilarity: number } = { maxSimilarity: 0.85 },
+    private readonly aiTemplates: AiTemplatesService,
+    private readonly matching: MatchingService,
+    private readonly options: PlannerOptions,
   ) {}
 
   /**
@@ -83,55 +112,122 @@ export class BidPlanner {
   }
 
   /**
-   * Works out the whole bid for a project without sending anything: the proposal from the account's templates, the price
-   * and period from its rules, and the quality guard's verdict. The same code feeds the read-only preview, the manual
-   * bid buttons and the orchestrator, so what you preview is what would be sent.
+   * Works out the whole bid for a project without sending anything: the proposal (AI when the account's rules call for it
+   * and it works, otherwise from templates), the price and period from its rules, and the quality guard's verdict. The
+   * same code feeds the read-only preview, the manual bid buttons and the orchestrator, so what you preview is what
+   * would be sent. Any AI failure falls back to a template bid and says why (PRD FR-060); AI never blocks a bid.
    */
   async plan(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, rng: Rng = Math.random, opts: PlanOptions = {}): Promise<BidPlan | BidPlanRefusal> {
+    const mode = opts.mode ?? "auto";
     const [accountSkills, assembly] = await Promise.all([this.skills.list(account.id), this.templates.assemblyData(account.id)]);
-
     const skillView: AccountSkill[] = accountSkills.map((s) => ({ id: s.skillId, name: s.name, state: s.state, enabled: s.enabled, priority: s.priority }));
-    const assembled = assembleProposal({
-      categories: assembly.categories,
-      templates: assembly.templates,
-      projectSkills: project.skills,
-      accountSkills: skillView,
-      context: { projectTitle: project.title, country: client?.countryName ?? undefined },
-      rng,
-      ...(opts.skillId !== undefined ? { skillId: opts.skillId } : {}),
-    });
-    if (!assembled.ok) {
-      const reason = assembled.reason === "excluded_skill" ? "EXCLUDED_SKILL" : assembled.reason === "no_matching_skill" ? "NO_MATCHING_SKILL" : "NO_MATCHING_TEMPLATE";
-      return { ok: false, reason, detail: assembled.detail };
+
+    // One skill drives the bid, chosen once so an AI attempt and a template fallback talk about the same thing.
+    const selection = selectSkill(project.skills, skillView, rng, opts.skillId);
+    if (!selection.ok) return { ok: false, reason: selection.reason === "excluded_skill" ? "EXCLUDED_SKILL" : "NO_MATCHING_SKILL", detail: selection.detail };
+
+    let proposal: { text: string; kind: "ai" | "basic"; templateIds: number[]; ai?: AiUsage; quality: { ok: boolean; issues: { code: string; message: string }[] } } | undefined;
+    let fallback: { reason: string; detail: string } | undefined;
+
+    if (mode !== "basic") {
+      const attempt = await this.tryAi(account, project, client, selection, rng, mode === "ai");
+      if (attempt.ok) {
+        proposal = { text: attempt.text, kind: "ai", templateIds: [], ai: attempt.ai, quality: attempt.quality };
+      } else if (mode === "ai") {
+        // Asked for AI explicitly: say why it cannot be had, rather than quietly handing back something else.
+        return attempt.reason === "NO_AI_TEMPLATE"
+          ? { ok: false, reason: "NO_AI_TEMPLATE", detail: `no AI template is written for "${selection.skill.name}"` }
+          : { ok: false, reason: "AI_UNAVAILABLE", detail: "detail" in attempt ? attempt.detail : "AI proposals are not available for this project" };
+      } else if ("detail" in attempt) {
+        fallback = { reason: attempt.reason, detail: attempt.detail }; // AI was tried and failed: the bid still goes out, from templates
+      }
+    }
+
+    if (!proposal) {
+      const assembled = assembleProposal({
+        categories: assembly.categories,
+        templates: assembly.templates,
+        projectSkills: project.skills,
+        accountSkills: skillView,
+        context: { projectTitle: project.title, country: client?.countryName ?? undefined },
+        rng,
+        skillId: selection.skill.id,
+      });
+      if (!assembled.ok) return { ok: false, reason: assembled.reason === "excluded_skill" ? "EXCLUDED_SKILL" : assembled.reason === "no_matching_skill" ? "NO_MATCHING_SKILL" : "NO_MATCHING_TEMPLATE", detail: assembled.detail };
+      // Links in the user's own templates are theirs; any other link in a proposal fails the guard (PRD FR-084).
+      const ownLinks = assembly.templates.flatMap((t) => t.content.match(URL_PATTERN) ?? []);
+      const quality = checkProposalQuality(assembled.text, { allowedLinks: ownLinks, recentBids: await this.repo.recentTexts(this.db, account.id, RECENT_BIDS), maxSimilarity: this.options.maxSimilarity });
+      proposal = { text: assembled.text, kind: "basic", templateIds: assembled.paragraphs.map((p) => p.templateId), quality: { ok: quality.ok, issues: quality.issues } };
     }
 
     const bidInfo = opts.bidInfo ?? (await this.readBidInfo(account, project));
     const quote = await this.quote(account, project, bidInfo, rng);
     if ("ok" in quote) return quote;
 
-    // Links in the user's own templates are theirs; any other link in a proposal fails the guard (PRD FR-084).
-    const ownLinks = assembly.templates.flatMap((t) => t.content.match(URL_PATTERN) ?? []);
-    const quality = checkProposalQuality(assembled.text, {
-      allowedLinks: ownLinks,
-      recentBids: await this.repo.recentTexts(this.db, account.id, RECENT_BIDS),
-      maxSimilarity: this.options.maxSimilarity,
-    });
-
     return {
       ok: true,
       amount: quote.amount,
       amountUsd: quote.amountUsd,
       periodDays: quote.periodDays,
-      text: assembled.text,
-      kind: "basic",
-      skill: assembled.skill,
-      templateIds: assembled.paragraphs.map((p) => p.templateId),
+      text: proposal.text,
+      kind: proposal.kind,
+      skill: selection.skill,
+      templateIds: proposal.templateIds,
+      ...(proposal.ai ? { ai: proposal.ai } : {}),
+      ...(fallback ? { fallback } : {}),
       priceSource: quote.priceSource,
       periodSource: quote.periodSource,
       clamped: quote.clamped,
       allowedRange: { minimum: bidInfo.minimum, maximum: bidInfo.maximum },
       suggestedByFreelancer: { amount: bidInfo.defaultAmount, periodDays: bidInfo.defaultPeriodDays },
-      quality: { ok: quality.ok, issues: quality.issues },
+      quality: proposal.quality,
     };
+  }
+
+  /**
+   * One attempt at an AI proposal. It is skipped quietly when it does not apply (not configured, no AI template for the
+   * skill, or the project does not meet the account's AI filters, PRD FR-120) and reported as a failure when it was tried
+   * and did not work (a provider error, the hourly ceiling, an unfilled placeholder, a proposal that failed the guard).
+   * `explicit` is true when the person asked for AI: the account's AI filters then do not decide, the person did.
+   */
+  private async tryAi(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, selection: { skill: { id: number; name: string }; matching: { id: number; name: string }[] }, rng: Rng, explicit: boolean): Promise<AiAttempt> {
+    const llm = this.options.llm;
+    if (!llm) return { ok: false, reason: "NOT_CONFIGURED" };
+
+    const candidates = await this.aiTemplates.forSkill(account.id, selection.skill.id);
+    if (!candidates.length) return { ok: false, reason: "NO_AI_TEMPLATE" };
+    const template = candidates[Math.floor(rng() * candidates.length)] ?? candidates[0];
+    if (!template) return { ok: false, reason: "NO_AI_TEMPLATE" };
+
+    if (!explicit) {
+      const now = this.options.now?.() ?? new Date();
+      if ((await this.matching.recheck(account.id, project, client, now, "ai")).length) return { ok: false, reason: "FILTERS" };
+    }
+
+    const prompt = buildAiPrompt({
+      project: { title: project.title, description: project.description, skills: project.skills.map((s) => s.name), country: client?.countryName ?? null },
+      template: { id: template.id, wordCount: template.wordCount, content: template.content, portfolioLinks: template.portfolioLinks },
+      skill: selection.skill.name,
+      matchingSkills: selection.matching.map((s) => s.name),
+    });
+    if (prompt.unresolved.length) return { ok: false, reason: "AI_TEMPLATE_UNRESOLVED", detail: `the AI template has placeholders that could not be filled: ${prompt.unresolved.join(", ")}` };
+
+    // A ceiling on spend: past it, bids carry on from templates instead of calling the provider.
+    const budget = await this.options.callLimiter?.hit("llm", "global", this.options.maxLlmCallsPerHour, 3600);
+    if (budget && !budget.allowed) return { ok: false, reason: "LLM_BUDGET", detail: `the hourly limit of ${this.options.maxLlmCallsPerHour} AI calls was reached` };
+
+    let result;
+    try {
+      result = await llm.generate({ system: prompt.system, user: prompt.user, maxOutputTokens: this.options.maxOutputTokens });
+    } catch (err) {
+      if (!(err instanceof LlmError)) throw err; // a bug, not a provider answer
+      return { ok: false, reason: "LLM_ERROR", detail: err.fatal ? `the AI provider rejected the request (HTTP ${err.status ?? "?"}); check the key and the model` : err.message };
+    }
+
+    const text = cleanModelOutput(result.text);
+    const quality = checkAiProposal(text, { template: { id: template.id, wordCount: template.wordCount, content: template.content, portfolioLinks: template.portfolioLinks }, recentBids: await this.repo.recentTexts(this.db, account.id, RECENT_BIDS), maxSimilarity: this.options.maxSimilarity });
+    if (!quality.ok) return { ok: false, reason: "AI_QUALITY", detail: `the AI proposal failed the quality check: ${quality.issues.map((i) => i.code).join(", ")}` };
+
+    return { ok: true, text, ai: { templateId: template.id, model: result.usage.model, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens }, quality: { ok: true, issues: [] } };
   }
 }

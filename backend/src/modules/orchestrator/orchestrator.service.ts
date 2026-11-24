@@ -163,6 +163,7 @@ export class Orchestrator implements DecisionListener {
       periodDays: plan.periodDays,
       description: plan.text,
       templateIds: plan.templateIds,
+      ai: plan.ai,
     });
     if (!bid) {
       await this.d.matching.setBidState(evaluationId, "done");

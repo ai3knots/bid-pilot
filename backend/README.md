@@ -6,6 +6,10 @@ TypeScript (strict), Express 5, PostgreSQL + Drizzle, Redis. Architecture and ph
 
 **No real bid can be placed unless `BIDS_LIVE` is exactly `true`.** By default the bid gateway only records what it would have sent (status `simulated`). No Compose file sets it to true, and the live gateway has never been run against Freelancer. Reads from Freelancer are always real: the poller makes read-only calls with the stored token.
 
+## AI proposals (off by default)
+
+Set `LLM_PROVIDER` (`anthropic` or `openai`), `LLM_API_KEY` and `LLM_MODEL` to turn them on; start-up refuses a provider without a key and model. Every AI failure, and every AI proposal that fails the quality guard, falls back to a template bid, so AI never blocks a bid. `LLM_MAX_CALLS_PER_HOUR` caps provider calls. **The adapters have not been run against a real provider yet:** try `POST /accounts/:id/projects/:projectId/preview-bid` with `{ "mode": "ai" }` on a few real projects and read the proposals before relying on it.
+
 ## The processes
 
 | Process | Command | What it does | Compose |
@@ -45,7 +49,7 @@ Production: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up 
 
 ## API (all under `/api/v1`, JSON, session cookie)
 
-`POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password`; `GET|POST /accounts`, `GET|PATCH /accounts/:id`, `PUT /accounts/:id/token`; and under `/accounts/:accountId/`: `skills` (+ `/sync`, `/priority`), `skill-sets`, `template-categories` (+ `/defaults`, `/:id/move`), `templates`, `ai-templates`, `autobid`, `filters/:kind` (`bid` or `ai`), `pricing` (+ `/price-rules`, `/period-rules`), `projects` (the feed, newest first, cursor-paged; `POST /:projectId/preview-bid` generates a draft and sends nothing; `POST /:projectId/bids` places a bid: `{}` is Place Bid, `{ skillId }` a skill link, `{ text, amount, periodDays }` Customize; send an `Idempotency-Key` header to make a repeated request harmless), `bids` (history, `/allowance`). `GET /events` is a server-sent event stream (`project.matched`, `bid.result`; `?accountId=` filters). Manual bids are recorded, not sent, while `BIDS_LIVE` is off. Administrators also have `GET|PUT|DELETE /admin/kill-switch` (global, or `accountId` for one account). Success is `{ data, meta }`, failure is `{ error: { code, message, details?, requestId } }`. Another user's account answers 404.
+`POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password`; `GET|POST /accounts`, `GET|PATCH /accounts/:id`, `PUT /accounts/:id/token`; and under `/accounts/:accountId/`: `skills` (+ `/sync`, `/priority`), `skill-sets`, `template-categories` (+ `/defaults`, `/:id/move`), `templates`, `ai-templates`, `autobid`, `filters/:kind` (`bid` or `ai`), `pricing` (+ `/price-rules`, `/period-rules`), `projects` (the feed, newest first, cursor-paged; `POST /:projectId/preview-bid` generates a draft and sends nothing; `POST /:projectId/bids` places a bid: `{}` is Place Bid, `{ skillId }` a skill link, `{ text, amount, periodDays }` Customize; send an `Idempotency-Key` header to make a repeated request harmless), `bids` (history, `/allowance`). `GET /events` is a server-sent event stream (`project.matched`, `bid.result`; `?accountId=` filters). Manual bids are recorded, not sent, while `BIDS_LIVE` is off. Previews and bids take an optional `mode` (`auto`, `ai` or `basic`); `POST /ai-templates/wizard` turns the setup answers into an AI template draft. Administrators also have `GET|PUT|DELETE /admin/kill-switch` (global, or `accountId` for one account). Success is `{ data, meta }`, failure is `{ error: { code, message, details?, requestId } }`. Another user's account answers 404.
 
 ## Rules worth knowing
 - Never `drizzle-kit push`. Migrations are generated, reviewed, committed and applied by `src/entrypoints/migrate.ts`.

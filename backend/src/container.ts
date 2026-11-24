@@ -8,6 +8,8 @@ import { createPool } from "./infra/db/pool.js";
 import { LiveBidGateway, RecordingBidGateway, type BidGateway } from "./infra/freelancer/bidGateway.js";
 import { RateLimitedReader } from "./infra/freelancer/rateLimited.js";
 import { createReaderFactory, type ReaderFactory } from "./infra/freelancer/reader.js";
+import { createLlmGateway } from "./infra/llm/factory.js";
+import type { LlmGateway } from "./infra/llm/gateway.js";
 import type { Closer } from "./infra/http/shutdown.js";
 import { createLogger, type Logger } from "./infra/logging/logger.js";
 import { BidQueue } from "./infra/queue/bidQueue.js";
@@ -91,6 +93,8 @@ export interface ContainerOverrides {
   readers?: ReaderFactory;
   /** Tests inject a recorder or a fake gateway. */
   gateway?: BidGateway;
+  /** Tests inject a scripted language model. Production builds one from LLM_PROVIDER (none by default). */
+  llm?: LlmGateway;
   /** Receives every project that passes both matching stages, in addition to the orchestrator when it is present. */
   listener?: DecisionListener;
   /** Tests run the services against a fixed clock. */
@@ -172,7 +176,17 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
   const projects = new ProjectsService(db, new ProjectsRepository());
   const matching = new MatchingService(db, new MatchingRepository(), accounts, skills, filters);
   const bidsRepo = new BidsRepository();
-  const planner = new BidPlanner(db, bidsRepo, accounts, skills, templates, pricing, { maxSimilarity: env.BID_MAX_SIMILARITY });
+  const aiTemplates = new AiTemplatesService(db, new AiTemplatesRepository(), skills);
+  // AI proposals are off unless a provider is configured; a bid then simply comes from templates.
+  const llm = overrides.llm ?? createLlmGateway(env);
+  const planner = new BidPlanner(db, bidsRepo, accounts, skills, templates, pricing, aiTemplates, matching, {
+    maxSimilarity: env.BID_MAX_SIMILARITY,
+    llm,
+    maxOutputTokens: env.LLM_MAX_OUTPUT_TOKENS,
+    maxLlmCallsPerHour: env.LLM_MAX_CALLS_PER_HOUR,
+    callLimiter: limiter,
+    ...clock,
+  });
   const bids = new BidsService(db, bidsRepo, planner, projects, matching, now);
 
   // The one place the "no real bid unless BIDS_LIVE=true" rule is enforced: a recorder, unless explicitly switched on.
@@ -242,7 +256,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     skills,
     skillSets: new SkillSetsService(db, new SkillSetsRepository(), skills),
     templates,
-    aiTemplates: new AiTemplatesService(db, new AiTemplatesRepository(), skills),
+    aiTemplates,
     autobid,
     filters,
     pricing,

@@ -8,7 +8,9 @@ export const historyQuery = z.object({
 export const projectParams = z.object({ projectId: z.coerce.number().int().positive() });
 
 /** Generate Random Bid (no body), or generate for one skill (a skill link, or per-skill generation in Customize). */
-export const previewBody = z.object({ skillId: z.number().int().positive().optional() }).optional().default({});
+/** `mode`: "auto" (the account's rules decide between AI and templates, the default), "ai" or "basic". */
+const mode = z.enum(["auto", "ai", "basic"]);
+export const previewBody = z.object({ skillId: z.number().int().positive().optional(), mode: mode.optional() }).optional().default({});
 
 /**
  * Place Bid sends `{}`; a skill link sends `skillId`; Customize sends the text and/or price it edited. Anything left out
@@ -20,6 +22,7 @@ export const placeBidBody = z
     amount: z.number().positive().max(10_000_000).optional(),
     periodDays: z.number().int().min(1).max(365).optional(),
     text: z.string().trim().min(1).max(5000).optional(),
+    mode: mode.optional(),
   })
   .optional()
   .default({});

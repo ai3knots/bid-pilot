@@ -31,6 +31,10 @@ export class BidsRepository {
       periodDays: b.periodDays,
       description: b.description,
       templateIds: b.templateIds,
+      aiTemplateId: b.ai?.templateId ?? null,
+      aiModel: b.ai?.model ?? null,
+      aiInputTokens: b.ai?.inputTokens ?? null,
+      aiOutputTokens: b.ai?.outputTokens ?? null,
       status: "pending" as const,
     };
     const [row] = await exec

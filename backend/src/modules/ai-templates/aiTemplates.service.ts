@@ -1,7 +1,7 @@
 import type { Db } from "../../infra/db/client.js";
 import { withTransaction } from "../../infra/db/client.js";
 import { NotFoundError, ValidationError } from "../../shared/errors/appError.js";
-import { AI_WILDCARDS } from "../proposals/index.js";
+import { AI_WILDCARDS, buildWizardDraft, type WizardAnswers, type WizardDraft } from "../proposals/index.js";
 import type { SkillsService } from "../skills/index.js";
 import { assertKnownWildcards } from "../templates/index.js";
 import type { AiTemplatesRepository } from "./aiTemplates.repository.js";
@@ -16,6 +16,12 @@ export class AiTemplatesService {
 
   list(accountId: number, opts: { q?: string | undefined; skillId?: number | undefined; sort: AiTemplateSort; order: "asc" | "desc"; page: number; pageSize: number }) {
     return this.repo.list(this.db, accountId, opts);
+  }
+
+  /** Every live AI template written for this skill (PRD section 3.7: pick an AI template matching the chosen skill). */
+  async forSkill(accountId: number, skillId: number): Promise<AiTemplateView[]> {
+    const { rows } = await this.repo.list(this.db, accountId, { skillId, sort: "createdAt", order: "asc", page: 1, pageSize: 100 });
+    return rows;
   }
 
   async get(accountId: number, id: number): Promise<AiTemplateView> {
@@ -42,6 +48,18 @@ export class AiTemplatesService {
       await this.repo.replaceSkills(tx, id, input.skillIds);
     });
     return this.get(accountId, id);
+  }
+
+  /**
+   * "Help me set up templates" (PRD FR-051): turns the answers into an AI template draft for the person to review and save
+   * through the normal create call. Nothing is stored here. Links belong in the portfolio field, not in the text.
+   */
+  wizard(answers: WizardAnswers): WizardDraft {
+    const draft = buildWizardDraft(answers);
+    if (/\bhttps?:\/\//i.test(`${answers.experience} ${answers.closingName ?? ""}`)) {
+      throw new ValidationError([{ path: "experience", message: "put links in portfolioLinks, not in the text" }]);
+    }
+    return draft;
   }
 
   async remove(accountId: number, id: number): Promise<void> {

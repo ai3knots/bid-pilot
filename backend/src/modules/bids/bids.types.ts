@@ -21,6 +21,15 @@ export interface NewBid {
   periodDays: number;
   description: string;
   templateIds: number[];
+  /** For an AI bid: which AI template and model produced the text, and what it cost. */
+  ai?: AiUsage | undefined;
+}
+
+export interface AiUsage {
+  templateId: number;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
 }
 
 /** How a bid is described to people (PRD FR-152): bids BidPilot made versus bids placed directly on Freelancer. */
@@ -64,7 +73,7 @@ export interface BidEvents {
   bidResult(accountId: number, event: BidResultEvent): Promise<void>;
 }
 
-export type PlanFailure = "EXCLUDED_SKILL" | "NO_MATCHING_SKILL" | "NO_MATCHING_TEMPLATE" | "BUDGET_UNUSABLE" | "QUALITY_FAILED";
+export type PlanFailure = "EXCLUDED_SKILL" | "NO_MATCHING_SKILL" | "NO_MATCHING_TEMPLATE" | "BUDGET_UNUSABLE" | "QUALITY_FAILED" | "AI_UNAVAILABLE" | "NO_AI_TEMPLATE";
 
 export interface BidPlan {
   ok: true;
@@ -72,9 +81,13 @@ export interface BidPlan {
   amountUsd: number;
   periodDays: number;
   text: string;
-  kind: "basic";
+  kind: "ai" | "basic";
   skill: { id: number; name: string };
   templateIds: number[];
+  /** Present for an AI proposal. */
+  ai?: AiUsage;
+  /** Present when AI was tried and the bid fell back to templates (PRD FR-060): why, in words and as a code. */
+  fallback?: { reason: string; detail: string };
   priceSource: "fixed_rule" | "formula";
   periodSource: "rule" | "default";
   clamped: boolean;

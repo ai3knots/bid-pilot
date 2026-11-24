@@ -22,6 +22,13 @@
       "when": 1795531301952,
       "tag": "0002_bids",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795536437114,
+      "tag": "0003_ai_bids",
+      "breakpoints": true
     }
   ]
 }
