@@ -83,6 +83,8 @@ export class AutobidService {
 
   /** Turns autobidding off and says why (PRD FR-074, FR-075, FR-077: the first limit reached stops it). */
   async stop(accountId: number, reason: string): Promise<void> {
+    // The settings row is created on first read, so an account that never opened the page has none yet.
+    await this.repo.getOrCreate(this.db, accountId);
     await this.repo.update(this.db, accountId, { enabled: false, stoppedReason: reason });
     await this.audit.record({ accountId, action: "autobid.stopped", details: { reason } });
   }

@@ -1,0 +1,90 @@
+import type { EventBus } from "../../infra/redis/eventBus.js";
+import type { Logger } from "../../infra/logging/logger.js";
+import { sanitizeText } from "../../shared/domain/sanitize.js";
+import type { AccountsService } from "../accounts/index.js";
+import type { BidEvents, BidResultEvent } from "../bids/index.js";
+import type { DecisionListener, WouldBidEvent } from "../ingest/index.js";
+import type { ProjectsService } from "../projects/index.js";
+
+/** The events the front end receives (PRD FR-132). Kept small and explicit: it is a public contract. */
+export type NotificationEvent =
+  | {
+      type: "project.matched";
+      accountId: number;
+      /** The front end plays the sound (FR-133) on this event. */
+      project: {
+        id: number;
+        freelancerProjectId: number;
+        title: string;
+        description: string;
+        type: string;
+        currency: string;
+        budget: { min: number | null; max: number | null };
+        skills: { id: number; name: string }[];
+        postedAt: string;
+        clientCountry: string | null;
+      };
+    }
+  | ({ type: "bid.result"; accountId: number } & BidResultEvent);
+
+const DESCRIPTION_LIMIT = 600;
+
+/**
+ * Turns what the system notices into events for the people it concerns. A project that matches an account is announced
+ * to that account's owner whether the account bids by itself or waits for a click (PRD section 5: "in both modes the
+ * user is notified"). Titles and descriptions come from strangers, so they are cleaned before they leave.
+ */
+export class NotificationService implements DecisionListener, BidEvents {
+  constructor(
+    private readonly bus: EventBus,
+    private readonly accounts: AccountsService,
+    private readonly projects: ProjectsService,
+    private readonly logger: Logger,
+  ) {}
+
+  static channel(userId: number): string {
+    return `user:${userId}`;
+  }
+
+  async onWouldBid(events: readonly WouldBidEvent[]): Promise<void> {
+    for (const e of events) {
+      try {
+        const [account, [project], client] = await Promise.all([this.accounts.findById(e.accountId), this.projects.facts([e.projectId]), this.projects.clientOf(e.projectId)]);
+        if (!account || !project) continue;
+        await this.publish(account.userId, {
+          type: "project.matched",
+          accountId: account.id,
+          project: {
+            id: project.id,
+            freelancerProjectId: project.freelancerProjectId,
+            title: sanitizeText(project.title, 200),
+            description: sanitizeText(project.description, DESCRIPTION_LIMIT),
+            type: project.type,
+            currency: project.currencyCode,
+            budget: { min: project.budgetMin, max: project.budgetMax },
+            skills: project.skills,
+            postedAt: project.postedAt.toISOString(),
+            clientCountry: client?.countryCode ?? null,
+          },
+        });
+      } catch (err) {
+        // A notification must never undo the decision it announces.
+        this.logger.warn({ err: { message: (err as Error).message }, accountId: e.accountId }, "could not publish a match notification");
+      }
+    }
+  }
+
+  async bidResult(accountId: number, event: BidResultEvent): Promise<void> {
+    const account = await this.accounts.findById(accountId);
+    if (!account) return;
+    await this.publish(account.userId, { type: "bid.result", accountId, ...event, title: sanitizeText(event.title, 200) });
+  }
+
+  subscribe(userId: number, handler: (event: NotificationEvent) => void): Promise<() => Promise<void>> {
+    return this.bus.subscribe(NotificationService.channel(userId), (e) => handler(e as NotificationEvent));
+  }
+
+  private publish(userId: number, event: NotificationEvent): Promise<void> {
+    return this.bus.publish(NotificationService.channel(userId), event);
+  }
+}

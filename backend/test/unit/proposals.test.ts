@@ -84,6 +84,18 @@ describe("selectSkill", () => {
     for (let seed = 1; seed <= 100; seed++) expect(selectSkill(project, account, seededRng(seed))).toMatchObject({ ok: true, skill: { id: 2 } });
   });
 
+  it("uses the skill the user clicked, even over a higher-priority one, but only if it is usable", () => {
+    const account = [skill(1, "PHP", { priority: 1 }), skill(2, "MySQL"), skill(3, "Python", { enabled: false })];
+    for (let seed = 1; seed <= 50; seed++) expect(selectSkill(project, account, seededRng(seed), 2)).toMatchObject({ ok: true, skill: { id: 2 } });
+    expect(selectSkill(project, account, seededRng(1), 3)).toMatchObject({ ok: false, reason: "no_matching_skill" }); // switched off
+    expect(selectSkill(project, account, seededRng(1), 99)).toMatchObject({ ok: false, reason: "no_matching_skill" }); // not a project skill
+  });
+
+  it("an excluded skill still blocks the project, whichever skill was clicked", () => {
+    const account = [skill(1, "PHP"), skill(3, "Python", { state: "excluded" })];
+    expect(selectSkill(project, account, seededRng(1), 1)).toMatchObject({ ok: false, reason: "excluded_skill" });
+  });
+
   it("is random across matching skills when none has a priority (FR-016)", () => {
     const account = [skill(1, "PHP"), skill(2, "MySQL"), skill(3, "Python")];
     const seen = new Set<number>();

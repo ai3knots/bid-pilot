@@ -20,6 +20,8 @@ function main(): void {
     timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
     server,
     closers: container.closers,
+    // Open notification streams never end by themselves, and the server cannot close while one is open.
+    onDrain: () => container.sse.closeAll(),
   });
 
   process.on("SIGTERM", () => void shutdown("SIGTERM"));

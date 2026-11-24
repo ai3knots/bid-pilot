@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { validate } from "../../shared/http/validate.js";
 import type { BidsController } from "./bids.controller.js";
-import { historyQuery, previewParams } from "./bids.dto.js";
+import { historyQuery, placeBidBody, previewBody, projectParams } from "./bids.dto.js";
 
 /** Mounted at /accounts/:accountId/bids: the bid history (My Projects) and the monthly allowance. */
 export function bidsRoutes(controller: BidsController): Router {
@@ -11,9 +11,13 @@ export function bidsRoutes(controller: BidsController): Router {
   return router;
 }
 
-/** Mounted at /accounts/:accountId/projects: what would be bid on a project. Read-only, sends nothing. */
-export function previewRoutes(controller: BidsController): Router {
+/**
+ * Mounted at /accounts/:accountId/projects. `preview-bid` generates a draft and sends nothing (Generate Random Bid, and
+ * generating for one skill, both repeatable). `bids` places a bid on a project: Place Bid, a skill link, or Customize.
+ */
+export function projectBidRoutes(controller: BidsController): Router {
   const router = Router({ mergeParams: true });
-  router.post("/:projectId/preview-bid", validate({ params: previewParams }), controller.preview);
+  router.post("/:projectId/preview-bid", validate({ params: projectParams, body: previewBody }), controller.preview);
+  router.post("/:projectId/bids", validate({ params: projectParams, body: placeBidBody }), controller.place);
   return router;
 }

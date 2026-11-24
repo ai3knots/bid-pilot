@@ -2,11 +2,12 @@ import { Router } from "express";
 import type { Container } from "./container.js";
 import { AccountsController, accountScope, accountsRoutes } from "./modules/accounts/index.js";
 import { AdminController, adminRoutes, requireAdmin } from "./modules/admin/index.js";
-import { BidsController, bidsRoutes, previewRoutes } from "./modules/bids/index.js";
+import { BidsController, bidsRoutes, projectBidRoutes } from "./modules/bids/index.js";
 import { AiTemplatesController, aiTemplatesRoutes } from "./modules/ai-templates/index.js";
 import { AuthController, authRoutes, requireAuth } from "./modules/auth/index.js";
 import { AutobidController, autobidRoutes } from "./modules/autobid/index.js";
 import { FiltersController, filtersRoutes } from "./modules/filters/index.js";
+import { NotificationsController, notificationsRoutes } from "./modules/notifications/index.js";
 import { PricingController, pricingRoutes } from "./modules/pricing/index.js";
 import { ProjectsController, projectsRoutes } from "./modules/projects/index.js";
 import { SkillSetsController, skillSetsRoutes } from "./modules/skill-sets/index.js";
@@ -41,9 +42,10 @@ export function buildApiRouter(container: Container): Router {
   api.use("/accounts/:accountId/filters", scope, filtersRoutes(new FiltersController(services.filters)));
   api.use("/accounts/:accountId/pricing", scope, pricingRoutes(new PricingController(services.pricing)));
   api.use("/accounts/:accountId/projects", scope, projectsRoutes(new ProjectsController(services.projects)));
-  const bids = new BidsController(services.bids);
-  api.use("/accounts/:accountId/projects", scope, previewRoutes(bids));
+  const bids = new BidsController(services.bids, services.manualBids);
+  api.use("/accounts/:accountId/projects", scope, projectBidRoutes(bids));
   api.use("/accounts/:accountId/bids", scope, bidsRoutes(bids));
+  api.use("/events", notificationsRoutes(new NotificationsController(container.sse)));
   api.use("/admin", adminRoutes(new AdminController(services.admin), requireAdmin(services.users)));
 
   return api;

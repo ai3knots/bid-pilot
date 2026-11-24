@@ -1,7 +1,11 @@
 import type { Request, Response } from "express";
+import { ValidationError } from "../../shared/errors/appError.js";
+import { getAuth } from "../../shared/http/authContext.js";
 import { sendData } from "../../shared/http/envelope.js";
 import { getValid } from "../../shared/http/validate.js";
 import { getAccount } from "../accounts/index.js";
+import { idempotencyKey } from "./bids.dto.js";
+import type { ManualBidInput, ManualBidService } from "./bids.manual.js";
 import type { BidsService, Preview } from "./bids.service.js";
 
 function presentPreview(p: Preview) {
@@ -42,7 +46,10 @@ function presentPreview(p: Preview) {
 }
 
 export class BidsController {
-  constructor(private readonly service: BidsService) {}
+  constructor(
+    private readonly service: BidsService,
+    private readonly manual: ManualBidService,
+  ) {}
 
   history = async (_req: Request, res: Response): Promise<void> => {
     const { query } = getValid<unknown, { limit: number; cursor?: string }>(res);
@@ -55,7 +62,21 @@ export class BidsController {
   };
 
   preview = async (_req: Request, res: Response): Promise<void> => {
-    const { params } = getValid<{ projectId: number }>(res);
-    sendData(res, presentPreview(await this.service.preview(getAccount(res), params.projectId)));
+    const { params, body } = getValid<{ projectId: number }, unknown, { skillId?: number }>(res);
+    sendData(res, presentPreview(await this.service.preview(getAccount(res), params.projectId, body)));
+  };
+
+  /** Place Bid, a skill link, or Customize. Answers 201 with the bid; a repeated Idempotency-Key answers 200 with the same bid. */
+  place = async (req: Request, res: Response): Promise<void> => {
+    const { params, body } = getValid<{ projectId: number }, unknown, ManualBidInput>(res);
+    const header = req.header("idempotency-key");
+    let key: string | undefined;
+    if (header !== undefined) {
+      const parsed = idempotencyKey.safeParse(header);
+      if (!parsed.success) throw new ValidationError([{ path: "Idempotency-Key", message: parsed.error.issues[0]?.message ?? "is not valid" }]);
+      key = parsed.data;
+    }
+    const result = await this.manual.place(getAuth(res).userId, getAccount(res), params.projectId, body, key);
+    sendData(res, { bid: result.bid, simulated: result.simulated, replayed: result.replayed }, {}, result.replayed ? 200 : 201);
   };
 }

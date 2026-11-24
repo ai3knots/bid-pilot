@@ -41,8 +41,9 @@ export type SkillSelection =
  *  - A project with any excluded skill is never bid on (FR-013); an excluded skill wins over an included one.
  *  - Eligible skills are the project's skills that are included and enabled on the account (FR-018: one is enough).
  *  - The highest-priority eligible skill is used when any has a priority; otherwise one is picked at random (FR-016).
+ *  - When the user clicks a specific skill (PRD section 3.14), that skill is used if it is one of the eligible ones.
  */
-export function selectSkill(projectSkills: readonly ProjectSkill[], accountSkills: readonly AccountSkill[], rng: Rng = Math.random): SkillSelection {
+export function selectSkill(projectSkills: readonly ProjectSkill[], accountSkills: readonly AccountSkill[], rng: Rng = Math.random, chosenSkillId?: number): SkillSelection {
   const excluded = new Set(accountSkills.filter((s) => s.state === "excluded").map((s) => s.id));
   const blocked = projectSkills.filter((s) => excluded.has(s.id));
   if (blocked.length) return { ok: false, reason: "excluded_skill", detail: blocked.map((s) => s.name).join(", ") };
@@ -50,6 +51,12 @@ export function selectSkill(projectSkills: readonly ProjectSkill[], accountSkill
   const usable = new Map(accountSkills.filter((s) => s.state === "included" && s.enabled).map((s) => [s.id, s]));
   const matching = projectSkills.filter((s) => usable.has(s.id));
   if (!matching.length) return { ok: false, reason: "no_matching_skill", detail: "no project skill is included and enabled" };
+
+  if (chosenSkillId !== undefined) {
+    const chosen = matching.find((s) => s.id === chosenSkillId);
+    if (!chosen) return { ok: false, reason: "no_matching_skill", detail: "that skill is not one of the project's skills that the account has switched on" };
+    return { ok: true, skill: chosen, matching };
+  }
 
   const prioritised = matching.filter((s) => usable.get(s.id)?.priority != null);
   let pool = matching;
@@ -69,6 +76,8 @@ export interface AssembleInput {
   accountSkills: readonly AccountSkill[];
   context: Omit<WildcardContext, "jobSkills" | "matchingSkills">;
   rng?: Rng;
+  /** Build the proposal around this project skill (a skill link, or per-skill generation in Customize). */
+  skillId?: number;
   /** Chance that a category with "include in every bid" off is included in a given bid. The PRD says only "may be skipped". */
   optionalCategoryProbability?: number;
 }
@@ -91,7 +100,7 @@ export type AssembleResult =
  */
 export function assembleProposal(input: AssembleInput): AssembleResult {
   const rng = input.rng ?? Math.random;
-  const selection = selectSkill(input.projectSkills, input.accountSkills, rng);
+  const selection = selectSkill(input.projectSkills, input.accountSkills, rng, input.skillId);
   if (!selection.ok) return selection;
 
   const ctx: WildcardContext = {

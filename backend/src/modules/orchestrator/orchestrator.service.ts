@@ -1,5 +1,3 @@
-import { classifyBidError } from "../../infra/freelancer/classify.js";
-import type { BidGateway } from "../../infra/freelancer/bidGateway.js";
 import { LocalRateLimitError } from "../../infra/freelancer/rateLimited.js";
 import type { Logger } from "../../infra/logging/logger.js";
 import type { BidJobData, BidQueuePort, JobResult } from "../../infra/queue/bidQueue.js";
@@ -11,7 +9,7 @@ import { PreconditionFailedError, UpstreamError } from "../../shared/errors/appE
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
 import type { AutobidService } from "../autobid/index.js";
-import type { BidsService } from "../bids/index.js";
+import type { BidEvents, BidSender, BidsService, SendResult } from "../bids/index.js";
 import type { DecisionListener, WouldBidEvent } from "../ingest/index.js";
 import { REASON, type MatchingService, type Reason } from "../matching/index.js";
 import type { ClientFacts, ProjectFacts, ProjectsService } from "../projects/index.js";
@@ -23,12 +21,6 @@ const LOCK_TTL_MS = 120_000;
 const LOCK_BUSY_DELAY_MS = 3_000;
 /** A reservation still pending after this long was abandoned by a process that died. */
 const STALE_PENDING_MS = 5 * 60_000;
-/** Unrecognised bid errors tolerated per hour before the account is stopped. */
-const UNRECOGNISED_TOLERATED = 2;
-
-interface AttemptLimiter {
-  hit(scope: string, subject: string, limit: number, windowSeconds: number): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
-}
 
 export interface OrchestratorDeps {
   accounts: AccountsService;
@@ -36,12 +28,14 @@ export interface OrchestratorDeps {
   bids: BidsService;
   matching: MatchingService;
   projects: ProjectsService;
-  gateway: BidGateway;
+  /** Sends a reserved bid and records the outcome; shared with manual bidding. */
+  sender: BidSender;
   kill: KillSwitch;
   coordinator: BidCoordinator;
   queue: BidQueuePort;
-  failures: AttemptLimiter;
   audit: AuditService;
+  /** Where bid results are announced to the user's open pages. Optional. */
+  events?: BidEvents;
   logger: Logger;
   maxProjectAgeSeconds: number;
   now?: () => Date;
@@ -191,73 +185,55 @@ export class Orchestrator implements DecisionListener {
       return DONE;
     }
 
-    const started = Date.now();
-    try {
-      const outcome = await this.d.gateway.place(account.id, {
-        freelancerProjectId: project.freelancerProjectId,
-        bidderId: account.freelancerUserId,
-        amount: plan.amount,
-        periodDays: plan.periodDays,
-        description: plan.text,
-      });
-      const simulated = outcome.kind === "simulated";
-      await this.d.bids.finish(bid.id, { status: simulated ? "simulated" : "placed", freelancerBidId: outcome.kind === "placed" ? outcome.freelancerBidId : null, placedAt: this.now() });
-      await this.d.bids.addAttempt({ bidId: bid.id, durationMs: Date.now() - started, httpStatus: simulated ? null : 200, errorCode: null, retryable: false, outcome: simulated ? "simulated" : "success" });
-      await this.d.matching.setBidState(evaluationId, "done");
-      const settings = await this.d.autobid.get(account.id);
-      await this.d.coordinator.setNextSlot(account.id, this.now().getTime() + settings.intervalSeconds * 1000);
-      await this.d.audit.record({ accountId: account.id, action: simulated ? "bid.simulated" : "bid.placed", details: { bidId: bid.id, freelancerProjectId: project.freelancerProjectId, amount: plan.amount, periodDays: plan.periodDays } });
-      logger.info({ bidId: bid.id, freelancerProjectId: project.freelancerProjectId, simulated }, simulated ? "bid recorded (not sent: BIDS_LIVE is off)" : "bid placed");
-      return DONE;
-    } catch (err) {
-      return this.handleFailure(err, account, project, bid.id, evaluationId, Date.now() - started);
-    }
+    const sent = await this.d.sender.send(account, bid.id, {
+      freelancerProjectId: project.freelancerProjectId,
+      amount: plan.amount,
+      periodDays: plan.periodDays,
+      description: plan.text,
+    });
+    if (sent.kind === "failed") return this.handleFailure(sent, account, project, evaluationId);
+
+    await this.d.matching.setBidState(evaluationId, "done");
+    const settings = await this.d.autobid.get(account.id);
+    await this.d.coordinator.setNextSlot(account.id, this.now().getTime() + settings.intervalSeconds * 1000);
+    await this.d.audit.record({
+      accountId: account.id,
+      action: sent.simulated ? "bid.simulated" : "bid.placed",
+      details: { bidId: bid.id, source: "autobid", freelancerProjectId: project.freelancerProjectId, amount: plan.amount, periodDays: plan.periodDays },
+    });
+    await this.tellUser(account.id, { bidId: bid.id, freelancerProjectId: project.freelancerProjectId, title: project.title, status: sent.simulated ? "simulated" : "placed", source: "autobid", amount: plan.amount, currency: project.currencyCode });
+    logger.info({ bidId: bid.id, freelancerProjectId: project.freelancerProjectId, simulated: sent.simulated }, sent.simulated ? "bid recorded (not sent: BIDS_LIVE is off)" : "bid placed");
+    return DONE;
   }
 
-  /** Decides what a failed send means. Anything not recognised fails closed. */
-  private async handleFailure(err: unknown, account: AccountRecord, project: ProjectFacts, bidId: number, evaluationId: number, durationMs: number): Promise<JobResult> {
-    const failure = classifyBidError(err);
-    const status = (err as { status?: number | null }).status ?? null;
-    const attempt = (outcome: "retry" | "skip" | "failed", code: string | null, retryable: boolean) => this.d.bids.addAttempt({ bidId, durationMs, httpStatus: status, errorCode: code, retryable, outcome });
+  /** Notifying the user is a courtesy: if it fails the bid stands and the failure is only logged. */
+  private async tellUser(accountId: number, event: Parameters<BidEvents["bidResult"]>[1]): Promise<void> {
+    await this.d.events?.bidResult(accountId, event).catch((err: unknown) => this.d.logger.warn({ err }, "could not publish a bid event"));
+  }
+
+  /** The send failed and the sender has already recorded it. Decides what it means for this job and this project. */
+  private async handleFailure(sent: Extract<SendResult, { kind: "failed" }>, account: AccountRecord, project: ProjectFacts, evaluationId: number): Promise<JobResult> {
+    const { failure, attempts } = sent;
     await this.d.autobid.refundPlaced(account.id); // the bid did not go out, so its slot is given back
+    await this.d.sender.applyAccountPolicy(account, failure, project.freelancerProjectId);
 
     switch (failure.action) {
-      case "skip": {
-        await this.d.bids.finish(bidId, { status: "failed", errorCode: failure.code });
-        await attempt("skip", failure.code, false);
+      case "skip":
         await this.d.matching.overrideSkip(evaluationId, [{ code: REASON.PREFERRED_ONLY, message: "Freelancer refused the bid: only Preferred Freelancers can bid" }]);
         return DONE;
-      }
-      case "retry": {
-        await this.d.bids.finish(bidId, { status: "failed", errorCode: "RETRY" });
-        const attempts = await attempt("retry", "RETRY", true);
+      case "retry":
         if (attempts >= MAX_ATTEMPTS) {
           await this.d.matching.setBidState(evaluationId, "failed");
           await this.d.audit.record({ accountId: account.id, action: "bid.gave_up", details: { freelancerProjectId: project.freelancerProjectId, attempts } });
           return DONE;
         }
         return { delayMs: failure.afterMs ?? RETRY_DELAY_MS };
-      }
-      case "token_expired": {
-        await this.d.bids.finish(bidId, { status: "failed", errorCode: "TOKEN_EXPIRED" });
-        await attempt("failed", "TOKEN_EXPIRED", false);
-        await this.d.accounts.markTokenExpired(account.id, "Freelancer answered 401 to a bid");
-        await this.d.matching.setBidState(evaluationId, "none");
+      case "token_expired":
+        await this.d.matching.setBidState(evaluationId, "none"); // resumes after a new token while the project is fresh
         return DONE;
-      }
-      case "unrecognised": {
-        await this.d.bids.finish(bidId, { status: "failed", errorCode: `UNRECOGNISED:${failure.code}` });
-        await attempt("failed", failure.code, false);
+      case "unrecognised":
         await this.d.matching.setBidState(evaluationId, "failed");
-        await this.d.audit.record({ accountId: account.id, action: "bid.unrecognised_error", details: { code: failure.code, freelancerProjectId: project.freelancerProjectId } });
-        // A restriction we cannot recognise is the one thing that could hurt the account: stop after a repeat.
-        const seen = await this.d.failures.hit("bid-unrecognised", String(account.id), UNRECOGNISED_TOLERATED, 3600);
-        if (!seen.allowed) {
-          await this.d.autobid.stop(account.id, `repeated unrecognised bid errors (last: ${failure.code})`);
-          await this.d.accounts.restrict(account.id, `repeated unrecognised bid errors (last: ${failure.code})`);
-        }
         return DONE;
-      }
     }
   }
 

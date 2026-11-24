@@ -63,14 +63,14 @@ export class BidsService {
    * What BidPilot would bid on a stored project: proposal, price, period, the allowed range and the quality verdict.
    * Read-only: it makes one bid-info call to Freelancer and writes nothing.
    */
-  async preview(account: AccountRecord, projectId: number): Promise<Preview> {
+  async preview(account: AccountRecord, projectId: number, opts: { skillId?: number } = {}): Promise<Preview> {
     const project = await this.projects.get(projectId);
     const [client, evaluation, existing] = await Promise.all([
       this.projects.clientOf(project.id),
       this.matching.find(account.id, project.id),
       this.repo.find(this.db, account.id, project.freelancerProjectId),
     ]);
-    const plan = await this.planner.plan(account, project, client);
+    const plan = await this.planner.plan(account, project, client, Math.random, opts);
     return { project, client, evaluation, sent: false, plan, alreadyBid: existing !== null && existing.status !== "failed" };
   }
 
@@ -92,6 +92,10 @@ export class BidsService {
     const bid = await this.repo.findById(this.db, id);
     if (!bid) throw new NotFoundError("Bid not found");
     return bid;
+  }
+
+  async getView(id: number): Promise<BidView> {
+    return toView(await this.get(id));
   }
 
   // ---- used by the orchestrator -------------------------------------------------------------------------------
@@ -116,7 +120,7 @@ export class BidsService {
   }
 
   /** The proposal, price and period for a project, without sending anything. Delegates to the planner. */
-  plan(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, rng?: Rng): Promise<BidPlan | BidPlanRefusal> {
-    return this.planner.plan(account, project, client, rng);
+  plan(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, rng?: Rng, opts?: { skillId?: number }): Promise<BidPlan | BidPlanRefusal> {
+    return this.planner.plan(account, project, client, rng, opts);
   }
 }

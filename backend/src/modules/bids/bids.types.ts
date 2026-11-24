@@ -49,6 +49,21 @@ export interface BidView {
   bidCountAtBid: number | null;
 }
 
+/** Announces what happened to a bid, so the user's open pages can show it at once. Implemented by notifications. */
+export interface BidResultEvent {
+  bidId: number;
+  freelancerProjectId: number;
+  title: string;
+  status: "placed" | "simulated" | "failed";
+  source: BidSource;
+  amount: number;
+  currency: string;
+}
+
+export interface BidEvents {
+  bidResult(accountId: number, event: BidResultEvent): Promise<void>;
+}
+
 export type PlanFailure = "EXCLUDED_SKILL" | "NO_MATCHING_SKILL" | "NO_MATCHING_TEMPLATE" | "BUDGET_UNUSABLE" | "QUALITY_FAILED";
 
 export interface BidPlan {

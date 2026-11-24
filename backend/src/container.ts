@@ -14,6 +14,8 @@ import { BidQueue } from "./infra/queue/bidQueue.js";
 import { AttemptLimiter } from "./infra/redis/attemptLimiter.js";
 import { BidCoordinator } from "./infra/redis/bidCoordinator.js";
 import { createRedis } from "./infra/redis/connections.js";
+import { EventBus } from "./infra/redis/eventBus.js";
+import { IdempotencyStore } from "./infra/redis/idempotency.js";
 import { KillSwitch } from "./infra/redis/killSwitch.js";
 import { RateBudget } from "./infra/redis/rateBudget.js";
 import { SessionStore } from "./infra/redis/sessionStore.js";
@@ -23,11 +25,12 @@ import { AiTemplatesRepository, AiTemplatesService } from "./modules/ai-template
 import { AuditRepository, AuditService } from "./modules/audit/index.js";
 import { AuthService } from "./modules/auth/index.js";
 import { AutobidRepository, AutobidService } from "./modules/autobid/index.js";
-import { BidPlanner, BidsRepository, BidsService } from "./modules/bids/index.js";
+import { BidPlanner, BidSender, BidsRepository, BidsService, ManualBidService } from "./modules/bids/index.js";
 import { FiltersRepository, FiltersService } from "./modules/filters/index.js";
 import { HealthService } from "./modules/health/index.js";
 import { IngestRepository, IngestService, type DecisionListener, type IngestSettings } from "./modules/ingest/index.js";
 import { MatchingRepository, MatchingService } from "./modules/matching/index.js";
+import { NotificationService, SseHub } from "./modules/notifications/index.js";
 import { Orchestrator } from "./modules/orchestrator/index.js";
 import { PricingRepository, PricingService } from "./modules/pricing/index.js";
 import { ProjectsRepository, ProjectsService } from "./modules/projects/index.js";
@@ -54,6 +57,8 @@ export interface Services {
   matching: MatchingService;
   ingest: IngestService;
   bids: BidsService;
+  manualBids: ManualBidService;
+  notifications: NotificationService;
   admin: AdminService;
 }
 
@@ -72,6 +77,8 @@ export interface Container {
   coordinator: BidCoordinator;
   /** The only way a bid can leave BidPilot: a recorder unless BIDS_LIVE is exactly "true". */
   gateway: BidGateway;
+  /** Open server-sent-event streams (PRD FR-132). Only the API process serves them. */
+  sse: SseHub;
   /** Present only in processes that schedule or run bid jobs (the ingest, bid and ops workers). */
   bidding?: { queue: BidQueue; orchestrator: Orchestrator };
   /** Resources in the order they must be closed: queues first, then Redis, then the database pool. */
@@ -172,7 +179,14 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
   const gateway: BidGateway =
     overrides.gateway ?? (env.BIDS_LIVE ? new LiveBidGateway({ baseUrl: env.FLN_BASE, tokenFor: (id) => accounts.revealToken(id), budget: rateBudget }) : new RecordingBidGateway());
 
-  const closers: Closer[] = [];
+  // Telling people what happened: the event bus carries it from whichever process noticed to the API process that holds
+  // their open pages. A bid is sent by one shared sender, whether autobid or a person asked for it.
+  const eventBus = new EventBus(redis, logger);
+  const notifications = new NotificationService(eventBus, accounts, projects, logger);
+  const sender = new BidSender(gateway, bids, accounts, autobid, limiter, audit, now);
+  const manualBids = new ManualBidService({ bids, planner, projects, matching, sender, coordinator, idempotency: new IdempotencyStore(redis), audit, logger, events: notifications, ...(overrides.rng ? { rng: overrides.rng } : {}) });
+
+  const closers: Closer[] = [{ name: "event-bus", close: () => eventBus.close() }];
   let bidding: Container["bidding"];
   if (overrides.bidding) {
     // BullMQ needs a connection that never aborts blocking commands; it gets its own.
@@ -184,12 +198,12 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
       bids,
       matching,
       projects,
-      gateway,
+      sender,
       kill: killSwitch,
       coordinator,
       queue,
-      failures: limiter,
       audit,
+      events: notifications,
       logger,
       maxProjectAgeSeconds: ingestSettings.maxProjectAgeSeconds,
       ...clock,
@@ -199,16 +213,14 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     closers.push({ name: "bid-queue", close: () => queue.close() }, { name: "queue-redis", close: async () => void (await queueRedis.quit()) });
   }
 
-  // Matches reach the orchestrator (to schedule bids) and, in tests, any extra listener.
-  const listener: DecisionListener | undefined =
-    bidding || overrides.listener
-      ? {
-          onWouldBid: async (events) => {
-            if (bidding) await bidding.orchestrator.onWouldBid(events);
-            if (overrides.listener) await overrides.listener.onWouldBid(events);
-          },
-        }
-      : undefined;
+  // A match is announced to the user, and (in the processes that bid) scheduled as a bid. One listener failing must not
+  // stop the others: the decision is already stored, and the reconciler repairs anything a listener missed.
+  const listeners: DecisionListener[] = [...(bidding ? [bidding.orchestrator] : []), notifications, ...(overrides.listener ? [overrides.listener] : [])];
+  const listener: DecisionListener = {
+    onWouldBid: async (events) => {
+      for (const l of listeners) await l.onWouldBid(events).catch((err: unknown) => logger.error({ err }, "a decision listener failed"));
+    },
+  };
 
   const ingest = new IngestService({
     db,
@@ -218,7 +230,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     projects,
     settings: ingestSettings,
     logger,
-    ...(listener ? { listener } : {}),
+    listener,
     ...clock,
   });
 
@@ -238,6 +250,8 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     matching,
     ingest,
     bids,
+    manualBids,
+    notifications,
     admin: new AdminService(killSwitch, accounts, audit),
   };
 
@@ -255,6 +269,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     killSwitch,
     coordinator,
     gateway,
+    sse: new SseHub(notifications),
     ...(bidding ? { bidding } : {}),
     closers: [
       ...closers,

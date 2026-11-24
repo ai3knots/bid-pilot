@@ -13,6 +13,7 @@ import { FlnError } from "../../src/infra/freelancer/reader.js";
 import { AttemptLimiter } from "../../src/infra/redis/attemptLimiter.js";
 import type { BidCoordinator } from "../../src/infra/redis/bidCoordinator.js";
 import type { KillSwitch } from "../../src/infra/redis/killSwitch.js";
+import { BidSender } from "../../src/modules/bids/index.js";
 import { Orchestrator, MAX_ATTEMPTS } from "../../src/modules/orchestrator/index.js";
 import { seededRng } from "../../src/shared/domain/random.js";
 import { captureLogger } from "../helpers/captureLogger.js";
@@ -486,7 +487,13 @@ describe("the real queue, end to end", () => {
       expect(gateway.recorded).toHaveLength(before + 2);
       const placed = (await pool.query<{ placed_at: Date }>("SELECT placed_at FROM bids WHERE freelancer_project_id = ANY($1) ORDER BY placed_at", [[a.freelancerId, b.freelancerId]])).rows;
       expect(placed[1]!.placed_at.getTime() - placed[0]!.placed_at.getTime()).toBeGreaterThanOrEqual(1_500);
-      expect(await container.bidding!.queue.depth()).toMatchObject({ waiting: 0, delayed: 0, active: 0 });
+      // The bid is recorded a moment before the worker finishes the job and BullMQ removes it, so wait for the queue to settle.
+      let depth = await container.bidding!.queue.depth();
+      for (let i = 0; i < 40 && (depth.waiting || depth.delayed || depth.active); i++) {
+        await sleep(100);
+        depth = await container.bidding!.queue.depth();
+      }
+      expect(depth).toMatchObject({ waiting: 0, delayed: 0, active: 0 });
     } finally {
       clearInterval(ticker);
       await worker.close();
@@ -608,11 +615,10 @@ function depsFor() {
     bids: s.bids,
     matching: s.matching,
     projects: s.projects,
-    gateway,
+    sender: new BidSender(gateway, s.bids, s.accounts, s.autobid, new AttemptLimiter(container.redis), s.audit, () => new Date(clock.ms)),
     kill: container.killSwitch,
     coordinator: container.coordinator,
     queue: container.bidding!.queue,
-    failures: new AttemptLimiter(container.redis),
     audit: s.audit,
     logger: log.logger,
     maxProjectAgeSeconds: container.ingestSettings.maxProjectAgeSeconds,

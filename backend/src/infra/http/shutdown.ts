@@ -14,6 +14,11 @@ export interface ShutdownOptions {
   server?: Server;
   /** Run in order after the server stops accepting connections (queues first, then Redis, then the DB pool). */
   closers: Closer[];
+  /**
+   * Called the moment draining starts, before the server is asked to close. Long-lived responses (server-sent event
+   * streams) must end here, because `server.close()` does not finish while a connection is still open.
+   */
+  onDrain?: () => void;
   /** Injected so tests do not terminate the test runner. */
   exit?: (code: number) => void;
 }
@@ -35,6 +40,11 @@ export function createShutdown(options: ShutdownOptions): (reason: string) => Pr
     started = true;
     options.lifecycle.draining = true;
     options.logger.info({ reason }, "shutting down");
+    try {
+      options.onDrain?.();
+    } catch (err) {
+      options.logger.error({ err }, "error in the drain hook");
+    }
 
     const timer = setTimeout(() => {
       options.logger.error({ timeoutMs: options.timeoutMs }, "shutdown timed out, forcing exit");
