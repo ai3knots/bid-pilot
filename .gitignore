@@ -1,0 +1,36 @@
+# --- Secrets: never commit tokens or environment files -----------------------
+.env
+.env.*
+!.env.example
+backend/.env
+
+# --- Raw API responses and local data (may contain personal or client data) ---
+backend/spikes/samples/
+backend/ingestor/data/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# --- Dependencies and build output ---------------------------------------------
+node_modules/
+dist/
+build/
+coverage/
+
+# --- Logs ----------------------------------------------------------------------
+*.log
+npm-debug.log*
+
+# --- Editor and OS files --------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# --- Project documents kept out of the repository (owner's choice) --------------
+# Docs/ includes Docs/_backup/ (dated copies taken before document edits).
+/Docs/
+/Freelancer API Docs/

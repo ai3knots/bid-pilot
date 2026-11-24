@@ -1,0 +1,42 @@
+{
+  "pollIntervalSeconds": 15,
+  "searchLimit": 50,
+  "detailsBatchSize": 20,
+  "maxProjectAgeSeconds": 900,
+  "retentionDays": 7,
+
+  "skills": {
+    "source": "account",
+    "includeIds": [],
+    "excludeIds": [],
+    "excludeNames": [],
+    "minMatchingSkills": 1,
+    "minMatchRatio": 0
+  },
+
+  "project": {
+    "types": ["fixed", "hourly"],
+    "skipLocal": true,
+    "skipHireMe": true,
+    "skipKycRequired": true,
+    "skipUpgrades": ["NDA", "sealed", "nonpublic", "qualified", "pf_only"],
+    "maxBidCount": null
+  },
+
+  "budget": {
+    "minFixedUsd": 30,
+    "minHourlyUsd": 10
+  },
+
+  "client": {
+    "requirePaymentVerified": true,
+    "requireEmailVerified": false,
+    "requireDepositMade": false,
+    "requireIdentityVerified": false,
+    "minRating": null,
+    "ratingWindow": "entire_history",
+    "allowUnratedClients": true,
+    "includeCountries": [],
+    "excludeCountries": []
+  }
+}
