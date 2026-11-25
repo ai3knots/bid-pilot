@@ -14,16 +14,23 @@ export interface BidSnapshot {
   projectType: string | null;
   projectSummary: string | null;
   projectSkills: { id: number; name: string }[] | null;
+  /** Path after /projects/ on freelancer.com at bid time. */
+  projectSeoUrl: string | null;
   clientCountry: string | null;
+  clientCity: string | null;
   clientRating: number | null;
+  clientReviewCount: number | null;
 }
 
 export const snapshotOf = (project: ProjectFacts, client: ClientFacts | null): BidSnapshot => ({
   projectType: project.type,
   projectSummary: sanitizeText(project.description, 240) || null,
   projectSkills: project.skills,
+  projectSeoUrl: project.seoUrl,
   clientCountry: client?.countryCode ?? null,
+  clientCity: client?.city ?? null,
   clientRating: client?.rating.entireHistory ?? null,
+  clientReviewCount: client?.reviewCount.entireHistory ?? null,
 });
 
 export interface NewBid extends BidSnapshot {
@@ -84,7 +91,16 @@ export interface BidView {
   projectType: string | null;
   summary: string | null;
   skills: { id: number; name: string }[] | null;
-  client: { country: string | null; rating: number | null } | null;
+  /** Path after /projects/; null for older rows or imports without it. */
+  seoUrl: string | null;
+  /** freelancer.com project link built from `seoUrl`, or null when we have none. */
+  link: string | null;
+  /**
+   * How to read `periodDays`: Freelancer's bid `period` is days for fixed projects and hours/week for hourly ones.
+   * Kept as `periodDays` in storage for compatibility; the unit is this field.
+   */
+  periodUnit: "days" | "hr_week";
+  client: { country: string | null; city: string | null; rating: number | null; reviewCount: number | null } | null;
   /** A sealed bid (the amount is hidden from other bidders). Only known for bids read back from Freelancer. */
   sealed: boolean;
   /** The model that wrote the proposal, for an AI bid. */

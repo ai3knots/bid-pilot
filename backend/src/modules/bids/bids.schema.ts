@@ -37,8 +37,13 @@ export const bids = pgTable(
     /** The start of the project's description (cleaned, 240 characters), for the history row. */
     projectSummary: text("project_summary"),
     projectSkills: jsonb("project_skills").$type<{ id: number; name: string }[]>(),
+    /** Path after /projects/ on freelancer.com at bid time, so history keeps a working link after the project row is purged. */
+    projectSeoUrl: text("project_seo_url"),
     clientCountry: text("client_country"),
+    clientCity: text("client_city"),
     clientRating: numeric("client_rating", { precision: 4, scale: 2 }),
+    /** Employer review count (entire history) at bid time; null when Freelancer did not send one. */
+    clientReviewCount: integer("client_review_count"),
     /** A sealed bid (Freelancer hides its amount from other bidders). Read from Freelancer for imported bids; never set by us. */
     sealed: boolean("sealed").notNull().default(false),
     /** The bid's origin. Freelancer's own bid object has no such field, so we record it (PRD FR-152). */

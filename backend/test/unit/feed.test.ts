@@ -38,6 +38,12 @@ describe("feedQuery", () => {
     expect(feedQuery.parse({ listing: ["nda", "ip"] }).listing).toEqual(["nda", "ip"]);
   });
 
+  it("accepts a search string and trims it", () => {
+    expect(feedQuery.parse({ q: "  React native  " }).q).toBe("React native");
+    expect(feedQuery.safeParse({ q: "" }).success).toBe(false);
+    expect(feedQuery.safeParse({ q: "x".repeat(121) }).success).toBe(false);
+  });
+
   it("rejects an unknown listing type, project type or boolean", () => {
     expect(feedQuery.safeParse({ listing: "shiny" }).success).toBe(false);
     expect(feedQuery.safeParse({ projectType: "contest" }).success).toBe(false);

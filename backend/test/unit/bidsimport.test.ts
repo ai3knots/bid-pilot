@@ -56,9 +56,24 @@ describe("fetchMyBids", () => {
         description: "My proposal",
         submittedAt: new Date(1_795_520_000 * 1000),
         sealed: false,
-        project: { title: "Build a shop", type: "fixed", currencyCode: "USD", budget: { min: 100, max: 300 }, postedAt: new Date(1_795_519_900 * 1000) },
+        project: {
+          title: "Build a shop",
+          type: "fixed",
+          currencyCode: "USD",
+          budget: { min: 100, max: 300 },
+          postedAt: new Date(1_795_519_900 * 1000),
+          seoUrl: null,
+        },
       },
     ]);
+  });
+
+  it("keeps the project's seo_url when Freelancer sends it", async () => {
+    const res = await fetchMyBids(
+      reader({ result: { bids: [rawBid()], projects: { "100": rawProject({ seo_url: "/web-dev/Shop-Build/" }) } } }),
+      { bidderId: 9, limit: 50 },
+    );
+    expect(res.bids[0]?.project?.seoUrl).toBe("web-dev/Shop-Build");
   });
 
   it("asks for the account's bids with their projects, from the verified request", async () => {
@@ -88,7 +103,11 @@ describe("fetchMyBids", () => {
 
   it("fills in a project's missing fields with safe defaults, and never keeps the proposal as anything but text", async () => {
     const res = await fetchMyBids(reader({ result: { bids: [rawBid({ description: null, period: undefined })], projects: { "100": { title: "Bare" } } } }), { bidderId: 9, limit: 5 });
-    expect(res.bids[0]).toMatchObject({ description: "", periodDays: 1, project: { title: "Bare", type: "fixed", currencyCode: "USD", budget: { min: null, max: null }, postedAt: null } });
+    expect(res.bids[0]).toMatchObject({
+      description: "",
+      periodDays: 1,
+      project: { title: "Bare", type: "fixed", currencyCode: "USD", budget: { min: null, max: null }, postedAt: null, seoUrl: null },
+    });
   });
 
   it("refuses a response with no list of bids", async () => {
@@ -112,8 +131,11 @@ const bid = (over: Partial<BidRecord> = {}): BidRecord =>
     projectType: "fixed",
     projectSummary: null,
     projectSkills: null,
+    projectSeoUrl: null,
     clientCountry: null,
+    clientCity: null,
     clientRating: null,
+    clientReviewCount: null,
     sealed: false,
     source: "quick",
     kind: "basic",

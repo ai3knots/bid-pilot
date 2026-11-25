@@ -22,6 +22,7 @@ export interface ExternalBidRow {
   budgetMin: number | null;
   budgetMax: number | null;
   projectType: string;
+  projectSeoUrl: string | null;
   sealed: boolean;
   amount: number;
   periodDays: number;
@@ -60,8 +61,11 @@ export class BidsRepository {
       projectType: b.projectType,
       projectSummary: b.projectSummary,
       projectSkills: b.projectSkills,
+      projectSeoUrl: b.projectSeoUrl,
       clientCountry: b.clientCountry,
+      clientCity: b.clientCity,
       clientRating: num(b.clientRating),
+      clientReviewCount: b.clientReviewCount,
       sealed: b.sealed ?? false,
       avgBidAtBid: num(b.avgBidAtBid),
       bidCountAtBid: b.bidCountAtBid,
@@ -145,6 +149,7 @@ export class BidsRepository {
         budgetMin: num(b.budgetMin),
         budgetMax: num(b.budgetMax),
         projectType: b.projectType,
+        projectSeoUrl: b.projectSeoUrl,
         sealed: b.sealed,
         source: "external",
         kind: "basic",

@@ -43,6 +43,7 @@ export class ExternalBidImporter {
         budgetMin: b.project?.budget.min ?? null,
         budgetMax: b.project?.budget.max ?? null,
         projectType: b.project?.type ?? "fixed",
+        projectSeoUrl: b.project?.seoUrl ?? null,
         sealed: b.sealed,
         amount: b.amount,
         periodDays: Math.min(365, b.periodDays),

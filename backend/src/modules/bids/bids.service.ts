@@ -7,7 +7,7 @@ import { NotFoundError, PreconditionFailedError } from "../../shared/errors/appE
 import { decodeKeyset, encodeKeyset } from "../../shared/http/cursor.js";
 import type { AccountRecord } from "../accounts/index.js";
 import type { EvaluationRow, MatchingService } from "../matching/index.js";
-import type { ClientFacts, ProjectFacts, ProjectsService } from "../projects/index.js";
+import { projectLink, type ClientFacts, type ProjectFacts, type ProjectsService } from "../projects/index.js";
 import { allowanceStatus, allowanceWindowStart, type AllowanceStatus } from "./bids.allowance.js";
 import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
@@ -19,6 +19,7 @@ export const EXPORT_MAX_ROWS = 5000;
 
 const toView = (b: BidRecord): BidView => {
   const at = b.placedAt ?? b.createdAt;
+  const hasClient = b.clientCountry !== null || b.clientCity !== null || b.clientRating !== null || b.clientReviewCount !== null;
   return {
     id: b.id,
     freelancerProjectId: b.freelancerProjectId,
@@ -42,7 +43,17 @@ const toView = (b: BidRecord): BidView => {
     projectType: b.projectType,
     summary: b.projectSummary,
     skills: b.projectSkills,
-    client: b.clientCountry === null && b.clientRating === null ? null : { country: b.clientCountry, rating: numericToNumber(b.clientRating) },
+    seoUrl: b.projectSeoUrl,
+    link: projectLink(b.projectSeoUrl),
+    periodUnit: (b.projectType ?? "").toLowerCase() === "hourly" ? "hr_week" : "days",
+    client: hasClient
+      ? {
+          country: b.clientCountry,
+          city: b.clientCity,
+          rating: numericToNumber(b.clientRating),
+          reviewCount: b.clientReviewCount,
+        }
+      : null,
     sealed: b.sealed,
     aiModel: b.aiModel,
   };

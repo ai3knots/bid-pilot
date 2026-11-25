@@ -25,7 +25,13 @@ function presentPreview(p: Preview) {
       budget: { min: project.budgetMin, max: project.budgetMax },
       postedAt: project.postedAt.toISOString(),
     },
-    client: client && { country: client.countryCode, paymentVerified: client.paymentVerified, rating: client.rating },
+    client: client && {
+      country: client.countryCode,
+      city: client.city,
+      paymentVerified: client.paymentVerified,
+      rating: client.rating,
+      reviewCount: client.reviewCount,
+    },
     decision: evaluation && { decision: evaluation.decision, stage: evaluation.stage, reasons: evaluation.reasons, bidState: evaluation.bidState },
     plan: plan.ok
       ? {
