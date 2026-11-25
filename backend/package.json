@@ -11,7 +11,7 @@
     "dev": "tsx watch --env-file-if-exists=.env src/entrypoints/api.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/entrypoints/api.js",
-    "migrate": "tsx --env-file-if-exists=.env src/entrypoints/migrate.ts",
+    "migrate": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local src/entrypoints/migrate.ts",
     "migrate:prod": "node dist/entrypoints/migrate.js",
     "cli": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.keys --env-file-if-exists=.env.local src/entrypoints/cli/main.ts",
     "ingest:once": "tsx --env-file-if-exists=.env.keys --env-file-if-exists=.env.local src/entrypoints/worker-ingest.ts --once",

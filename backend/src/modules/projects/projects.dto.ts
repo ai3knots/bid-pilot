@@ -14,6 +14,8 @@ export const feedQuery = z.object({
   projectType: z.enum(["fixed", "hourly"]).optional(),
   /** Show only projects that carry at least one of these listing types. */
   listing: listing.optional(),
+  /** Case-insensitive match against title or description (Search Projects box). */
+  q: z.string().trim().min(1).max(120).optional(),
   /** Show only projects the account's AI filters would not give an AI bid (applies to the loaded page). */
   aiMismatch: z
     .enum(["true", "false"])

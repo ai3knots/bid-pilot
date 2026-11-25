@@ -108,11 +108,12 @@ export class IngestService {
     if (malformed) logger.warn({ malformed }, "some search results did not match the expected shape and were skipped");
 
     const observedSince = await this.deps.repo.lastOkStartedAt(this.deps.db);
-    const fresh = await this.deps.projects.recordNew([...found.values()].sort((a, b) => a.freelancerProjectId - b.freelancerProjectId), {
+    const synced = await this.deps.projects.syncFromSearch([...found.values()].sort((a, b) => a.freelancerProjectId - b.freelancerProjectId), {
       now: startedAt,
       maxAgeSeconds: settings.maxProjectAgeSeconds,
       observedSince,
     });
+    const fresh = synced.inserted;
     progress.newProjects = fresh.length;
     progress.staleProjects = fresh.filter((p) => p.stale).length;
 
@@ -121,7 +122,7 @@ export class IngestService {
     progress.evaluations = stage1.evaluated;
 
     // ---- details and stage 2 -----------------------------------------------------------------------------------
-    const wouldBid = await this.resolvePending(reader, profiles, startedAt);
+    const { wouldBid, refreshedProjectIds: detailUpdated } = await this.resolvePending(reader, profiles, startedAt);
     progress.wouldBid = wouldBid.length;
     progress.pending = await this.deps.matching.countPending();
 
@@ -129,6 +130,11 @@ export class IngestService {
       for (const e of wouldBid) logger.info({ accountId: e.accountId, projectId: e.freelancerProjectId, title: sanitizeText(e.title, 70) }, "project matched");
       // A listener failure must not undo the poll: the decisions are stored, and the reconciler picks up anything missed.
       await this.listener.onWouldBid(wouldBid).catch((err: unknown) => logger.error({ err }, "a decision listener failed"));
+    }
+
+    const liveIds = [...new Set([...synced.refreshedIds, ...detailUpdated])];
+    if (liveIds.length && this.listener.onProjectsUpdated) {
+      await this.listener.onProjectsUpdated(liveIds).catch((err: unknown) => logger.error({ err }, "a project-update listener failed"));
     }
 
     return {
@@ -147,10 +153,15 @@ export class IngestService {
   }
 
   /** Fetches details for pending projects in batches and decides them. A failed batch leaves its projects pending. */
-  private async resolvePending(reader: FreelancerReader, profiles: readonly MatchProfile[], now: Date): Promise<WouldBidEvent[]> {
+  private async resolvePending(
+    reader: FreelancerReader,
+    profiles: readonly MatchProfile[],
+    now: Date,
+  ): Promise<{ wouldBid: WouldBidEvent[]; refreshedProjectIds: number[] }> {
     const { settings } = this.deps;
     const pending = await this.deps.matching.pendingProjects(now, settings.maxProjectAgeSeconds, 200);
     const events: WouldBidEvent[] = [];
+    const refreshedProjectIds: number[] = [];
     for (const batch of chunk(pending, settings.detailsBatch)) {
       const details = await fetchProjectDetails(reader, batch.map((p) => p.freelancerProjectId));
       for (const p of batch) {
@@ -158,6 +169,7 @@ export class IngestService {
         if (!d) continue; // not returned: stays pending, retried next poll until it ages out
         // No client section means nothing trustworthy to store: stage 2 then skips with NO_CLIENT_INFO.
         const client = d.client ? await this.deps.projects.saveClient(p.projectId, d.client, d.upgrades) : null;
+        if (client) refreshedProjectIds.push(p.projectId);
         const decided = await this.deps.matching.stage2(p.projectId, client, profiles);
         const facts = (await this.deps.projects.facts([p.projectId]))[0];
         for (const row of decided) {
@@ -169,7 +181,7 @@ export class IngestService {
         }
       }
     }
-    return events;
+    return { wouldBid: events, refreshedProjectIds };
   }
 
   /** The first watched account whose token works makes the calls. An expired token pauses its account and the next one is tried. */

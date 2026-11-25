@@ -4,7 +4,17 @@ import { NotFoundError, ValidationError } from "../../shared/errors/appError.js"
 import { decodeKeyset, encodeKeyset } from "../../shared/http/cursor.js";
 import type { ProjectsRepository } from "./projects.repository.js";
 import { seoPathFromLink } from "./projects.present.js";
-import type { ClientFacts, FeedDecision, FeedEnricher, FeedPage, ListingType, LookupResult, NewProject, ProjectFacts } from "./projects.types.js";
+import type {
+  ClientFacts,
+  FeedDecision,
+  FeedEnricher,
+  FeedPage,
+  ListingType,
+  LookupReporter,
+  LookupResult,
+  NewProject,
+  ProjectFacts,
+} from "./projects.types.js";
 
 export const encodeCursor = (p: { postedAt: Date; id: number }): string => encodeKeyset(p.postedAt, p.id);
 
@@ -26,6 +36,7 @@ export interface RecordContext {
 
 export class ProjectsService {
   private enricher: FeedEnricher | null = null;
+  private reporter: LookupReporter | null = null;
 
   constructor(
     private readonly db: Db,
@@ -34,6 +45,14 @@ export class ProjectsService {
 
   /** Stores projects not seen before and returns exactly those (new ones only). */
   async recordNew(found: readonly FlnProject[], ctx: RecordContext): Promise<ProjectFacts[]> {
+    return (await this.syncFromSearch(found, ctx)).inserted;
+  }
+
+  /**
+   * Inserts brand-new Freelancer projects and refreshes live facts (bid count, status, budget, upgrades, …) on ones we
+   * already hold. Search stays current because re-seen hits are written back, not discarded.
+   */
+  async syncFromSearch(found: readonly FlnProject[], ctx: RecordContext): Promise<{ inserted: ProjectFacts[]; refreshedIds: number[] }> {
     const rows: NewProject[] = found.map((p) => {
       const ageSeconds = Math.max(0, Math.round((ctx.now.getTime() - p.postedAt.getTime()) / 1000));
       const stale = ageSeconds > ctx.maxAgeSeconds;
@@ -62,7 +81,20 @@ export class ProjectsService {
         detectionLagSeconds: !stale && observed ? ageSeconds : null,
       };
     });
-    return this.repo.insertNew(this.db, rows);
+    if (!rows.length) return { inserted: [], refreshedIds: [] };
+    const known = await this.repo.existingFreelancerIds(
+      this.db,
+      rows.map((r) => r.freelancerProjectId),
+    );
+    const toInsert = rows.filter((r) => !known.has(r.freelancerProjectId));
+    const toRefresh = rows.filter((r) => known.has(r.freelancerProjectId));
+    const [inserted, refreshedIds] = await Promise.all([this.repo.insertNew(this.db, toInsert), this.repo.refreshLive(this.db, toRefresh)]);
+    return { inserted, refreshedIds };
+  }
+
+  /** Accounts that already evaluated these projects — who should hear about live updates. */
+  accountWatchers(projectIds: readonly number[]): Promise<{ accountId: number; projectId: number }[]> {
+    return this.repo.accountIdsForProjects(this.db, projectIds);
   }
 
   facts(ids: readonly number[]): Promise<ProjectFacts[]> {
@@ -84,11 +116,13 @@ export class ProjectsService {
       countryCode: client?.country?.code ?? null,
       countryName: client?.country?.name ?? null,
       city: client?.city ?? null,
+      username: client?.username ?? null,
       paymentVerified: client?.paymentVerified ?? false,
       emailVerified: client?.emailVerified ?? false,
       depositMade: client?.depositMade ?? false,
       identityVerified: client?.identityVerified ?? false,
       rating: client?.rating ?? { entireHistory: null, last12months: null, last3months: null },
+      reviewCount: client?.reviewCount ?? { entireHistory: null, last12months: null, last3months: null },
       upgrades,
     };
     await this.repo.upsertClient(this.db, projectId, facts);
@@ -111,6 +145,7 @@ export class ProjectsService {
         found: false,
         item: null,
         hint: "BidPilot has not seen this project. It may have been posted before BidPilot started watching, be older than the few days BidPilot keeps projects, or carry none of the skills BidPilot searches for.",
+        report: null,
       };
     }
     const [extra] = this.enricher ? await this.enricher.enrich(accountId, [found]) : [];
@@ -120,12 +155,18 @@ export class ProjectsService {
       : item.project.stale
         ? "BidPilot saw this project, but it was already older than the age limit when it first appeared, so it was never evaluated."
         : "BidPilot saw this project but did not evaluate it for this account (the account was paused or had no skills switched on at the time, or was added afterwards).";
-    return { found: true, item, hint };
+    const report = this.reporter ? await this.reporter.build(accountId, item) : null;
+    return { found: true, item, hint, report };
   }
 
   /** Binds what the feed needs from other modules (suggested price, AI eligibility). Done once, by the container. */
   bindEnricher(enricher: FeedEnricher): void {
     this.enricher = enricher;
+  }
+
+  /** Binds the Project Report checklist builder (matching + templates). Done once, by the container. */
+  bindReporter(reporter: LookupReporter): void {
+    this.reporter = reporter;
   }
 
   /**
@@ -134,10 +175,28 @@ export class ProjectsService {
    */
   async feed(
     accountId: number,
-    opts: { limit: number; cursor?: string | undefined; decision?: FeedDecision | undefined; hideExcluded: boolean; projectType?: "fixed" | "hourly" | undefined; listing?: readonly ListingType[] | undefined; aiMismatch?: boolean | undefined },
+    opts: {
+      limit: number;
+      cursor?: string | undefined;
+      decision?: FeedDecision | undefined;
+      hideExcluded: boolean;
+      projectType?: "fixed" | "hourly" | undefined;
+      listing?: readonly ListingType[] | undefined;
+      q?: string | undefined;
+      aiMismatch?: boolean | undefined;
+    },
   ): Promise<FeedPage> {
     const after = opts.cursor ? decodeCursor(opts.cursor) : undefined;
-    const rows = await this.repo.feed(this.db, { accountId, limit: opts.limit, decision: opts.decision, hideExcluded: opts.hideExcluded, projectType: opts.projectType, listing: opts.listing, after });
+    const rows = await this.repo.feed(this.db, {
+      accountId,
+      limit: opts.limit,
+      decision: opts.decision,
+      hideExcluded: opts.hideExcluded,
+      projectType: opts.projectType,
+      listing: opts.listing,
+      q: opts.q,
+      after,
+    });
     let items = rows.slice(0, opts.limit);
     const last = items.at(-1);
     const nextCursor = rows.length > opts.limit && last ? encodeCursor(last.project) : null;

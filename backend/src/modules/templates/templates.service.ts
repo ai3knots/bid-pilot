@@ -42,9 +42,10 @@ export class TemplatesService {
     }
   }
 
-  /** Creates the suggested categories (PRD FR-031) when the account has none. */
+  /** Ensures the suggested categories (PRD FR-031) exist; no-op when the account already has any. */
   async createDefaultCategories(accountId: number): Promise<CategoryView[]> {
-    if ((await this.repo.listCategories(this.db, accountId)).length) throw new ConflictError("This account already has categories");
+    const existing = await this.repo.listCategories(this.db, accountId);
+    if (existing.length) return existing.map(toCategoryView);
     await withTransaction(this.db, async (tx) => {
       for (const name of DEFAULT_CATEGORIES) await this.repo.insertCategory(tx, accountId, { name, includeInEveryBid: true });
     });

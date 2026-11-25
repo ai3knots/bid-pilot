@@ -34,12 +34,16 @@ export interface ClientFacts {
   countryCode: string | null;
   countryName: string | null;
   city: string | null;
+  /** Freelancer username when the details call includes it; used for blacklist matching. */
+  username: string | null;
   paymentVerified: boolean;
   emailVerified: boolean;
   depositMade: boolean;
   identityVerified: boolean;
   /** Null means unrated. */
   rating: { entireHistory: number | null; last12months: number | null; last3months: number | null };
+  /** Null when Freelancer did not send a count for that window. */
+  reviewCount: { entireHistory: number | null; last12months: number | null; last3months: number | null };
   /** Authoritative upgrade flags. */
   upgrades: Record<string, boolean>;
 }
@@ -99,11 +103,32 @@ export const LISTING_TYPES = Object.keys(LISTING_KEYS) as ListingType[];
 /** A project the account asked about by its link: the same as a feed entry, except the account may never have had it evaluated. */
 export type LookupItem = Omit<FeedItem, "evaluation"> & { evaluation: FeedItem["evaluation"] | null };
 
+/** One line of the Project Report checklist (Bidman parity). */
+export interface ReportCheck {
+  ok: boolean;
+  text: string;
+}
+
+export interface ProjectReport {
+  sections: {
+    project: ReportCheck[];
+    client: ReportCheck[];
+    templates: ReportCheck[];
+  };
+  footer: string;
+}
+
+/** Fills the Project Report checklist using matching + templates without the projects module importing them. */
+export interface LookupReporter {
+  build(accountId: number, item: LookupItem): Promise<ProjectReport>;
+}
+
 export interface LookupResult {
   found: boolean;
   /** What to tell the person when there is no decision to show. */
   hint: string | null;
   item: LookupItem | null;
+  report: ProjectReport | null;
 }
 
 export interface FeedPage {

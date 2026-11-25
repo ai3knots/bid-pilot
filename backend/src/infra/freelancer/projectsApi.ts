@@ -34,12 +34,16 @@ export interface FlnProject {
 export interface FlnClientInfo {
   country: { code: string; name: string } | null;
   city: string | null;
+  /** Present when Freelancer includes it on owner_info; used for blacklist matching. */
+  username: string | null;
   paymentVerified: boolean;
   emailVerified: boolean;
   depositMade: boolean;
   identityVerified: boolean;
   /** Overall rating per window; null when the client has no reviews (the API returns 0 for unrated clients). */
   rating: { entireHistory: number | null; last12months: number | null; last3months: number | null };
+  /** Review counts per window from employer reputation when present, else freelancer reputation. */
+  reviewCount: { entireHistory: number | null; last12months: number | null; last3months: number | null };
 }
 
 export interface FlnProjectDetails {
@@ -83,11 +87,21 @@ const rawProject = z.object({
   upgrades: upgradesSchema.optional(),
 });
 
-const rating = z.object({ overall: num.nullable().optional() }).optional();
+const rating = z
+  .object({
+    overall: num.nullable().optional(),
+    /** Present on Freelancer reputation periods; used for the "N reviews" pill on My Bids. */
+    review_count: z.number().int().nonnegative().nullable().optional(),
+  })
+  .optional();
+const reputationWindows = z.object({ entire_history: rating, last12months: rating, last3months: rating }).optional();
 const rawOwner = z.object({
   city: z.string().nullish(),
+  username: z.string().nullish(),
   country: z.object({ code: z.string().optional(), name: z.string().optional() }).optional(),
-  reputation: z.object({ entire_history: rating, last12months: rating, last3months: rating }).optional(),
+  reputation: reputationWindows,
+  /** Prefer this when present: project owners are employers for our purpose. */
+  employer_reputation: reputationWindows,
   status: z
     .object({
       payment_verified: z.boolean().optional(),
@@ -112,6 +126,9 @@ const envelope = z.object({ result: z.unknown() });
 
 /** A client with no reviews comes back as overall 0. That means unrated, not "rated zero". */
 const ratingOf = (r: { overall?: number | null | undefined } | undefined): number | null => (typeof r?.overall === "number" && r.overall > 0 ? Number(r.overall.toFixed(2)) : null);
+
+const reviewCountOf = (r: { review_count?: number | null | undefined } | undefined): number | null =>
+  typeof r?.review_count === "number" && Number.isFinite(r.review_count) && r.review_count >= 0 ? Math.trunc(r.review_count) : null;
 
 /** "/software-development/Fix-Bug/" becomes "software-development/Fix-Bug". */
 export function trimSlashes(path: string): string {
@@ -144,17 +161,26 @@ function toProject(raw: z.infer<typeof rawProject>): FlnProject | null {
 
 function toClient(raw: z.infer<typeof rawOwner>): FlnClientInfo {
   const s = raw.status ?? {};
+  // Employer reputation is the right source for a project owner; fall back to the general reputation windows.
+  const rep = raw.employer_reputation ?? raw.reputation;
+  const username = raw.username?.trim().toLowerCase().slice(0, 64) || null;
   return {
     country: raw.country?.code ? { code: raw.country.code.toUpperCase(), name: raw.country.name ?? raw.country.code.toUpperCase() } : null,
     city: raw.city?.trim() ? raw.city.trim().slice(0, 100) : null,
+    username,
     paymentVerified: s.payment_verified === true,
     emailVerified: s.email_verified === true,
     depositMade: s.deposit_made === true,
     identityVerified: s.identity_verified === true,
     rating: {
-      entireHistory: ratingOf(raw.reputation?.entire_history),
-      last12months: ratingOf(raw.reputation?.last12months),
-      last3months: ratingOf(raw.reputation?.last3months),
+      entireHistory: ratingOf(rep?.entire_history),
+      last12months: ratingOf(rep?.last12months),
+      last3months: ratingOf(rep?.last3months),
+    },
+    reviewCount: {
+      entireHistory: reviewCountOf(rep?.entire_history),
+      last12months: reviewCountOf(rep?.last12months),
+      last3months: reviewCountOf(rep?.last3months),
     },
   };
 }
@@ -247,7 +273,14 @@ export interface FlnMyBid {
   description: string;
   submittedAt: Date;
   sealed: boolean;
-  project: { title: string; type: string; currencyCode: string; budget: { min: number | null; max: number | null }; postedAt: Date | null } | null;
+  project: {
+    title: string;
+    type: string;
+    currencyCode: string;
+    budget: { min: number | null; max: number | null };
+    postedAt: Date | null;
+    seoUrl: string | null;
+  } | null;
 }
 
 const rawMyBid = z.object({
@@ -268,6 +301,7 @@ const rawBidProject = z.object({
   currency: z.object({ code: z.string() }).optional(),
   budget: z.object({ minimum: num.nullable().optional(), maximum: num.nullable().optional() }).optional(),
   time_submitted: num.optional(),
+  seo_url: z.string().optional(),
 });
 
 export interface MyBidsResult {
@@ -318,7 +352,14 @@ export async function fetchMyBids(reader: FreelancerReader, query: { bidderId: n
       submittedAt: new Date(when * 1000),
       sealed: b.sealed === true,
       project: p
-        ? { title: p.title, type: p.type ?? "fixed", currencyCode: p.currency?.code ?? "USD", budget: { min: p.budget?.minimum ?? null, max: p.budget?.maximum ?? null }, postedAt: p.time_submitted === undefined ? null : new Date(p.time_submitted * 1000) }
+        ? {
+            title: p.title,
+            type: p.type ?? "fixed",
+            currencyCode: p.currency?.code ?? "USD",
+            budget: { min: p.budget?.minimum ?? null, max: p.budget?.maximum ?? null },
+            postedAt: p.time_submitted === undefined ? null : new Date(p.time_submitted * 1000),
+            seoUrl: p.seo_url ? trimSlashes(p.seo_url) || null : null,
+          }
         : null,
     });
   }

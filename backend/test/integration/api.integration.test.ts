@@ -339,7 +339,9 @@ describe("template categories and templates", () => {
     expect(res.status).toBe(201);
     expect(body(res).data.map((c: { name: string; priority: number }) => `${c.priority}:${c.name}`)).toEqual(["1:Greeting", "2:Introduction", "3:Skill Showcase", "4:Portfolio", "5:Closing Line"]);
     categoryIds = body(res).data.map((c: { id: number }) => c.id);
-    expect((await admin.post(`${cats()}/defaults`)).status).toBe(409);
+    const again = await admin.post(`${cats()}/defaults`);
+    expect(again.status).toBe(201);
+    expect(body(again).data.map((c: { name: string }) => c.name)).toEqual(["Greeting", "Introduction", "Skill Showcase", "Portfolio", "Closing Line"]);
   });
 
   it("appends new categories at the lowest priority and rejects duplicate names", async () => {

@@ -31,6 +31,12 @@ export type NotificationEvent =
         listing: Record<ListingType, boolean> & { preferredOnly: boolean };
       };
     }
+  | {
+      type: "project.updated";
+      accountId: number;
+      /** BidPilot project ids whose Freelancer facts (bids, status, client, …) changed. */
+      projectIds: number[];
+    }
   | ({ type: "bid.result"; accountId: number } & BidResultEvent);
 
 const DESCRIPTION_LIMIT = 600;
@@ -81,6 +87,28 @@ export class NotificationService implements DecisionListener, BidEvents {
       } catch (err) {
         // A notification must never undo the decision it announces.
         this.logger.warn({ err: { message: (err as Error).message }, accountId: e.accountId }, "could not publish a match notification");
+      }
+    }
+  }
+
+  /** Tells each watching account that Freelancer facts moved so Search can soft-reload without a toast storm. */
+  async onProjectsUpdated(projectIds: readonly number[]): Promise<void> {
+    if (!projectIds.length) return;
+    const watchers = await this.projects.accountWatchers(projectIds);
+    if (!watchers.length) return;
+    const byAccount = new Map<number, number[]>();
+    for (const w of watchers) {
+      const list = byAccount.get(w.accountId) ?? [];
+      list.push(w.projectId);
+      byAccount.set(w.accountId, list);
+    }
+    for (const [accountId, ids] of byAccount) {
+      try {
+        const account = await this.accounts.findById(accountId);
+        if (!account) continue;
+        await this.publish(account.userId, { type: "project.updated", accountId, projectIds: [...new Set(ids)] });
+      } catch (err) {
+        this.logger.warn({ err: { message: (err as Error).message }, accountId }, "could not publish a project update");
       }
     }
   }

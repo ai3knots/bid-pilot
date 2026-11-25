@@ -37,6 +37,7 @@ import { MatchingRepository, MatchingService } from "./modules/matching/index.js
 import { NotificationService, SseHub } from "./modules/notifications/index.js";
 import { Orchestrator } from "./modules/orchestrator/index.js";
 import { PricingRepository, PricingService } from "./modules/pricing/index.js";
+import { buildProjectReport } from "./modules/matching/index.js";
 import { ProjectsRepository, ProjectsService } from "./modules/projects/index.js";
 import { SetupChecksService } from "./modules/setup-checks/index.js";
 import { SkillSetsRepository, SkillSetsService } from "./modules/skill-sets/index.js";
@@ -194,7 +195,29 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
   });
   const bids = new BidsService(db, bidsRepo, planner, projects, matching, now);
   // The feed shows a suggested price and AI eligibility; both need modules the projects module must not import.
-  projects.bindEnricher(new BidFeedEnricher(planner, matching, now ?? (() => new Date())));
+  const clockNow = now ?? (() => new Date());
+  projects.bindEnricher(new BidFeedEnricher(planner, matching, clockNow));
+  // Project Report checklist: re-check against current filters + template coverage.
+  projects.bindReporter({
+    build: async (accountId, item) => {
+      const [bidProfile, aiProfile, basicTemplateSkillIds, aiTemplateSkillIds] = await Promise.all([
+        matching.profileFor(accountId, "bid"),
+        matching.profileFor(accountId, "ai"),
+        templates.skillIdsWithTemplates(accountId),
+        aiTemplates.skillIdsWithTemplates(accountId),
+      ]);
+      return buildProjectReport({
+        project: item.project,
+        client: item.client,
+        bidProfile,
+        aiProfile,
+        basicTemplateSkillIds,
+        aiTemplateSkillIds,
+        now: clockNow(),
+        maxAgeSeconds: env.INGEST_MAX_PROJECT_AGE_SECONDS,
+      });
+    },
+  });
 
   // The one place the "no real bid unless BIDS_LIVE=true" rule is enforced: a recorder, unless explicitly switched on.
   const gateway: BidGateway =
@@ -240,6 +263,12 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
   const listener: DecisionListener = {
     onWouldBid: async (events) => {
       for (const l of listeners) await l.onWouldBid(events).catch((err: unknown) => logger.error({ err }, "a decision listener failed"));
+    },
+    onProjectsUpdated: async (projectIds) => {
+      for (const l of listeners) {
+        if (!l.onProjectsUpdated) continue;
+        await l.onProjectsUpdated(projectIds).catch((err: unknown) => logger.error({ err }, "a project-update listener failed"));
+      }
     },
   };
 

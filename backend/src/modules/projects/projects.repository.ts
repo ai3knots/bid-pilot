@@ -11,6 +11,32 @@ type ClientRow = typeof projectClientInfo.$inferSelect;
 
 const num = (v: number | null): string | null => (v === null ? null : numberToNumeric(v));
 
+const sameMoney = (stored: string | null, next: number | null): boolean => {
+  if (stored === null && next === null) return true;
+  if (stored === null || next === null) return false;
+  return numericToNumber(stored) === next;
+};
+
+const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** True when Freelancer-facing fields on a stored row differ from a fresh search hit. */
+function liveFactsChanged(row: ProjectRow, p: NewProject): boolean {
+  return (
+    row.status !== p.status ||
+    row.title !== p.title ||
+    row.description !== p.description ||
+    row.bidCount !== p.bidCount ||
+    !sameMoney(row.bidAvg, p.bidAvg) ||
+    !sameMoney(row.budgetMin, p.budgetMin) ||
+    !sameMoney(row.budgetMax, p.budgetMax) ||
+    row.seoUrl !== p.seoUrl ||
+    row.language !== p.language ||
+    row.sellerKycRequired !== p.sellerKycRequired ||
+    !sameJson(row.upgrades, p.upgrades) ||
+    !sameJson(row.skills, p.skills)
+  );
+}
+
 export function toFacts(r: ProjectRow): ProjectFacts {
   return {
     id: r.id,
@@ -44,11 +70,13 @@ export function toClientFacts(r: ClientRow): ClientFacts {
     countryCode: r.countryCode,
     countryName: r.countryName,
     city: r.city,
+    username: r.username,
     paymentVerified: r.paymentVerified,
     emailVerified: r.emailVerified,
     depositMade: r.depositMade,
     identityVerified: r.identityVerified,
     rating: { entireHistory: numericToNumber(r.ratingEntireHistory), last12months: numericToNumber(r.rating12Months), last3months: numericToNumber(r.rating3Months) },
+    reviewCount: { entireHistory: r.reviewCountEntireHistory, last12months: null, last3months: null },
     upgrades: r.upgrades,
   };
 }
@@ -62,6 +90,8 @@ export interface FeedQuery {
   projectType?: "fixed" | "hourly" | undefined;
   /** Any of these listing types (a project that is featured OR urgent). */
   listing?: readonly ListingType[] | undefined;
+  /** Substring match on title or description (case-insensitive). */
+  q?: string | undefined;
   after?: { postedAt: Date; id: number } | undefined;
 }
 
@@ -102,10 +132,54 @@ export class ProjectsRepository {
     return inserted.map(toFacts);
   }
 
+  /**
+   * Refreshes Freelancer-facing fields for projects we already store. Only rows whose live facts changed are updated
+   * (and returned), so a quiet poll does not spam the search page.
+   */
+  async refreshLive(exec: Executor, rows: readonly NewProject[]): Promise<number[]> {
+    if (!rows.length) return [];
+    const incoming = new Map(rows.map((r) => [r.freelancerProjectId, r]));
+    const existing = await exec.select().from(projects).where(inArray(projects.freelancerProjectId, [...incoming.keys()]));
+    const changed: number[] = [];
+    for (const row of existing) {
+      const p = incoming.get(row.freelancerProjectId);
+      if (!p || !liveFactsChanged(row, p)) continue;
+      await exec
+        .update(projects)
+        .set({
+          status: p.status,
+          title: p.title,
+          description: p.description,
+          bidCount: p.bidCount,
+          bidAvg: num(p.bidAvg),
+          budgetMin: num(p.budgetMin),
+          budgetMax: num(p.budgetMax),
+          skills: p.skills,
+          skillIds: p.skills.map((s) => s.id),
+          seoUrl: p.seoUrl,
+          language: p.language,
+          upgrades: p.upgrades,
+          sellerKycRequired: p.sellerKycRequired,
+        })
+        .where(eq(projects.id, row.id));
+      changed.push(row.id);
+    }
+    return changed;
+  }
+
   async existingFreelancerIds(exec: Executor, ids: readonly number[]): Promise<Set<number>> {
     if (!ids.length) return new Set();
     const rows = await exec.select({ id: projects.freelancerProjectId }).from(projects).where(inArray(projects.freelancerProjectId, [...ids]));
     return new Set(rows.map((r) => r.id));
+  }
+
+  /** Accounts that already have an evaluation for any of these projects (the Search feed audience). */
+  async accountIdsForProjects(exec: Executor, projectIds: readonly number[]): Promise<{ accountId: number; projectId: number }[]> {
+    if (!projectIds.length) return [];
+    return exec
+      .selectDistinct({ accountId: projectEvaluations.accountId, projectId: projectEvaluations.projectId })
+      .from(projectEvaluations)
+      .where(inArray(projectEvaluations.projectId, [...projectIds]));
   }
 
   async findByIds(exec: Executor, ids: readonly number[]): Promise<ProjectFacts[]> {
@@ -123,6 +197,7 @@ export class ProjectsRepository {
       countryCode: c.countryCode,
       countryName: c.countryName,
       city: c.city,
+      username: c.username,
       paymentVerified: c.paymentVerified,
       emailVerified: c.emailVerified,
       depositMade: c.depositMade,
@@ -130,6 +205,7 @@ export class ProjectsRepository {
       ratingEntireHistory: num(c.rating.entireHistory),
       rating12Months: num(c.rating.last12months),
       rating3Months: num(c.rating.last3months),
+      reviewCountEntireHistory: c.reviewCount.entireHistory,
       upgrades: c.upgrades,
       fetchedAt: new Date(),
     };
@@ -182,6 +258,10 @@ export class ProjectsRepository {
       conditions.push(or(...flags));
     }
     if (q.hideExcluded) conditions.push(sql`not (${projectEvaluations.reasons} @> '[{"code":"EXCLUDED_SKILL"}]'::jsonb)`);
+    if (q.q) {
+      const needle = `%${q.q.replace(/[%_\\]/g, "\\$&")}%`;
+      conditions.push(sql`(${projects.title} ilike ${needle} escape '\' or ${projects.description} ilike ${needle} escape '\')`);
+    }
     if (q.after) conditions.push(sql`(${projects.postedAt}, ${projects.id}) < (${q.after.postedAt.toISOString()}::timestamptz, ${q.after.id})`);
 
     const rows = await exec

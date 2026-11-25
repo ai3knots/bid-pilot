@@ -139,11 +139,10 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /accounts/{accountId}/template-categories": { summary: "List template categories", description: "Categories are ordered by priority.", returns: "The categories in order." },
   "POST /accounts/{accountId}/template-categories": { summary: "Create a template category", status: 201, returns: "The new category.", errors: { 409: nameTaken("A category") } },
   "POST /accounts/{accountId}/template-categories/defaults": {
-    summary: "Create the default categories",
-    description: "Adds the standard set (Greeting, Introduction, Skill Showcase, Portfolio, Closing Line) to an account that has no categories.",
+    summary: "Ensure the default categories exist (idempotent)",
+    description: "Adds the standard set (Greeting, Introduction, Skill Showcase, Portfolio, Closing Line) when the account has none; returns the existing list otherwise.",
     status: 201,
-    returns: "The created categories.",
-    errors: { 409: "The account already has categories." },
+    returns: "The default categories (existing or newly created).",
   },
   "PATCH /accounts/{accountId}/template-categories/{id}": { summary: "Rename a category or change whether it is in every bid", returns: "The updated category.", errors: { 409: nameTaken("A category") } },
   "POST /accounts/{accountId}/template-categories/{id}/move": { summary: "Move a category up or down", description: "Moves it one place. At either end nothing changes.", returns: "The categories in their current order." },
@@ -259,17 +258,17 @@ export const catalog: Record<string, OperationDoc> = {
     description: [
       "Projects Freelancer posted that BidPilot has seen, newest first, with what the account's rules decided about each. Cursor paging: pass `meta.nextCursor` back as `cursor`.",
       "",
-      "Each entry also carries the project's `link` on freelancer.com, its `language`, the `listing` flags (featured, sealed, nda, urgent, recruiter, ip, preferredOnly), the client's country, country name and city, `myBid` (the bid this account already has on it, if any), `suggested` (the price and period the account's rules would give, worked out without calling Freelancer, so it is an estimate: the real allowed range is applied when a bid is placed) and `aiEligible` (would the account's AI filters give it an AI bid; null until the client's details are in).",
+      "Each entry also carries the project's `link` on freelancer.com, its `language`, the `listing` flags (featured, sealed, nda, urgent, recruiter, ip, preferredOnly), the client's country, country name, city, ratings and review counts, `myBid` (the bid this account already has on it, if any), `suggested` (the price and period the account's rules would give, worked out without calling Freelancer, so it is an estimate: the real allowed range is applied when a bid is placed) and `aiEligible` (would the account's AI filters give it an AI bid; null until the client's details are in).",
       "",
-      "Filters: `decision`, `projectType`, `listing` (comma list; a project that carries ANY of them is kept) and `aiMismatch=true` (only projects the AI filters would not give an AI bid). `aiMismatch` is applied to the loaded page, so a page can be shorter than `limit` while `meta.nextCursor` is still set. Projects stored before the link, city and language were captured show null for them.",
+      "Filters: `decision`, `projectType`, `listing` (comma list; a project that carries ANY of them is kept), `q` (case-insensitive match in title or description) and `aiMismatch=true` (only projects the AI filters would not give an AI bid). `aiMismatch` is applied to the loaded page, so a page can be shorter than `limit` while `meta.nextCursor` is still set. Projects stored before the link, city and language were captured show null for them.",
     ].join("\n"),
     returns: "A page of projects with their decision and reasons.",
   },
   "GET /accounts/{accountId}/projects/lookup": {
-    summary: "Why did BidPilot not pick this project?",
+    summary: "Project Report — why did BidPilot not pick this project?",
     description:
-      "Paste a project's freelancer.com address (`link`, for example https://www.freelancer.com/projects/category/Project-Title). If BidPilot has stored the project, the answer is the same entry the feed shows, with what this account's rules decided and why. Nothing is fetched from Freelancer, so it costs none of the call budget. BidPilot keeps only a few days of projects: an older one, one posted before BidPilot was watching, or one with none of the searched skills answers `found: false` with a `hint`. A project stored but never evaluated for this account has `decision: null` and a `hint`.",
-    returns: "`found`, a `hint` when there is no decision to show, and the project entry.",
+      "Paste a project's freelancer.com address (`link`, for example https://www.freelancer.com/projects/category/Project-Title). If BidPilot has stored the project, the answer includes the feed entry plus a Bidman-style `report` checklist (budget, language, currency, AI match, skills, client filters, templates) re-evaluated against the account's current settings. Nothing is fetched from Freelancer, so it costs none of the call budget. BidPilot keeps only a few days of projects: an older one, one posted before BidPilot was watching, or one with none of the searched skills answers `found: false` with a `hint`.",
+    returns: "`found`, optional `hint`, `project` entry, and `report` checklist sections when found.",
     errors: { 400: "The link is not a freelancer.com project address." },
   },
   "POST /accounts/{accountId}/projects/{projectId}/preview-bid": {
@@ -307,7 +306,7 @@ export const catalog: Record<string, OperationDoc> = {
       "",
       "`from` and `to` are calendar dates (YYYY-MM-DD, inclusive, both or neither) read in the time zone `tz` (an IANA name such as Asia/Karachi, default UTC), so \"today\" means the person's today. A range may cover at most 92 days.",
       "",
-      "Each row carries what was copied from the project when the bid was made: type, a short summary, skills, the client's country and rating. Bids made before these were captured show null for them. The proposal text is not in the list; open one bid for it.",
+      "Each row carries what was copied from the project when the bid was made: type, a short summary, skills, `seoUrl`/`link`, the client's country, city, rating and review count, plus `periodUnit` (`days` for fixed, `hr_week` for hourly — Freelancer's bid `period` means hours/week on hourly projects). Bids made before these were captured show null for the newer fields. The proposal text is not in the list; open one bid for it.",
     ].join("\n"),
     returns: "A page of bids.",
     errors: { 400: "A half range, a backwards range, a range over 92 days, a bad date or an unknown time zone." },
@@ -367,7 +366,7 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /events": {
     summary: "Live notifications (server-sent events)",
     description:
-      "A stream that stays open. Events: `ready` (sent once when the stream is open), `project.matched` and `bid.result`. A comment line is sent every 25 seconds to keep it alive. At most 5 streams per user. `accountId` limits it to one of your accounts. **Swagger UI cannot show a stream well; use `curl -N` or the browser's `EventSource`.**",
+      "A stream that stays open. Events: `ready` (sent once when the stream is open), `project.matched`, `project.updated` (live Freelancer facts changed — bid count, status, client, …), and `bid.result`. A comment line is sent every 25 seconds to keep it alive. At most 5 streams per user. `accountId` limits it to one of your accounts. **Swagger UI cannot show a stream well; use `curl -N` or the browser's `EventSource`.**",
     stream: "A `text/event-stream`. Each event has an `event:` name and a JSON `data:` line.",
   },
 

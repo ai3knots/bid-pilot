@@ -59,6 +59,8 @@ export const projectClientInfo = pgTable("project_client_info", {
   countryName: text("country_name"),
   /** The client's city, shown beside the country flag. Location only, never a name. */
   city: text("city"),
+  /** Freelancer username when returned with owner_info; used only for blacklist matching. */
+  username: text("username"),
   paymentVerified: boolean("payment_verified").notNull().default(false),
   emailVerified: boolean("email_verified").notNull().default(false),
   depositMade: boolean("deposit_made").notNull().default(false),
@@ -67,6 +69,8 @@ export const projectClientInfo = pgTable("project_client_info", {
   ratingEntireHistory: numeric("rating_entire_history", { precision: 4, scale: 2 }),
   rating12Months: numeric("rating_12_months", { precision: 4, scale: 2 }),
   rating3Months: numeric("rating_3_months", { precision: 4, scale: 2 }),
+  /** Employer review count for the entire-history window; null when Freelancer did not send one. */
+  reviewCountEntireHistory: integer("review_count_entire_history"),
   /** Authoritative upgrade flags from `upgrade_details` (search results under-report `pf_only`). */
   upgrades: jsonb("upgrades").$type<Record<string, boolean>>().notNull().default({}),
   fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),

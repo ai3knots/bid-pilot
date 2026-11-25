@@ -45,13 +45,19 @@ export function rawProject(o: RawProjectOptions): Record<string, unknown> {
 export interface RawDetailsOptions {
   country?: { code: string; name: string } | null;
   rating?: { entire?: number; y1?: number; m3?: number };
+  reviewCount?: { entire?: number; y1?: number; m3?: number };
   status?: Partial<Record<"payment_verified" | "email_verified" | "deposit_made" | "identity_verified", boolean>>;
   upgrades?: Record<string, boolean>;
   noOwner?: boolean;
 }
 
 export function rawDetails(id: number, o: RawDetailsOptions): Record<string, unknown> {
-  const r = (overall: number | undefined) => ({ overall: overall ?? 0, positive: 0, category_ratings: { communication: 0 } });
+  const r = (overall: number | undefined, reviewCount: number | undefined) => ({
+    overall: overall ?? 0,
+    review_count: reviewCount ?? 0,
+    ontime: 0,
+    category_ratings: { communication: 0 },
+  });
   return {
     id,
     upgrades: o.upgrades ?? { pf_only: false },
@@ -61,7 +67,12 @@ export function rawDetails(id: number, o: RawDetailsOptions): Record<string, unk
           owner_info: {
             city: "Somewhere",
             ...(o.country === null ? {} : { country: o.country ?? { code: "us", name: "United States" } }),
-            reputation: { entire_history: r(o.rating?.entire), last12months: r(o.rating?.y1), last3months: r(o.rating?.m3), earnings_score: 0 },
+            reputation: {
+              entire_history: r(o.rating?.entire, o.reviewCount?.entire),
+              last12months: r(o.rating?.y1, o.reviewCount?.y1),
+              last3months: r(o.rating?.m3, o.reviewCount?.m3),
+              earnings_score: 0,
+            },
             status: { payment_verified: true, email_verified: true, deposit_made: true, identity_verified: false, ...o.status },
           },
         }),

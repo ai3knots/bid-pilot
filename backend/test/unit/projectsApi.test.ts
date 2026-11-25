@@ -95,18 +95,55 @@ describe("fetchProjectDetails", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("maps the client: country upper-cased, flags, ratings (0 means unrated)", async () => {
-    const body = { result: { projects: [rawDetails(10, { country: { code: "cn", name: "China" }, rating: { entire: 0, y1: 4.567, m3: 0 }, status: { payment_verified: true, email_verified: true, deposit_made: false, identity_verified: false } })] } };
+  it("maps the client: country upper-cased, flags, ratings (0 means unrated), review counts", async () => {
+    const body = {
+      result: {
+        projects: [
+          rawDetails(10, {
+            country: { code: "cn", name: "China" },
+            rating: { entire: 0, y1: 4.567, m3: 0 },
+            reviewCount: { entire: 0, y1: 2, m3: 0 },
+            status: { payment_verified: true, email_verified: true, deposit_made: false, identity_verified: false },
+          }),
+        ],
+      },
+    };
     const d = (await fetchProjectDetails(readerReturning(body), [10])).get(10);
     expect(d?.client).toEqual({
       country: { code: "CN", name: "China" },
       city: "Somewhere",
+      username: null,
       paymentVerified: true,
       emailVerified: true,
       depositMade: false,
       identityVerified: false,
       rating: { entireHistory: null, last12months: 4.57, last3months: null },
+      reviewCount: { entireHistory: 0, last12months: 2, last3months: 0 },
     });
+  });
+
+  it("prefers employer_reputation review counts when both are present", async () => {
+    const base = rawDetails(11, { rating: { entire: 5 }, reviewCount: { entire: 1 } }) as { owner_info: Record<string, unknown> };
+    const body = {
+      result: {
+        projects: [
+          {
+            ...base,
+            owner_info: {
+              ...base.owner_info,
+              employer_reputation: {
+                entire_history: { overall: 4.2, review_count: 7 },
+                last12months: { overall: 0, review_count: 0 },
+                last3months: { overall: 0, review_count: 0 },
+              },
+            },
+          },
+        ],
+      },
+    };
+    const d = (await fetchProjectDetails(readerReturning(body), [11])).get(11);
+    expect(d?.client?.rating.entireHistory).toBe(4.2);
+    expect(d?.client?.reviewCount.entireHistory).toBe(7);
   });
 
   it("reports pf_only from the details call, and a missing client section as null", async () => {
@@ -116,12 +153,17 @@ describe("fetchProjectDetails", () => {
     expect(out.get(2)?.client).toBeNull();
   });
 
-  it("keeps the client's city but not the name, username or per-category ratings", async () => {
+  it("keeps city and username for blacklist matching, but drops display names and category ratings", async () => {
     const base = rawDetails(1, {}) as { owner_info: Record<string, unknown> };
-    const body = { result: { projects: [{ ...base, owner_info: { ...base.owner_info, city: "Guangzhou", username: "person", display_name: "Real Name" } }] } };
+    const body = {
+      result: {
+        projects: [{ ...base, owner_info: { ...base.owner_info, city: "Guangzhou", username: "person", display_name: "Real Name", category_ratings: { php: 5 } } }],
+      },
+    };
     const out = await fetchProjectDetails(readerReturning(body), [1]);
     expect(out.get(1)?.client?.city).toBe("Guangzhou");
-    expect(JSON.stringify([...out.values()])).not.toMatch(/person|Real Name|category_ratings/);
+    expect(out.get(1)?.client?.username).toBe("person");
+    expect(JSON.stringify([...out.values()])).not.toMatch(/Real Name|category_ratings/);
   });
 
   it("reports no city when the details call has none", async () => {

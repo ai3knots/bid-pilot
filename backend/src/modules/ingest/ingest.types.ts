@@ -19,9 +19,14 @@ export interface WouldBidEvent {
 
 export interface DecisionListener {
   onWouldBid(events: readonly WouldBidEvent[]): Promise<void>;
+  /** Live Freelancer facts changed for stored projects (bid count, status, client, …). Optional for listeners that only schedule bids. */
+  onProjectsUpdated?(projectIds: readonly number[]): Promise<void>;
 }
 
-export const noopListener: DecisionListener = { onWouldBid: () => Promise.resolve() };
+export const noopListener: DecisionListener = {
+  onWouldBid: () => Promise.resolve(),
+  onProjectsUpdated: () => Promise.resolve(),
+};
 
 export interface PollSummary {
   outcome: "ok" | "idle";
