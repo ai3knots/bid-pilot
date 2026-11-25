@@ -22,6 +22,15 @@ x-backend-env: &backend-env
   DATABASE_URL: postgres://bidpilot:${POSTGRES_PASSWORD:-bidpilot_dev_only}@postgres:5432/bidpilot
   REDIS_URL: redis://redis:6379
   BIDS_LIVE: "false"
+  # Browser SPA origin (credentials + CSRF origin check). Empty disables CORS.
+  CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+  # Optional AI (prefer putting LLM_* in backend/.env.keys so Compose loads them with the encryption key).
+  LLM_PROVIDER: ${LLM_PROVIDER:-none}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+  LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-700}
+  LLM_MAX_CALLS_PER_HOUR: ${LLM_MAX_CALLS_PER_HOUR:-200}
 
 services:
   postgres:

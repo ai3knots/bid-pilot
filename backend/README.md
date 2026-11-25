@@ -14,7 +14,26 @@ It is generated from the running routers and their Zod validation schemas, so pa
 
 ## AI proposals (off by default)
 
-Set `LLM_PROVIDER` (`anthropic` or `openai`), `LLM_API_KEY` and `LLM_MODEL` to turn them on; start-up refuses a provider without a key and model. Every AI failure, and every AI proposal that fails the quality guard, falls back to a template bid, so AI never blocks a bid. `LLM_MAX_CALLS_PER_HOUR` caps provider calls. **The adapters have not been run against a real provider yet:** try `POST /accounts/:id/projects/:projectId/preview-bid` with `{ "mode": "ai" }` on a few real projects and read the proposals before relying on it.
+Set `LLM_PROVIDER` to `anthropic`, `openai` or `gemini`, plus `LLM_API_KEY` and `LLM_MODEL` (for Gemini, e.g. `gemini-2.5-flash`). Start-up refuses a provider without a key and model. Put these in `backend/.env.keys` when using Compose (that file is the only secrets file the API container reads), or in `backend/.env` when running `npm run dev` on the host. Every AI failure, and every AI proposal that fails the quality guard, falls back to a template bid, so AI never blocks a bid. `LLM_MAX_CALLS_PER_HOUR` caps provider calls. Smoke with `POST /accounts/:id/projects/:projectId/preview-bid` and `{ "mode": "ai" }` on a few stored projects and read the drafts before relying on AI for live bids.
+
+## Front-end SPA
+
+The product UI lives in `frontend/web` (Vite + React + Chakra). For cookie auth from the browser:
+
+1. Set `CORS_ORIGIN=http://localhost:5173` for the API (Compose: add it under the `api` service `environment`, or export it before `docker compose up`; host `npm run dev`: put it in `backend/.env`).
+2. From `frontend/web`: `npm install` then `npm run dev` (default `http://localhost:5173`).
+3. The SPA calls `http://localhost:3000/api/v1` with `credentials: "include"` so the `bp_sid` session cookie is sent.
+
+See `frontend/web/README.md` for SPA details.
+
+## Smoke test (Swagger)
+
+With the stack up and an admin created:
+
+1. Open **http://localhost:3000/api/v1/docs**.
+2. `POST /auth/login` with the admin email and password (Try it out → Execute).
+3. `GET /accounts`, note an account id, then `GET /accounts/{id}/projects` (feed), `POST .../projects/{projectId}/preview-bid`, and `POST .../projects/{projectId}/bids` with `{}` — expect status `simulated` while `BIDS_LIVE` is not true.
+4. `GET /accounts/{id}/activity?month=YYYY-MM` for the activity log.
 
 ## The processes
 
@@ -45,13 +64,17 @@ CLI commands print ids, labels, counts and dates only, never secrets: `create-ad
 | Command | What it does |
 |---|---|
 | `npm run verify` | typecheck, lint, layer rules, unit tests (no Docker needed) |
+| `npm run test:unit` | unit tests only |
 | `npm run test:integration` | real PostgreSQL and Redis through Testcontainers (Docker must be running) |
 | `npm run db:generate` | write a new SQL migration after changing a `*.schema.ts` |
 | `npm run db:check` | confirm the committed migrations are consistent |
 | `npm run build` | compile to `dist/` |
 | `npm run cli -- <command>` | operator commands above |
+| `npm run ingest:once` | one poll cycle against Freelancer using the vaulted token |
 
-Production: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` with `POSTGRES_PASSWORD` and `TOKEN_ENC_KEY` set in the environment.
+**Recommended check before a pull request:** `npm run verify`, then `npm run test:integration` if Docker is available.
+
+Production: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` with `POSTGRES_PASSWORD` and `TOKEN_ENC_KEY` set in the environment. Keep `BIDS_LIVE` unset or `false` unless you intentionally want real Freelancer bids.
 
 ## API (all under `/api/v1`, JSON, session cookie)
 
