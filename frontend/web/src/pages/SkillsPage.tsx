@@ -16,11 +16,12 @@ interface CatalogSkill {
 }
 
 export function SkillsPage() {
-  const { accountId } = useAccount();
+  const { accountId, account, reload: reloadAccount } = useAccount();
   const [skills, setSkills] = useState<AccountSkill[]>([]);
   const [q, setQ] = useState("");
   const [catalog, setCatalog] = useState<CatalogSkill[]>([]);
   const [showExcluded, setShowExcluded] = useState(true);
+  const [savingSearchFlag, setSavingSearchFlag] = useState(false);
   const [minType, setMinType] = useState<"N" | "P">("N");
   const [minValue, setMinValue] = useState(1);
   const [saving, setSaving] = useState(false);
@@ -185,6 +186,20 @@ export function SkillsPage() {
     }
   };
 
+  const toggleSearchVisibility = async (checked: boolean) => {
+    if (accountId == null) return;
+    setSavingSearchFlag(true);
+    try {
+      await api(`/accounts/${accountId}`, { method: "PATCH", json: { showExcludedSkillsInSearch: checked } });
+      await reloadAccount();
+      toaster.create({ title: checked ? "Excluded-skill projects shown in Search Projects (red)" : "Excluded-skill projects hidden from Search Projects", type: "success" });
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Could not update preference", type: "error" });
+    } finally {
+      setSavingSearchFlag(false);
+    }
+  };
+
   if (accountId == null) return <Text>Select an account.</Text>;
 
   return (
@@ -285,10 +300,20 @@ export function SkillsPage() {
       <div style={{ height: "1rem" }} />
 
       <SettingsCard title="Excluded Skills">
-        <SettingsNotice>Excluded skills are ignored for matching and autobidding.</SettingsNotice>
+        <SettingsNotice>Excluded skills are always ignored by autobidding.</SettingsNotice>
+        <label className="bp-settings-field" style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
+          <input
+            type="checkbox"
+            checked={account?.showExcludedSkillsInSearch ?? false}
+            disabled={savingSearchFlag}
+            onChange={(e) => void toggleSearchVisibility(e.target.checked)}
+            aria-label="Show excluded-skill projects in Search Projects"
+          />
+          Show projects with excluded skills in Search Projects (highlighted in red)
+        </label>
         <label className="bp-settings-field" style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
           <input type="checkbox" checked={showExcluded} onChange={(e) => setShowExcluded(e.target.checked)} aria-label="Show excluded skills" />
-          Show excluded skills
+          Show excluded skills list below
         </label>
 
         {showExcluded && (

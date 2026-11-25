@@ -1,8 +1,8 @@
-import { Button, HStack, Input, Text } from "@chakra-ui/react";
+import { Button, HStack, Input, Stack, Text } from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
-import { api, ApiError } from "@/api/client";
+import { api, API_BASE, ApiError } from "@/api/client";
 import type { BidRow } from "@/api/types";
 import { MyBidsTable } from "@/components/bids/MyBidsTable";
 import { PageHeader } from "@/components/layout/PageHeader";
@@ -139,21 +139,51 @@ export function DashboardPage() {
         )}
       </HStack>
 
-      {!setup?.ready && setup && (
-        <Surface borderColor="orange.400" bg="orange.50" mb={4}>
-          <Text fontWeight="700" mb={1}>
-            Setup incomplete
-          </Text>
-          <Text fontSize="sm" mb={2}>
-            {setup.withoutTemplate.count} skills need templates · {setup.withoutAiTemplate.count} need AI templates
-          </Text>
-          <HStack gap={2}>
-            <Button asChild size="sm" colorPalette="teal">
-              <Link to="/settings/templates">Fix templates</Link>
-            </Button>
-            <Button asChild size="sm" variant="outline">
-              <Link to="/settings/ai-templates">Fix AI templates</Link>
-            </Button>
+      {setup && (
+        <Surface borderColor={setup.ready ? "border" : "orange.400"} bg={setup.ready ? "bg.panel" : "orange.50"} mb={4}>
+          <HStack justify="space-between" mb={2} flexWrap="wrap" gap={2}>
+            <Text fontWeight="700">Getting Started Checklist</Text>
+            <Text fontSize="xs" color="fg.muted">
+              {setup.ready ? "Ready for assisted & automatic bidding" : `${setup.withoutTemplate.count} skills need templates · ${setup.withoutAiTemplate.count} need AI templates`}
+            </Text>
+          </HStack>
+          <Stack gap={1.5} fontSize="sm" mb={3}>
+            <HStack justify="space-between" flexWrap="wrap">
+              <Text>{account ? "✓" : "○"} 1. Connect Freelancer account & verify token</Text>
+              <Link to="/settings/account">Account & Security</Link>
+            </HStack>
+            <HStack justify="space-between" flexWrap="wrap">
+              <Text>{setup.includedSkills > 0 ? "✓" : "○"} 2. Sync & select included/excluded skills ({setup.includedSkills} included)</Text>
+              <Link to="/settings/skills">Skills</Link>
+            </HStack>
+            <HStack justify="space-between" flexWrap="wrap">
+              <Text>{setup.withoutTemplate.count === 0 && setup.includedSkills > 0 ? "✓" : "○"} 3. Create standard templates covering active skills</Text>
+              <Link to="/settings/templates">Templates</Link>
+            </HStack>
+            <HStack justify="space-between" flexWrap="wrap">
+              <Text>{setup.withoutAiTemplate.count === 0 && setup.includedSkills > 0 ? "✓" : "○"} 4. Create AI templates for personalized bids</Text>
+              <Link to="/settings/ai-templates">AI Templates</Link>
+            </HStack>
+            <HStack justify="space-between" flexWrap="wrap">
+              <Text>• 5. Review project filters, bid price & delivery period</Text>
+              <HStack gap={3}>
+                <Link to="/settings/client">Client Filters</Link>
+                <Link to="/settings/bid-price">Bid Price</Link>
+                <Link to="/settings/period">Project Period</Link>
+              </HStack>
+            </HStack>
+            <HStack justify="space-between" flexWrap="wrap">
+              <Text>{account?.autobidEnabled ? "✓" : "○"} 6. Enable autobidding or scheduled sessions</Text>
+              <Link to="/settings/autobid">Autobidding</Link>
+            </HStack>
+          </Stack>
+          <HStack justify="space-between" pt={2} borderTopWidth="1px" borderColor="border" flexWrap="wrap" gap={2}>
+            <Text fontSize="xs" color="fg.muted">
+              Help &amp; API Reference: explore endpoints or check live bid mode (`BIDS_LIVE`).
+            </Text>
+            <a href={`${API_BASE}/docs`} target="_blank" rel="noreferrer" className="text-xs font-semibold">
+              Open API Docs (Swagger)
+            </a>
           </HStack>
         </Surface>
       )}

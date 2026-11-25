@@ -13,7 +13,9 @@ test.describe("BidPilot SPA smoke", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "My Bids" })).toBeVisible();
     await expect(page.getByText("BidPilot").first()).toBeVisible();
+    await expect(page.getByText("Getting Started Checklist")).toBeVisible();
     await expect(page.getByLabel("Account switcher")).toBeVisible();
+    await expect(page.getByLabel("Notification sound")).toBeVisible();
 
     await openAccountMenu(page);
     await expect(page.getByRole("menuitem", { name: "Log out" })).toBeVisible();
@@ -186,7 +188,9 @@ test.describe("BidPilot SPA smoke", () => {
     );
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await saveWait;
-    await expect(page.getByText(/Budget tiers/i)).toBeVisible();
+    await expect(page.getByText(/Budget tiers \(USD\)/i)).toBeVisible();
+    await expect(page.getByText(/Quick-fill from Freelancer budget tiers/i)).toBeVisible();
+    await expect(page.getByText(/Currency-specific price rules/i)).toBeVisible();
     guards.assertClean();
   });
 

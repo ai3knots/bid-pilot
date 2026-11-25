@@ -43,6 +43,7 @@ function locationOf(p: FeedProject): string {
 
 export interface PreviewState {
   projectId: number;
+  skillId?: number;
   text: string;
   amount: number;
   periodDays: number;
@@ -52,8 +53,11 @@ export function ProjectSearchCard({
   project: p,
   busy,
   preview,
+  includedSkillIds,
+  excludedSkillIds,
   onPreview,
   onPlace,
+  onPlaceSkill,
   onPreviewChange,
   onPlaceCustom,
   onViewReport,
@@ -61,8 +65,11 @@ export function ProjectSearchCard({
   project: FeedProject;
   busy: boolean;
   preview: PreviewState | null;
-  onPreview: () => void;
+  includedSkillIds?: Set<number>;
+  excludedSkillIds?: Set<number>;
+  onPreview: (skillId?: number) => void;
   onPlace: () => void;
+  onPlaceSkill: (skillId: number) => void;
   onPreviewChange: (next: PreviewState) => void;
   onPlaceCustom: () => void;
   onViewReport?: () => void;
@@ -114,11 +121,36 @@ export function ProjectSearchCard({
           )}
         </div>
         <div className="bp-search-skills">
-          {(p.skills ?? []).slice(0, 8).map((s) => (
-            <span key={s.id} className="bp-search-skill">
-              {s.name}
-            </span>
-          ))}
+          {(p.skills ?? []).slice(0, 8).map((s) => {
+            const isExcluded = excludedSkillIds?.has(s.id) ?? false;
+            const isIncluded = includedSkillIds?.has(s.id) ?? false;
+            if (isExcluded) {
+              return (
+                <span key={s.id} className="bp-search-skill bp-search-skill--excluded" title="Excluded skill">
+                  {s.name}
+                </span>
+              );
+            }
+            if (isIncluded) {
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="bp-search-skill bp-search-skill--link"
+                  disabled={!!p.myBid || busy}
+                  title={`Bid using ${s.name}`}
+                  onClick={() => onPlaceSkill(s.id)}
+                >
+                  {s.name}
+                </button>
+              );
+            }
+            return (
+              <span key={s.id} className="bp-search-skill">
+                {s.name}
+              </span>
+            );
+          })}
         </div>
         {badges.length > 0 && (
           <div className="bp-search-badges">
@@ -161,7 +193,7 @@ export function ProjectSearchCard({
         >
           Bid Now
         </Button>
-        <Button className="bp-btn-preview" size="sm" variant="outline" loading={busy} onClick={onPreview}>
+        <Button className="bp-btn-preview" size="sm" variant="outline" loading={busy} onClick={() => onPreview()}>
           Preview
         </Button>
         {p.link && (
@@ -173,6 +205,30 @@ export function ProjectSearchCard({
 
       {preview?.projectId === p.id && (
         <div className="bp-search-preview" role="dialog" aria-label="Customize bid">
+          <HStack gap={2} mb={2} flexWrap="wrap" align="flex-end">
+            <label className="text-sm font-medium">
+              Skill
+              <select
+                aria-label="Generate for skill"
+                style={{ display: "block", marginTop: 4 }}
+                value={preview.skillId ?? ""}
+                onChange={(e) => {
+                  const sid = e.target.value ? Number(e.target.value) : undefined;
+                  onPreview(sid);
+                }}
+              >
+                <option value="">Auto / Random skill</option>
+                {(p.skills ?? []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button size="sm" variant="outline" loading={busy} onClick={() => onPreview(preview.skillId)}>
+              Generate Random Bid
+            </Button>
+          </HStack>
           <HStack gap={3} mb={2} flexWrap="wrap">
             <label className="text-sm font-medium">
               Amount ({p.currency})

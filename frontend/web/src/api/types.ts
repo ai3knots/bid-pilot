@@ -11,8 +11,10 @@ export interface Account {
   status: string;
   executionMode: string;
   freelancerUserId?: number | null;
+  pausedReason?: string | null;
+  showExcludedSkillsInSearch?: boolean;
   autobidEnabled?: boolean;
-  token?: { expiresAt?: string | null; expired?: boolean; expiringSoon?: boolean } | null;
+  token?: { expiresAt?: string | null; daysLeft?: number; expired?: boolean; expiringSoon?: boolean } | null;
 }
 
 export interface FeedListing {
@@ -159,6 +161,43 @@ export interface PriceRule {
   budgetMinUsd: number;
   budgetMaxUsd: number;
   priceUsd: number;
+}
+
+export interface CurrencyPriceRule {
+  projectType: "fixed" | "hourly";
+  currencyCode: string;
+  budgetMin: number;
+  budgetMax: number;
+  price: number;
+}
+
+export interface BudgetTier {
+  key: string;
+  projectType: "fixed" | "hourly";
+  label: string;
+  ranges: Record<string, { min: number; max: number }>;
+}
+
+export interface KillSwitchOverview {
+  global: { active: boolean; reason: string | null; setAt: string | null };
+  accounts: { accountId: number; active: boolean; reason: string | null; setAt: string | null }[];
+}
+
+export interface MatchedProjectNotification {
+  id: number;
+  freelancerProjectId: number;
+  title: string;
+  description: string;
+  type: string;
+  currency: string;
+  budget: { min: number | null; max: number | null };
+  skills: { id: number; name: string }[];
+  postedAt: string;
+  clientCountry: string | null;
+  clientCountryName: string | null;
+  clientCity: string | null;
+  link: string | null;
+  language: string | null;
 }
 
 export interface PeriodRule {

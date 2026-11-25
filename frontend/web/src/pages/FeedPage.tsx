@@ -1,13 +1,13 @@
 import { Button, HStack, Text } from "@chakra-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError, newIdempotencyKey } from "@/api/client";
-import type { FeedProject } from "@/api/types";
+import type { AccountSkill, FeedProject } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ProjectReportModal } from "@/components/projects/ProjectReportModal";
 import { ProjectSearchCard, type PreviewState } from "@/components/projects/ProjectSearchCard";
 import { toaster } from "@/components/ui/toaster";
-import { useEvents } from "@/hooks/useEvents";
+import { useLiveEvents } from "@/events/EventsContext";
 
 const LISTING_OPTS = [
   { id: "featured", label: "Featured" },
@@ -20,7 +20,9 @@ const LISTING_OPTS = [
 
 export function FeedPage() {
   const { accountId } = useAccount();
+  const { sseStatus, subscribe } = useLiveEvents();
   const [items, setItems] = useState<FeedProject[]>([]);
+  const [skills, setSkills] = useState<AccountSkill[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -32,7 +34,6 @@ export function FeedPage() {
   const [hourlyOn, setHourlyOn] = useState(false);
   const [decision, setDecision] = useState("");
   const [listings, setListings] = useState<string[]>([]);
-  const [sseStatus, setSseStatus] = useState<"idle" | "open" | "error">("idle");
   const [reportOpen, setReportOpen] = useState(false);
   const [reportLink, setReportLink] = useState("");
 
@@ -71,22 +72,36 @@ export function FeedPage() {
     void load();
   }, [load]);
 
-  useEvents(accountId, (ev) => {
-    if (ev.type === "sse.open") setSseStatus("open");
-    if (ev.type === "sse.error") setSseStatus("error");
-    if (ev.type === "project.matched") {
-      void load();
-      toaster.create({ title: "New matching project", type: "info" });
+  useEffect(() => {
+    if (accountId == null) {
+      setSkills([]);
+      return;
     }
-    if (ev.type === "project.updated") {
-      // Silent soft-reload so bid counts / status / client stay in sync with Freelancer.
-      void load();
-    }
-    if (ev.type === "bid.result") {
-      void load();
-      toaster.create({ title: "Bid result", type: "success" });
-    }
-  });
+    void api<AccountSkill[]>(`/accounts/${accountId}/skills`)
+      .then((r) => setSkills(r.data))
+      .catch(() => setSkills([]));
+  }, [accountId]);
+
+  const includedSkillIds = useMemo(
+    () => new Set(skills.filter((s) => s.state === "included" && s.enabled).map((s) => s.skillId)),
+    [skills],
+  );
+  const excludedSkillIds = useMemo(
+    () => new Set(skills.filter((s) => s.state === "excluded").map((s) => s.skillId)),
+    [skills],
+  );
+
+  useEffect(() => {
+    return subscribe((ev) => {
+      if (ev.type === "project.matched" || ev.type === "project.updated") {
+        void load();
+      }
+      if (ev.type === "bid.result") {
+        void load();
+        toaster.create({ title: "Bid result", type: "success" });
+      }
+    });
+  }, [subscribe, load]);
 
   // Backup poll while the tab is visible — covers missed SSE and keeps facts fresh between ingest cycles.
   useEffect(() => {
@@ -102,10 +117,6 @@ export function FeedPage() {
     };
   }, [accountId, load]);
 
-  useEffect(() => {
-    if (accountId == null) setSseStatus("idle");
-  }, [accountId]);
-
   const clearFilters = () => {
     setQ("");
     setQDraft("");
@@ -119,18 +130,27 @@ export function FeedPage() {
     setListings((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const previewBid = async (projectId: number) => {
+  const previewBid = async (projectId: number, skillId?: number) => {
     if (accountId == null) return;
     setBusyId(projectId);
     try {
       const { data } = await api<{
-        plan: { ok: true; amount: number; periodDays: number; proposal: { text: string } } | { ok: false; reason: string };
-      }>(`/accounts/${accountId}/projects/${projectId}/preview-bid`, { method: "POST", json: {} });
+        plan: { ok: true; amount: number; periodDays: number; proposal: { text: string }; skill?: { id: number } } | { ok: false; reason: string };
+      }>(`/accounts/${accountId}/projects/${projectId}/preview-bid`, {
+        method: "POST",
+        json: skillId !== undefined ? { skillId } : {},
+      });
       if (!data.plan.ok) {
         toaster.create({ title: `Preview: ${data.plan.reason}`, type: "warning" });
         return;
       }
-      setPreview({ projectId, text: data.plan.proposal.text, amount: data.plan.amount, periodDays: data.plan.periodDays });
+      setPreview({
+        projectId,
+        skillId: skillId ?? data.plan.skill?.id,
+        text: data.plan.proposal.text,
+        amount: data.plan.amount,
+        periodDays: data.plan.periodDays,
+      });
     } catch (e) {
       toaster.create({ title: e instanceof ApiError ? e.message : "Preview failed", type: "error" });
     } finally {
@@ -328,8 +348,11 @@ export function FeedPage() {
             project={p}
             busy={busyId === p.id}
             preview={preview?.projectId === p.id ? preview : null}
-            onPreview={() => void previewBid(p.id)}
+            includedSkillIds={includedSkillIds}
+            excludedSkillIds={excludedSkillIds}
+            onPreview={(skillId) => void previewBid(p.id, skillId)}
             onPlace={() => void placeBid(p.id)}
+            onPlaceSkill={(skillId) => void placeBid(p.id, { skillId })}
             onPreviewChange={setPreview}
             onPlaceCustom={() =>
               preview &&

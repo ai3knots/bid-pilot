@@ -1,7 +1,8 @@
 import { Button, Heading, HStack, Input, Stack, Text } from "@chakra-ui/react";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
+import type { KillSwitchOverview } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -26,7 +27,45 @@ export function AccountPage() {
   const [replaceToken, setReplaceToken] = useState("");
   const [labelEdit, setLabelEdit] = useState("");
   const [busy, setBusy] = useState(false);
+  const [killOverview, setKillOverview] = useState<KillSwitchOverview | null>(null);
+  const [killReason, setKillReason] = useState("Operator pause");
   const [confirm, setConfirm] = useState<null | { kind: "pause" | "replace" | "disable2fa"; title: string; description: string }>(null);
+
+  const loadKill = useCallback(async () => {
+    if (user?.role !== "admin") return;
+    try {
+      const { data } = await api<KillSwitchOverview>("/admin/kill-switch");
+      setKillOverview(data);
+    } catch {
+      /* ignore */
+    }
+  }, [user?.role]);
+
+  useEffect(() => {
+    void loadKill();
+  }, [loadKill]);
+
+  const setKill = async (active: boolean, targetAccountId?: number) => {
+    setBusy(true);
+    try {
+      if (active) {
+        await api("/admin/kill-switch", {
+          method: "PUT",
+          json: { reason: killReason.trim() || "Operator pause", ...(targetAccountId != null ? { accountId: targetAccountId } : {}) },
+        });
+        toaster.create({ title: targetAccountId != null ? "Account kill switch activated" : "Global kill switch activated", type: "warning" });
+      } else {
+        const qs = targetAccountId != null ? `?accountId=${targetAccountId}` : "";
+        await api(`/admin/kill-switch${qs}`, { method: "DELETE" });
+        toaster.create({ title: targetAccountId != null ? "Account kill switch cleared" : "Global kill switch cleared", type: "success" });
+      }
+      await loadKill();
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Kill switch failed", type: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const changePassword = async () => {
     if (!oldPassword || newPassword.length < 8) {
@@ -183,7 +222,13 @@ export function AccountPage() {
                   {a.label} · {a.status}
                   {a.freelancerUserId != null ? ` · FLN #${a.freelancerUserId}` : ""}
                   {a.autobidEnabled ? " · autobid on" : ""}
-                  {a.token?.expired ? " · token expired" : a.token?.expiringSoon ? " · token expiring soon" : ""}
+                  {a.token?.expired
+                    ? " · token expired"
+                    : a.token?.expiringSoon
+                      ? ` · token expiring soon${a.token.daysLeft != null ? ` (${a.token.daysLeft}d left)` : ""}`
+                      : a.token?.daysLeft != null
+                        ? ` · ${a.token.daysLeft}d token left`
+                        : ""}
                 </Text>
                 <Button size="xs" variant="outline" onClick={() => setAccountId(a.id)} disabled={a.id === accountId}>
                   {a.id === accountId ? "Selected" : "Select"}
@@ -273,6 +318,49 @@ export function AccountPage() {
           </Stack>
         )}
       </Surface>
+
+      {user?.role === "admin" && killOverview && (
+        <Surface>
+          <Heading size="sm" mb={2}>
+            Admin kill switch
+          </Heading>
+          <Text fontSize="sm" color="fg.muted" mb={3}>
+            Emergency brake for automatic bidding. Manual bids remain allowed.
+          </Text>
+          <Stack gap={3}>
+            <Field label="Reason">
+              <Input value={killReason} onChange={(e) => setKillReason(e.target.value)} aria-label="Kill switch reason" />
+            </Field>
+            <HStack flexWrap="wrap" gap={2}>
+              <Button
+                size="sm"
+                colorPalette={killOverview.global.active ? "teal" : "red"}
+                variant={killOverview.global.active ? "outline" : "solid"}
+                loading={busy}
+                onClick={() => void setKill(!killOverview.global.active)}
+              >
+                {killOverview.global.active ? "Clear global kill switch" : "Activate global kill switch"}
+              </Button>
+              {accountId != null && (
+                <Button
+                  size="sm"
+                  colorPalette="orange"
+                  variant="outline"
+                  loading={busy}
+                  onClick={() => {
+                    const active = killOverview.accounts.some((a) => a.accountId === accountId && a.active);
+                    void setKill(!active, accountId);
+                  }}
+                >
+                  {killOverview.accounts.some((a) => a.accountId === accountId && a.active)
+                    ? "Clear selected account kill switch"
+                    : "Halt selected account"}
+                </Button>
+              )}
+            </HStack>
+          </Stack>
+        </Surface>
+      )}
 
       <Surface>
         <Heading size="sm" mb={3}>
