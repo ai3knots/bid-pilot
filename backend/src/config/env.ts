@@ -58,7 +58,7 @@ const schema = z.object({
    * AI proposals (PRD FR-050). "none" (the default) turns them off, and every bid is then built from templates. The model
    * has no default on purpose: which one to use is a quality and cost decision for you to make from real proposals.
    */
-  LLM_PROVIDER: z.enum(["none", "anthropic", "openai"]).default("none"),
+  LLM_PROVIDER: z.enum(["none", "anthropic", "openai", "gemini"]).default("none"),
   LLM_API_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(8).optional()),
   LLM_MODEL: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(2).max(100).optional()),
   LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(3).max(120).default(20),

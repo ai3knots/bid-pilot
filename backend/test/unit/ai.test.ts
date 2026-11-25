@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ConfigError, loadEnv } from "../../src/config/env.js";
 import { AnthropicGateway } from "../../src/infra/llm/anthropic.js";
 import { createLlmGateway } from "../../src/infra/llm/factory.js";
+import { GeminiGateway } from "../../src/infra/llm/gemini.js";
 import { LlmError } from "../../src/infra/llm/gateway.js";
 import { OpenAiGateway } from "../../src/infra/llm/openai.js";
 import { buildAiPrompt, buildWizardDraft, checkAiProposal, cleanModelOutput, neutralise, type AiTemplateInput } from "../../src/modules/proposals/index.js";
@@ -27,6 +28,7 @@ describe("LLM configuration", () => {
       }
     }
     expect(loadEnv({ ...baseEnv, LLM_PROVIDER: "anthropic", LLM_API_KEY: KEY, LLM_MODEL: "some-model" })).toMatchObject({ LLM_PROVIDER: "anthropic", LLM_TIMEOUT_SECONDS: 20, LLM_MAX_CALLS_PER_HOUR: 200 });
+    expect(loadEnv({ ...baseEnv, LLM_PROVIDER: "gemini", LLM_API_KEY: KEY, LLM_MODEL: "gemini-2.5-flash" })).toMatchObject({ LLM_PROVIDER: "gemini" });
     expect(() => loadEnv({ ...baseEnv, LLM_PROVIDER: "other" })).toThrow(ConfigError);
   });
 
@@ -36,6 +38,7 @@ describe("LLM configuration", () => {
     expect(createLlmGateway({ LLM_PROVIDER: "anthropic", LLM_TIMEOUT_SECONDS: 20 })).toBeUndefined();
     expect(createLlmGateway({ ...common, LLM_PROVIDER: "anthropic" })?.provider).toBe("anthropic");
     expect(createLlmGateway({ ...common, LLM_PROVIDER: "openai" })?.provider).toBe("openai");
+    expect(createLlmGateway({ ...common, LLM_PROVIDER: "gemini" })?.provider).toBe("gemini");
   });
 });
 
@@ -94,9 +97,42 @@ describe("OpenAiGateway (fake fetch)", () => {
   });
 });
 
+describe("GeminiGateway (fake fetch)", () => {
+  it("sends the generateContent request and reads the text and the usage", async () => {
+    const seen: Seen[] = [];
+    const g = new GeminiGateway(
+      opts(
+        reply(
+          200,
+          {
+            candidates: [{ content: { parts: [{ text: "Hello " }, { text: "there." }] } }],
+            usageMetadata: { promptTokenCount: 110, candidatesTokenCount: 35 },
+          },
+          seen,
+        ),
+      ),
+    );
+    expect(await g.generate(REQUEST)).toEqual({ text: "Hello there.", usage: { model: "model-x", inputTokens: 110, outputTokens: 35 } });
+    expect(seen[0]?.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/model-x:generateContent");
+    expect((seen[0]?.init.headers as Record<string, string>)["x-goog-api-key"]).toBe(KEY);
+    expect(JSON.parse(seen[0]?.init.body as string)).toEqual({
+      systemInstruction: { parts: [{ text: "SYSTEM TEXT" }] },
+      contents: [{ role: "user", parts: [{ text: REQUEST.user }] }],
+      generationConfig: { maxOutputTokens: 321 },
+    });
+  });
+
+  it("treats an answer with no text as a retryable failure", async () => {
+    const err = (await new GeminiGateway(opts(reply(200, { candidates: [{ content: { parts: [] } }] }))).generate(REQUEST).catch((e: unknown) => e)) as LlmError;
+    expect(err).toBeInstanceOf(LlmError);
+    expect(err.retryable).toBe(true);
+  });
+});
+
 describe.each([
   ["Anthropic", (f: typeof fetch) => new AnthropicGateway(opts(f))],
   ["OpenAI", (f: typeof fetch) => new OpenAiGateway(opts(f))],
+  ["Gemini", (f: typeof fetch) => new GeminiGateway(opts(f))],
 ])("%s: failures", (_name, make) => {
   const fail = async (f: typeof fetch) => (await make(f).generate(REQUEST).catch((e: unknown) => e)) as LlmError;
 
