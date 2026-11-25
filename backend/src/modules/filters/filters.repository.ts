@@ -24,6 +24,8 @@ const toStored = (r: Row): StoredFilter => ({
   excludeLanguages: r.excludeLanguages,
   excludeCurrencies: r.excludeCurrencies,
   excludedKeywords: r.excludedKeywords,
+  blockedClientUsernames: r.blockedClientUsernames,
+  minClientReviews: r.minClientReviews,
   inheritFields: r.inheritFields as InheritField[],
 });
 
@@ -68,6 +70,8 @@ export class FiltersRepository {
         excludeLanguages: s.excludeLanguages,
         excludeCurrencies: s.excludeCurrencies,
         excludedKeywords: s.excludedKeywords,
+        blockedClientUsernames: s.blockedClientUsernames,
+        minClientReviews: s.minClientReviews,
         inheritFields: s.inheritFields,
       })
       .where(and(eq(filterSets.accountId, accountId), eq(filterSets.kind, kind)))

@@ -21,6 +21,8 @@ export const defaultFilters = (over: Partial<FilterSettings> = {}): FilterSettin
   excludeLanguages: [],
   excludeCurrencies: [],
   excludedKeywords: [],
+  blockedClientUsernames: [],
+  minClientReviews: 0,
   inheritFields: [],
   ...over,
 });
@@ -68,11 +70,13 @@ export const client = (over: Partial<ClientFacts> = {}): ClientFacts => ({
   countryCode: "US",
   countryName: "United States",
   city: "Austin",
+  username: "sampleclient",
   paymentVerified: true,
   emailVerified: true,
   depositMade: true,
   identityVerified: false,
   rating: { entireHistory: 4.8, last12months: 4.6, last3months: null },
+  reviewCount: { entireHistory: 12, last12months: 4, last3months: null },
   upgrades: {},
   ...over,
 });

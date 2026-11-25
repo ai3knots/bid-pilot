@@ -34,6 +34,10 @@ export interface FilterSettings {
   excludeCurrencies: string[];
   /** Projects whose title or description contain any of these are skipped. */
   excludedKeywords: ExcludedKeyword[];
+  /** Freelancer usernames (lower-case) whose projects are skipped when the client's username is known. */
+  blockedClientUsernames: string[];
+  /** Minimum employer review count (entire history). 0 means no filter. */
+  minClientReviews: number;
   /** `ai` sets only: which groups come from the `bid` set. Always empty for a `bid` set. */
   inheritFields: InheritField[];
 }

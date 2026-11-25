@@ -50,6 +50,18 @@ const keywords = z
     });
   });
 
+const username = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(2)
+  .max(64)
+  .regex(/^[a-z0-9._-]+$/i, "must look like a Freelancer username");
+const usernames = z
+  .array(username)
+  .max(200)
+  .transform((list) => [...new Set(list)]);
+
 const inherit = z
   .array(z.enum(INHERIT_FIELDS))
   .max(INHERIT_FIELDS.length)
@@ -74,6 +86,8 @@ const filterFields = z.object({
   excludeLanguages: languages,
   excludeCurrencies: currencies,
   excludedKeywords: keywords,
+  blockedClientUsernames: usernames,
+  minClientReviews: z.number().int().min(0).max(100_000),
   inheritFields: inherit,
 });
 
@@ -84,7 +98,14 @@ export function countryOverlap(v: Pick<FilterSettings, "includeCountries" | "exc
 
 /** A full replacement: every field is sent, so the stored filter always matches what the user saw. */
 export const filterBody = filterFields
-  .extend({ excludeLanguages: languages.default([]), excludeCurrencies: currencies.default([]), excludedKeywords: keywords.default([]), inheritFields: inherit.default([]) })
+  .extend({
+    excludeLanguages: languages.default([]),
+    excludeCurrencies: currencies.default([]),
+    excludedKeywords: keywords.default([]),
+    blockedClientUsernames: usernames.default([]),
+    minClientReviews: z.number().int().min(0).max(100_000).default(0),
+    inheritFields: inherit.default([]),
+  })
   .superRefine((v, ctx) => {
   const overlap = countryOverlap(v);
   if (overlap.length) ctx.addIssue({ code: "custom", path: ["excludeCountries"], message: `also listed as included: ${overlap.join(", ")}` });

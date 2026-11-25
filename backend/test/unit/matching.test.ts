@@ -138,4 +138,14 @@ describe("stage 2 (client details)", () => {
     expect(codes(s2(client({ countryCode: null }), profile({ filters: { includeCountries: ["CA"] } })))).toEqual([REASON.COUNTRY_NOT_ALLOWED]);
     expect(s2(client({ countryCode: null }), profile({ filters: { excludeCountries: ["PK"] } })).pass).toBe(true);
   });
+
+  it("skips blacklisted client usernames and clients below the review floor", () => {
+    expect(codes(s2(client({ username: "BadActor" }), profile({ filters: { blockedClientUsernames: ["badactor"] } })))).toEqual([REASON.CLIENT_BLOCKED]);
+    expect(s2(client({ username: "ok" }), profile({ filters: { blockedClientUsernames: ["badactor"] } })).pass).toBe(true);
+    expect(s2(client({ username: null }), profile({ filters: { blockedClientUsernames: ["badactor"] } })).pass).toBe(true);
+    expect(codes(s2(client({ reviewCount: { entireHistory: 2, last12months: null, last3months: null } }), profile({ filters: { minClientReviews: 5 } })))).toEqual([
+      REASON.TOO_FEW_REVIEWS,
+    ]);
+    expect(s2(client({ reviewCount: { entireHistory: 5, last12months: null, last3months: null } }), profile({ filters: { minClientReviews: 5 } })).pass).toBe(true);
+  });
 });

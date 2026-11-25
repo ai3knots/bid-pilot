@@ -104,10 +104,19 @@ describe("filter bodies", () => {
   delete full["excludeLanguages"];
   delete full["excludeCurrencies"];
   delete full["excludedKeywords"];
+  delete full["blockedClientUsernames"];
+  delete full["minClientReviews"];
   delete full["inheritFields"];
 
   it("a full replacement may leave out the newer fields, and they become empty", () => {
-    expect(filterBody.parse(full)).toMatchObject({ excludeLanguages: [], excludeCurrencies: [], excludedKeywords: [], inheritFields: [] });
+    expect(filterBody.parse(full)).toMatchObject({
+      excludeLanguages: [],
+      excludeCurrencies: [],
+      excludedKeywords: [],
+      blockedClientUsernames: [],
+      minClientReviews: 0,
+      inheritFields: [],
+    });
   });
 
   it("a partial update leaves out what it does not send (the newer fields do not reset to empty)", () => {

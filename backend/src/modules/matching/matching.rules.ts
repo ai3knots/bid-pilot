@@ -116,6 +116,17 @@ export function evaluateStage2(client: ClientFacts | null, profile: MatchProfile
     }
   }
 
+  if (f.minClientReviews > 0) {
+    const reviews = client.reviewCount.entireHistory ?? 0;
+    if (reviews < f.minClientReviews) {
+      reasons.push(reason(REASON.TOO_FEW_REVIEWS, `client has ${reviews} reviews, at least ${f.minClientReviews} needed`));
+    }
+  }
+
+  if (client.username && f.blockedClientUsernames.includes(client.username.toLowerCase())) {
+    reasons.push(reason(REASON.CLIENT_BLOCKED, `client username is blocked (${client.username})`));
+  }
+
   const country = client.countryCode?.toUpperCase() ?? null;
   if (country && f.excludeCountries.includes(country)) reasons.push(reason(REASON.COUNTRY_EXCLUDED, `client is in an excluded country (${country})`));
   if (f.includeCountries.length && (!country || !f.includeCountries.includes(country))) {

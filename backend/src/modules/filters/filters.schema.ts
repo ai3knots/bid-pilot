@@ -7,8 +7,6 @@ import type { ExcludedKeyword } from "./filters.types.js";
 /**
  * Project and client filters. Two sets per account (PRD FR-120): `bid` decides whether a project is eligible for
  * autobid at all, `ai` decides whether an eligible project gets an AI bid or a basic one.
- * Client name, username, review counts and completed projects are not available from the API, so there are no
- * filters on them (PRD FR-091).
  */
 export const filterSets = pgTable(
   "filter_sets",
@@ -40,6 +38,10 @@ export const filterSets = pgTable(
     excludeCurrencies: text("exclude_currencies").array().notNull().default(sql`'{}'::text[]`),
     /** Projects whose title or description contain one of these are skipped. */
     excludedKeywords: jsonb("excluded_keywords").$type<ExcludedKeyword[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Freelancer usernames (lower-case) whose projects are always skipped when known. */
+    blockedClientUsernames: text("blocked_client_usernames").array().notNull().default(sql`'{}'::text[]`),
+    /** Minimum employer review count (entire history). 0 means no filter. */
+    minClientReviews: integer("min_client_reviews").notNull().default(0),
     /** `ai` sets only: the setting groups taken from the `bid` set ("Use account settings"). */
     inheritFields: text("inherit_fields").array().notNull().default(sql`'{}'::text[]`),
     ...timestamps,
@@ -50,5 +52,6 @@ export const filterSets = pgTable(
     check("filter_sets_window_chk", sql`${t.ratingWindow} in ('entire_history', 'last12months', 'last3months')`),
     check("filter_sets_budget_chk", sql`${t.minFixedUsd} >= 0 and ${t.minHourlyUsd} >= 0`),
     check("filter_sets_skills_chk", sql`${t.minMatchingSkills} >= 1 and ${t.minMatchRatio} between 0 and 1`),
+    check("filter_sets_min_reviews_chk", sql`${t.minClientReviews} >= 0`),
   ],
 );
