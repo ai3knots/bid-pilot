@@ -1,193 +1,299 @@
-import { Box, Button, Heading, HStack, Input, Stack, Text, Textarea } from "@chakra-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { Button, HStack, Text, Textarea } from "@chakra-ui/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
+import type { AccountSkill, BidTemplate, SkillSet, TemplateCategory } from "@/api/types";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { SkillMultiSelect } from "@/components/skills/SkillMultiSelect";
+import { insertAtCursor, WildcardChips } from "@/components/templates/WildcardChips";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Surface } from "@/components/ui/surface";
 import { toaster } from "@/components/ui/toaster";
-
-interface Category {
-  id: number;
-  name: string;
-  priority: number;
-}
-interface Template {
-  id: number;
-  categoryId: number;
-  content: string;
-  skillIds: number[];
-}
-interface AiTemplate {
-  id: number;
-  wordCount: number;
-  content: string;
-  portfolioLinks: string[];
-  skillIds: number[];
-}
 
 export function TemplatesPage() {
   const { accountId } = useAccount();
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [templates, setTemplates] = useState<Template[]>([]);
-  const [aiTemplates, setAiTemplates] = useState<AiTemplate[]>([]);
-  const [draft, setDraft] = useState("");
+  const [categories, setCategories] = useState<TemplateCategory[]>([]);
+  const [templates, setTemplates] = useState<BidTemplate[]>([]);
+  const [skills, setSkills] = useState<AccountSkill[]>([]);
+  const [skillSets, setSkillSets] = useState<SkillSet[]>([]);
+  const [categoryId, setCategoryId] = useState<number | "">("");
+  const [content, setContent] = useState("");
+  const [skillIds, setSkillIds] = useState<number[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [filterCategoryId, setFilterCategoryId] = useState<number | "">("");
+  const [previewSkillId, setPreviewSkillId] = useState<number | "">("");
   const [preview, setPreview] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [deleteId, setDeleteId] = useState<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
     if (accountId == null) return;
-    const [c, t, a] = await Promise.all([
-      api<Category[]>(`/accounts/${accountId}/template-categories`),
-      api<Template[]>(`/accounts/${accountId}/templates`),
-      api<AiTemplate[]>(`/accounts/${accountId}/ai-templates`),
+    const qs = filterCategoryId ? `?categoryId=${filterCategoryId}&pageSize=100` : "?pageSize=100";
+    const [c, t, sk, ss] = await Promise.all([
+      api<TemplateCategory[]>(`/accounts/${accountId}/template-categories`),
+      api<BidTemplate[]>(`/accounts/${accountId}/templates${qs}`),
+      api<AccountSkill[]>(`/accounts/${accountId}/skills`),
+      api<SkillSet[]>(`/accounts/${accountId}/skill-sets?pageSize=100`),
     ]);
     setCategories(c.data);
     setTemplates(t.data);
-    setAiTemplates(a.data);
-  }, [accountId]);
+    setSkills(sk.data);
+    setSkillSets(ss.data);
+    setCategoryId((prev) => (prev === "" && c.data[0] ? c.data[0].id : prev));
+    const firstIncluded = sk.data.find((s) => s.state === "included");
+    setPreviewSkillId((prev) => (prev === "" && firstIncluded ? firstIncluded.skillId : prev));
+  }, [accountId, filterCategoryId]);
 
   useEffect(() => {
     void load().catch((e) => toaster.create({ title: e instanceof ApiError ? e.message : "Failed", type: "error" }));
   }, [load]);
 
-  const ensureDefaults = async () => {
-    if (accountId == null) return;
-    await api(`/accounts/${accountId}/template-categories/defaults`, { method: "POST", json: {} });
-    await load();
+  const included = useMemo(() => skills.filter((s) => s.state === "included"), [skills]);
+  const catName = useMemo(() => Object.fromEntries(categories.map((c) => [c.id, c.name])), [categories]);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setContent("");
+    setSkillIds([]);
+    if (categories[0]) setCategoryId(categories[0].id);
   };
 
-  const createTemplate = async () => {
-    if (accountId == null || !categories[0] || !draft.trim()) return;
-    const skills = await api<{ skillId: number }[]>(`/accounts/${accountId}/skills`);
-    const skillIds = skills.data.slice(0, 5).map((s) => s.skillId);
-    if (!skillIds.length) {
-      toaster.create({ title: "Sync skills first so the template can attach to them", type: "warning" });
+  const startEdit = (t: BidTemplate) => {
+    setEditingId(t.id);
+    setContent(t.content);
+    setSkillIds(t.skillIds);
+    setCategoryId(t.categoryId);
+  };
+
+  const insertWildcard = (token: string) => {
+    const el = textareaRef.current;
+    const { next, caret } = insertAtCursor(content, token, el?.selectionStart, el?.selectionEnd);
+    setContent(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
+  };
+
+  const ensureDefaults = async () => {
+    if (accountId == null) return;
+    setBusy(true);
+    try {
+      await api(`/accounts/${accountId}/template-categories/defaults`, { method: "POST", json: {} });
+      toaster.create({ title: "Default categories ready", type: "success" });
+      await load();
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Could not ensure defaults", type: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (accountId == null) return;
+    if (categoryId === "" || !content.trim() || !skillIds.length) {
+      toaster.create({ title: "Category, content, and at least one skill are required", type: "warning" });
       return;
     }
-    await api(`/accounts/${accountId}/templates`, {
-      method: "POST",
-      json: { categoryId: categories[0].id, content: draft, skillIds },
-    });
-    setDraft("");
-    await load();
+    setBusy(true);
+    try {
+      const body = { categoryId, content: content.trim(), skillIds };
+      if (editingId != null) {
+        await api(`/accounts/${accountId}/templates/${editingId}`, { method: "PUT", json: body });
+        toaster.create({ title: "Template updated", type: "success" });
+      } else {
+        await api(`/accounts/${accountId}/templates`, { method: "POST", json: body });
+        toaster.create({ title: "Template created", type: "success" });
+      }
+      resetForm();
+      await load();
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Save failed", type: "error" });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const runPreview = async () => {
-    if (accountId == null) return;
-    const skills = await api<{ skillId: number }[]>(`/accounts/${accountId}/skills`);
-    const skillId = skills.data[0]?.skillId;
-    if (!skillId) {
-      toaster.create({ title: "No skills to preview with", type: "warning" });
+    if (accountId == null || previewSkillId === "") {
+      toaster.create({ title: "Pick a skill to preview with", type: "warning" });
       return;
     }
-    const { data } = await api<{ text: string }>(`/accounts/${accountId}/templates/preview`, {
-      method: "POST",
-      json: { skillId },
-    });
-    setPreview(data.text);
+    setBusy(true);
+    try {
+      const { data } = await api<{ text: string }>(`/accounts/${accountId}/templates/preview`, {
+        method: "POST",
+        json: { skillId: previewSkillId },
+      });
+      setPreview(data.text);
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Preview failed", type: "error" });
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const wizard = async () => {
-    if (accountId == null) return;
-    const { data } = await api<{ content: string; wordCount: number; portfolioLinks: string[] }>(`/accounts/${accountId}/ai-templates/wizard`, {
-      method: "POST",
-      json: {
-        kind: "individual",
-        yearsOfExperience: 5,
-        experience: "Full-stack delivery on Freelancer projects",
-        wordCount: 150,
-        portfolioLinks: [],
-      },
-    });
-    toaster.create({ title: "Wizard draft ready", description: `${data.wordCount} words`, type: "success" });
-    const skills = await api<{ skillId: number }[]>(`/accounts/${accountId}/skills`);
-    const skillIds = skills.data.slice(0, 5).map((s) => s.skillId);
-    if (!skillIds.length) {
-      toaster.create({ title: "Wizard draft created; add skills before saving an AI template", type: "warning" });
-      return;
+  const confirmDelete = async () => {
+    if (accountId == null || deleteId == null) return;
+    setBusy(true);
+    try {
+      await api(`/accounts/${accountId}/templates/${deleteId}`, { method: "DELETE" });
+      toaster.create({ title: "Template deleted", type: "success" });
+      if (editingId === deleteId) resetForm();
+      setDeleteId(null);
+      await load();
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Delete failed", type: "error" });
+    } finally {
+      setBusy(false);
     }
-    await api(`/accounts/${accountId}/ai-templates`, {
-      method: "POST",
-      json: { wordCount: data.wordCount, content: data.content, portfolioLinks: data.portfolioLinks, skillIds },
-    });
-    await load();
   };
 
   if (accountId == null) return <Text>Select an account.</Text>;
 
   return (
-    <Stack gap={6}>
-      <HStack justify="space-between">
-        <Heading size="md">Templates</Heading>
-        <HStack>
-          <Button size="sm" variant="outline" onClick={() => void ensureDefaults()}>
-            Ensure default categories
+    <>
+      <PageHeader
+        title="Templates"
+        description="Basic proposal fragments assembled by category and skill."
+        actions={
+          <HStack flexWrap="wrap">
+            <Button asChild size="sm" variant="outline">
+              <Link to="/settings/template-categories">Categories</Link>
+            </Button>
+            <Button size="sm" variant="outline" loading={busy} onClick={() => void ensureDefaults()}>
+              Ensure defaults
+            </Button>
+          </HStack>
+        }
+      />
+
+      <Surface mb={4}>
+        <Text fontWeight="600" mb={2}>
+          {editingId != null ? "Edit template" : "New template"}
+        </Text>
+        <label className="text-sm font-medium">
+          Category
+          <select
+            aria-label="Template category"
+            className="bp-native-select"
+            style={{ display: "block", marginTop: 4, maxWidth: 280 }}
+            value={categoryId}
+            onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : "")}
+          >
+            <option value="">Select…</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <WildcardChips onInsert={insertWildcard} />
+        <Textarea
+          ref={textareaRef}
+          mt={2}
+          rows={5}
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          placeholder="Hi {{owner_first_name}}, …"
+          aria-label="Template content"
+        />
+        <Text fontSize="sm" fontWeight="600" mt={3} mb={1}>
+          Skills
+        </Text>
+        <SkillMultiSelect skills={included} skillSets={skillSets} value={skillIds} onChange={setSkillIds} />
+        <HStack mt={3} gap={2}>
+          <Button colorPalette="teal" loading={busy} onClick={() => void save()}>
+            {editingId != null ? "Update template" : "Create template"}
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void runPreview()}>
-            Preview assembly
-          </Button>
-          <Button size="sm" colorPalette="purple" onClick={() => void wizard()}>
-            AI wizard draft
+          {editingId != null && (
+            <Button variant="outline" onClick={resetForm} disabled={busy}>
+              Cancel
+            </Button>
+          )}
+        </HStack>
+      </Surface>
+
+      <Surface mb={4}>
+        <Text fontWeight="600" mb={2}>
+          Preview assembled proposal
+        </Text>
+        <HStack flexWrap="wrap" gap={2} mb={2}>
+          <select
+            aria-label="Preview skill"
+            value={previewSkillId}
+            onChange={(e) => setPreviewSkillId(e.target.value ? Number(e.target.value) : "")}
+            style={{ maxWidth: 280 }}
+          >
+            <option value="">Skill…</option>
+            {included.map((s) => (
+              <option key={s.skillId} value={s.skillId}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <Button size="sm" variant="outline" loading={busy} onClick={() => void runPreview()}>
+            Preview
           </Button>
         </HStack>
-      </HStack>
-
-      <Box>
-        <Text fontWeight="semibold" mb={2}>
-          Categories ({categories.length})
-        </Text>
-        {categories.map((c) => (
-          <Text key={c.id} fontSize="sm">
-            {c.priority}. {c.name}
-          </Text>
-        ))}
-      </Box>
-
-      <Box bg="white" borderWidth="1px" rounded="md" p={4}>
-        <Text fontWeight="semibold" mb={2}>
-          Add template
-        </Text>
-        <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={4} mb={2} placeholder="Hi {{owner_first_name}}, …" />
-        <Button size="sm" colorPalette="teal" onClick={() => void createTemplate()}>
-          Save template
-        </Button>
-      </Box>
-
-      {preview && (
-        <Box bg="gray.50" p={3} rounded="md">
-          <Text fontSize="sm" whiteSpace="pre-wrap">
+        {preview ? (
+          <Text fontSize="sm" whiteSpace="pre-wrap" className="bp-preview-box">
             {preview}
           </Text>
-        </Box>
-      )}
+        ) : (
+          <Text fontSize="sm" color="fg.muted">
+            Preview shows how categories + matching templates assemble for one skill.
+          </Text>
+        )}
+      </Surface>
 
-      <Box>
-        <Heading size="sm" mb={2}>
-          Basic templates ({templates.length})
-        </Heading>
-        {templates.map((t) => (
-          <Box key={t.id} borderWidth="1px" rounded="md" p={3} mb={2} bg="white">
-            <Text fontSize="sm" whiteSpace="pre-wrap">
-              {t.content}
-            </Text>
-          </Box>
-        ))}
-      </Box>
+      <HStack mb={3}>
+        <Text fontSize="sm">Filter:</Text>
+        <select aria-label="Filter by category" value={filterCategoryId} onChange={(e) => setFilterCategoryId(e.target.value ? Number(e.target.value) : "")}>
+          <option value="">All categories</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </HStack>
 
-      <Box>
-        <Heading size="sm" mb={2}>
-          AI templates ({aiTemplates.length})
-        </Heading>
-        {aiTemplates.map((t) => (
-          <Box key={t.id} borderWidth="1px" rounded="md" p={3} mb={2} bg="white">
-            <Text fontSize="xs" color="fg.muted" mb={1}>
-              ~{t.wordCount} words
+      {templates.length === 0 && <Text color="fg.muted">No templates yet.</Text>}
+      {templates.map((t) => (
+        <Surface key={t.id} mb={2}>
+          <HStack justify="space-between" mb={1} flexWrap="wrap" gap={2}>
+            <Text fontSize="xs" color="fg.muted">
+              {catName[t.categoryId] ?? `Category #${t.categoryId}`} · {t.skillIds.length} skills
             </Text>
-            <Text fontSize="sm" whiteSpace="pre-wrap">
-              {t.content}
-            </Text>
-          </Box>
-        ))}
-      </Box>
+            <HStack>
+              <Button size="xs" variant="outline" onClick={() => startEdit(t)}>
+                Edit
+              </Button>
+              <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(t.id)}>
+                Delete
+              </Button>
+            </HStack>
+          </HStack>
+          <Text fontSize="sm" whiteSpace="pre-wrap">
+            {t.content}
+          </Text>
+        </Surface>
+      ))}
 
-      <Input display="none" />
-    </Stack>
+      <ConfirmDialog
+        open={deleteId != null}
+        title="Delete template?"
+        description="This cannot be undone."
+        confirmLabel="Delete"
+        loading={busy}
+        onCancel={() => setDeleteId(null)}
+        onConfirm={() => void confirmDelete()}
+      />
+    </>
   );
 }
