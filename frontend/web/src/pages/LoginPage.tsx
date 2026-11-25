@@ -26,11 +26,19 @@ export function LoginPage() {
     setBusy(true);
     try {
       if (challengeId) {
-        await verify2fa(challengeId, code);
+        if (!code.trim()) {
+          setError("Enter the authenticator code");
+          return;
+        }
+        await verify2fa(challengeId, code.trim());
         navigate("/");
         return;
       }
-      const result = await login(email, password, rememberMe);
+      if (!email.trim() || !password) {
+        setError("Email and password are required");
+        return;
+      }
+      const result = await login(email.trim(), password, rememberMe);
       if ("twoFactorRequired" in result && result.twoFactorRequired) {
         setChallengeId(result.challengeId);
         return;
@@ -44,38 +52,65 @@ export function LoginPage() {
   };
 
   return (
-    <Box minH="100vh" display="grid" placeItems="center" bg="gray.50" className="px-4">
-      <Box as="form" onSubmit={onSubmit} bg="white" p={8} rounded="lg" shadow="sm" w="full" maxW="md" borderWidth="1px">
-        <Heading size="lg" mb={2}>
+    <Box minH="100vh" display="grid" placeItems="center" bg="bg.canvas" color="fg" className="px-4">
+      <Box
+        as="form"
+        onSubmit={onSubmit}
+        bg="bg.panel"
+        color="fg"
+        p={8}
+        rounded="lg"
+        shadow="md"
+        w="full"
+        maxW="md"
+        borderWidth="1px"
+        borderColor="border"
+      >
+        <Heading size="lg" mb={2} color="fg" letterSpacing="-0.02em">
           BidPilot
         </Heading>
         <Text color="fg.muted" mb={6}>
-          Sign in to manage Freelancer accounts and bids.
+          {challengeId ? "Enter the code from your authenticator app." : "Sign in to manage Freelancer accounts and bids."}
         </Text>
         <Stack gap={4}>
           {!challengeId ? (
             <>
               <Field label="Email">
-                <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" />
+                <Input aria-label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" disabled={busy} />
               </Field>
               <Field label="Password">
-                <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+                <PasswordInput aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" disabled={busy} />
               </Field>
-              <Checkbox checked={rememberMe} onCheckedChange={(d) => setRememberMe(!!d.checked)}>
+              <Checkbox checked={rememberMe} onCheckedChange={(d) => setRememberMe(!!d.checked)} disabled={busy}>
                 Remember me
               </Checkbox>
             </>
           ) : (
-            <Field label="Authenticator code">
-              <Input value={code} onChange={(e) => setCode(e.target.value)} required autoComplete="one-time-code" />
-            </Field>
+            <>
+              <Field label="Authenticator code">
+                <Input aria-label="Authenticator code" value={code} onChange={(e) => setCode(e.target.value)} required autoComplete="one-time-code" disabled={busy} />
+              </Field>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setChallengeId(null);
+                  setCode("");
+                  setError(null);
+                }}
+              >
+                Back to email sign-in
+              </Button>
+            </>
           )}
           {error && (
-            <Text color="red.600" fontSize="sm">
+            <Text color="red.700" fontSize="sm" fontWeight="500" role="alert">
               {error}
             </Text>
           )}
-          <Button type="submit" colorPalette="teal" loading={busy}>
+          <Button type="submit" colorPalette="teal" loading={busy} disabled={busy}>
             {challengeId ? "Verify" : "Sign in"}
           </Button>
         </Stack>
