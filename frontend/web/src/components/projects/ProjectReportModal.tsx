@@ -1,8 +1,22 @@
-import { Button } from "@chakra-ui/react";
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  CloseButton,
+  Dialog,
+  HStack,
+  Input,
+  Portal,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useEffect, useState, type FormEvent } from "react";
+import { LuCheck, LuInfo, LuX } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { FeedProject } from "@/api/types";
+import { Field } from "@/components/ui/field";
 
 interface ReportCheck {
   ok: boolean;
@@ -34,19 +48,35 @@ function formatPostedAt(iso: string): string {
 function CheckList({ title, items }: { title?: string; items: ReportCheck[] }) {
   if (!items.length) return null;
   return (
-    <div className="bp-report-section">
-      {title && <h3 className="bp-report-section__title">{title}</h3>}
-      <ul className="bp-report-list">
+    <Stack gap={2}>
+      {title ? (
+        <Text fontSize="xs" fontWeight="semibold" textTransform="uppercase" letterSpacing="0.05em" color="fg.muted">
+          {title}
+        </Text>
+      ) : null}
+      <Stack gap={1.5}>
         {items.map((c, i) => (
-          <li key={i} className={c.ok ? "bp-report-ok" : "bp-report-bad"}>
-            <span className="bp-report-mark" aria-hidden>
-              {c.ok ? "✓" : "✕"}
-            </span>
-            <span>{c.text}</span>
-          </li>
+          <HStack
+            key={i}
+            align="start"
+            gap={2}
+            px={2.5}
+            py={1.5}
+            rounded="sm"
+            bg={c.ok ? "green.50" : "red.50"}
+            color={c.ok ? "green.800" : "red.800"}
+            borderWidth="1px"
+            borderColor={c.ok ? "green.200" : "red.200"}
+            fontSize="sm"
+          >
+            <Box mt="2px" flexShrink={0} aria-hidden>
+              {c.ok ? <LuCheck size={14} /> : <LuX size={14} />}
+            </Box>
+            <Text>{c.text}</Text>
+          </HStack>
         ))}
-      </ul>
-    </div>
+      </Stack>
+    </Stack>
   );
 }
 
@@ -117,75 +147,112 @@ export function ProjectReportModal({
   const report = result?.report;
 
   return (
-    <div className="bp-modal-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="bp-modal bp-report-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Project Report"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button type="button" className="bp-modal-close" aria-label="Close" onClick={onClose}>
-          ×
-        </button>
-        <div className="bp-modal-head">
-          <h2>Project Report</h2>
-        </div>
-        <div className="bp-modal-body">
-          <form className="bp-report-form" onSubmit={(e) => void check(e)}>
-            <div className="bp-settings-field" style={{ flex: 1 }}>
-              <label htmlFor="project-report-link">Freelancer project link</label>
-              <input
-                id="project-report-link"
-                type="url"
-                required
-                placeholder="https://www.freelancer.com/projects/…"
-                value={link}
-                onChange={(e) => setLink(e.target.value)}
-              />
-            </div>
-            <div className="bp-report-form__action">
-              <label className="bp-report-form__spacer">&nbsp;</label>
-              <Button type="submit" colorPalette="blue" loading={loading}>
-                Check Project
-              </Button>
-            </div>
-          </form>
+    <Dialog.Root
+      open={open}
+      placement="center"
+      size="lg"
+      onOpenChange={(d) => {
+        if (!d.open) onClose();
+      }}
+    >
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner>
+          <Dialog.Content aria-label="Project Report" maxW="680px" mx={4} overscrollBehavior="contain">
+            <Dialog.Header borderBottomWidth="1px" borderColor="border.muted" px={6} py={4}>
+              <Dialog.Title fontSize="md" fontWeight="semibold">
+                Project Report
+              </Dialog.Title>
+              <Dialog.CloseTrigger asChild>
+                <CloseButton size="sm" aria-label="Close" />
+              </Dialog.CloseTrigger>
+            </Dialog.Header>
+            <Dialog.Body px={6} py={5}>
+              <Stack gap={4}>
+                <Box as="form" onSubmit={(e) => void check(e)}>
+                  <HStack align="flex-end" gap={2.5} flexWrap="wrap">
+                    <Field label="Freelancer project link" flex="1" minW="240px">
+                      <Input
+                        id="project-report-link"
+                        type="url"
+                        size="sm"
+                        required
+                        placeholder="https://www.freelancer.com/projects/…"
+                        value={link}
+                        onChange={(e) => setLink(e.target.value)}
+                        bg="bg.panel"
+                      />
+                    </Field>
+                    <Button type="submit" size="sm" colorPalette="brand" loading={loading}>
+                      Check Project
+                    </Button>
+                  </HStack>
+                </Box>
 
-          {error && <p className="bp-report-error">{error}</p>}
+                {error ? (
+                  <Alert.Root status="error" variant="subtle" rounded="md">
+                    <Alert.Indicator />
+                    <Alert.Description fontSize="sm">{error}</Alert.Description>
+                  </Alert.Root>
+                ) : null}
 
-          {result && !result.found && (
-            <p className="bp-report-hint">{result.hint ?? "BidPilot has not seen this project."}</p>
-          )}
+                {result && !result.found ? (
+                  <Alert.Root status="info" variant="subtle" rounded="md">
+                    <Alert.Indicator />
+                    <Alert.Description fontSize="sm">
+                      {result.hint ?? "BidPilot has not seen this project."}
+                    </Alert.Description>
+                  </Alert.Root>
+                ) : null}
 
-          {result?.found && p && (
-            <div className="bp-report-result">
-              <div className="bp-report-title-row">
-                <h3 className="bp-report-title">{p.title}</h3>
-                <div className="bp-report-meta">
-                  <span>{formatPostedAt(p.postedAt)}</span>
-                  <span>ID: {p.freelancerProjectId}</span>
-                </div>
-              </div>
-              {p.skills?.length > 0 && (
-                <p className="bp-report-skills">{p.skills.map((s) => s.name).join(", ")}</p>
-              )}
-              {result.hint && <p className="bp-report-hint">{result.hint}</p>}
-              {report && (
-                <>
-                  <CheckList items={report.sections.project} />
-                  <CheckList title="Client details" items={report.sections.client} />
-                  <CheckList title="Template settings" items={report.sections.templates} />
-                  <p className="bp-report-footer">
-                    <span aria-hidden>ⓘ </span>
-                    {report.footer}
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+                {result?.found && p ? (
+                  <Stack gap={3.5}>
+                    <Stack gap={1}>
+                      <HStack justify="space-between" align="start" flexWrap="wrap" gap={2}>
+                        <Text fontSize="md" fontWeight="semibold" color="fg">
+                          {p.title}
+                        </Text>
+                        <HStack gap={2} flexShrink={0}>
+                          <Badge variant="subtle" size="sm">
+                            {formatPostedAt(p.postedAt)}
+                          </Badge>
+                          <Badge variant="outline" size="sm" className="tabular-nums">
+                            ID: {p.freelancerProjectId}
+                          </Badge>
+                        </HStack>
+                      </HStack>
+                      {p.skills?.length > 0 ? (
+                        <Text fontSize="xs" color="fg.muted">
+                          {p.skills.map((s) => s.name).join(", ")}
+                        </Text>
+                      ) : null}
+                    </Stack>
+
+                    {result.hint ? (
+                      <Alert.Root status="info" variant="subtle" rounded="md">
+                        <Alert.Indicator />
+                        <Alert.Description fontSize="sm">{result.hint}</Alert.Description>
+                      </Alert.Root>
+                    ) : null}
+
+                    {report ? (
+                      <Stack gap={3}>
+                        <CheckList items={report.sections.project} />
+                        <CheckList title="Client details" items={report.sections.client} />
+                        <CheckList title="Template settings" items={report.sections.templates} />
+                        <HStack gap={2} fontSize="xs" color="fg.muted" pt={1}>
+                          <LuInfo size={14} />
+                          <Text>{report.footer}</Text>
+                        </HStack>
+                      </Stack>
+                    ) : null}
+                  </Stack>
+                ) : null}
+              </Stack>
+            </Dialog.Body>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
   );
 }

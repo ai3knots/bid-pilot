@@ -1,12 +1,24 @@
-import { Button, HStack, Input, Text } from "@chakra-ui/react";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  Input,
+  InputGroup,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LuLayers, LuPencil, LuSearch, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill, SkillSet } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SkillMultiSelect } from "@/components/skills/SkillMultiSelect";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Surface } from "@/components/ui/surface";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { toaster } from "@/components/ui/toaster";
 
 export function SkillSetsPage() {
@@ -17,17 +29,23 @@ export function SkillSetsPage() {
   const [skillIds, setSkillIds] = useState<number[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [q, setQ] = useState("");
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     if (accountId == null) return;
-    const [ss, sk] = await Promise.all([
-      api<SkillSet[]>(`/accounts/${accountId}/skill-sets?pageSize=100&q=${encodeURIComponent(q.trim())}`),
-      api<AccountSkill[]>(`/accounts/${accountId}/skills`),
-    ]);
-    setSets(ss.data);
-    setSkills(sk.data);
+    setLoading(true);
+    try {
+      const [ss, sk] = await Promise.all([
+        api<SkillSet[]>(`/accounts/${accountId}/skill-sets?pageSize=100&q=${encodeURIComponent(q.trim())}`),
+        api<AccountSkill[]>(`/accounts/${accountId}/skills`),
+      ]);
+      setSets(ss.data);
+      setSkills(sk.data);
+    } finally {
+      setLoading(false);
+    }
   }, [accountId, q]);
 
   useEffect(() => {
@@ -88,66 +106,126 @@ export function SkillSetsPage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
-    <>
-      <PageHeader title="Skill Sets" description="Named groups of included skills for quick selection on templates." />
+    <Stack gap={4}>
+      <PageHeader
+        title="Skill Sets"
+        description="Named groups of included skills for quick selection on templates."
+      />
 
-      <Surface mb={4}>
-        <HStack mb={3} gap={2}>
-          <Input aria-label="Search skill sets" placeholder="Search sets…" value={q} onChange={(e) => setQ(e.target.value)} maxW="280px" />
-        </HStack>
-        <Text fontWeight="600" mb={2}>
-          {editingId != null ? "Edit skill set" : "New skill set"}
-        </Text>
-        <Input aria-label="Skill set name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Set name" mb={3} maxW="md" />
-        <SkillMultiSelect skills={included} value={skillIds} onChange={setSkillIds} />
-        <HStack mt={3} gap={2}>
-          <Button colorPalette="teal" loading={busy} onClick={() => void save()}>
-            {editingId != null ? "Update" : "Create"}
-          </Button>
-          {editingId != null && (
-            <Button variant="outline" onClick={resetForm} disabled={busy}>
-              Cancel edit
-            </Button>
-          )}
-        </HStack>
-      </Surface>
-
-      {sets.length === 0 && <Text color="fg.muted">No skill sets yet. Create one above.</Text>}
-      {sets.map((s) => (
-        <Surface key={s.id} mb={2} data-testid="skill-set-row">
-          <HStack justify="space-between" align="flex-start" flexWrap="wrap" gap={2}>
-            <div>
-              <Text fontWeight="600">
-                {s.name} ({s.skills.length} skills)
-              </Text>
-              <Text fontSize="sm" color="fg.muted">
-                {s.skills.map((x) => x.name).join(", ") || "Empty"}
-              </Text>
-            </div>
-            <HStack>
-              <Button size="xs" variant="outline" onClick={() => startEdit(s)}>
-                Edit
-              </Button>
-              <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(s.id)}>
-                Delete
-              </Button>
-            </HStack>
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack justify="space-between" flexWrap="wrap" gap={2} w="full">
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              {editingId != null ? "Edit skill set" : "New skill set"}
+            </Card.Title>
+            <InputGroup maxW="260px" startElement={<LuSearch size={14} />}>
+              <Input
+                aria-label="Search skill sets"
+                size="sm"
+                placeholder="Search sets…"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                bg="bg.panel"
+              />
+            </InputGroup>
           </HStack>
-        </Surface>
-      ))}
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={4}>
+            <Field label="Set name" maxW="md">
+              <Input
+                aria-label="Skill set name"
+                size="sm"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Full-stack React + Node"
+                bg="bg.panel"
+              />
+            </Field>
+            <SkillMultiSelect skills={included} value={skillIds} onChange={setSkillIds} />
+          </Stack>
+        </Card.Body>
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack gap={2}>
+            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
+              {editingId != null ? "Update" : "Create"}
+            </Button>
+            {editingId != null ? (
+              <Button size="sm" variant="outline" onClick={resetForm} disabled={busy}>
+                Cancel edit
+              </Button>
+            ) : null}
+          </HStack>
+        </Card.Footer>
+      </Card.Root>
+
+      {loading && sets.length === 0 ? (
+        <CardSkeleton count={2} />
+      ) : sets.length === 0 ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Body p={6}>
+            <EmptyState.Root py={3}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuLayers />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="md">No skill sets yet</EmptyState.Title>
+                <EmptyState.Description fontSize="sm">
+                  Group frequently used skills above to apply them in one click on templates.
+                </EmptyState.Description>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          </Card.Body>
+        </Card.Root>
+      ) : (
+        <Stack gap={2.5}>
+          {sets.map((s) => (
+            <Card.Root key={s.id} data-testid="skill-set-row" variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <HStack justify="space-between" align="flex-start" flexWrap="wrap" gap={3}>
+                  <Stack gap={1} minW="0" flex="1">
+                    <HStack gap={2} flexWrap="wrap">
+                      <Text fontSize="sm" fontWeight="semibold" color="fg">
+                        {s.name}
+                      </Text>
+                      <Badge size="xs" variant="subtle" colorPalette="brand" className="tabular-nums">
+                        {s.skills.length} skills
+                      </Badge>
+                    </HStack>
+                    <Text fontSize="xs" color="fg.muted">
+                      {s.skills.map((x) => x.name).join(", ") || "Empty"}
+                    </Text>
+                  </Stack>
+                  <HStack gap={2}>
+                    <Button size="xs" variant="outline" onClick={() => startEdit(s)}>
+                      <LuPencil size={12} />
+                      Edit
+                    </Button>
+                    <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(s.id)}>
+                      <LuTrash2 size={12} />
+                      Delete
+                    </Button>
+                  </HStack>
+                </HStack>
+              </Card.Body>
+            </Card.Root>
+          ))}
+        </Stack>
+      )}
 
       <ConfirmDialog
         open={deleteId != null}
         title="Delete skill set?"
         description="This only removes the group. Your skills and templates stay intact."
         confirmLabel="Delete"
+        tone="danger"
         loading={busy}
         onCancel={() => setDeleteId(null)}
         onConfirm={() => void confirmDelete()}
       />
-    </>
+    </Stack>
   );
 }

@@ -1,19 +1,22 @@
-import { Box, type BoxProps } from "@chakra-ui/react";
+import { Card, type CardRootProps } from "@chakra-ui/react";
+import type { ReactNode } from "react";
 
-/** White elevated panel used for cards, forms, and settings blocks. */
-export function Surface({ children, ...props }: BoxProps) {
+export interface SurfaceProps extends Omit<CardRootProps, "children"> {
+  children: ReactNode;
+  p?: number | string;
+}
+
+export function Surface({ children, p = 4, ...rest }: SurfaceProps) {
   return (
-    <Box
+    <Card.Root
+      variant="outline"
       bg="bg.panel"
-      color="fg"
-      borderWidth="1px"
       borderColor="border"
       rounded="md"
       shadow="xs"
-      p={4}
-      {...props}
+      {...rest}
     >
-      {children}
-    </Box>
+      <Card.Body p={p}>{children}</Card.Body>
+    </Card.Root>
   );
 }

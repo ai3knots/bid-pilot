@@ -1,46 +1,73 @@
-import { Box, Text, VStack } from "@chakra-ui/react";
+import { Box, Card, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
 import { NavLink } from "react-router-dom";
-import { settingsGroups } from "@/nav";
+import { settingsGroups } from "../../nav";
 
 export function SettingsRail() {
   return (
     <Box
-      as="nav"
-      aria-label="Settings"
-      w={{ base: "100%", md: "240px" }}
+      as="aside"
+      w="240px"
       flexShrink={0}
-      bg="bg.panel"
-      borderWidth="1px"
-      borderColor="border"
-      rounded="md"
-      p={3}
-      className="bp-settings-rail"
+      display={{ base: "none", md: "block" }}
+      position="sticky"
+      top="76px"
     >
-      <Text fontWeight="700" fontSize="sm" mb={3} color="fg">
-        Settings
-      </Text>
-      <VStack align="stretch" gap={4}>
-        {settingsGroups.map((group, gi) => (
-          <Box key={gi}>
-            {group.title && (
-              <Text fontSize="xs" fontWeight="700" color="fg.subtle" mb={1} px={2}>
-                {group.title}
-              </Text>
-            )}
-            <VStack align="stretch" gap={0.5}>
-              {group.items.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) => (isActive ? "bp-settings-link bp-settings-link--active" : "bp-settings-link")}
-                >
-                  {item.label}
-                </NavLink>
-              ))}
-            </VStack>
-          </Box>
-        ))}
-      </VStack>
+      <Card.Root
+        variant="outline"
+        bg="bg.panel"
+        borderColor="border"
+        rounded="md"
+        shadow="xs"
+      >
+        <Card.Body p={3.5}>
+          <Stack gap={4}>
+            {settingsGroups.map((group, idx) => (
+              <Stack key={group.title ?? `group-${idx}`} gap={1}>
+                {group.title ? (
+                  <Text
+                    fontSize="xs"
+                    fontWeight="semibold"
+                    textTransform="uppercase"
+                    letterSpacing="0.05em"
+                    color="fg.muted"
+                    px={3}
+                    pb={0.5}
+                  >
+                    {group.title}
+                  </Text>
+                ) : null}
+                <Stack gap={0.5}>
+                  {group.items.map((item) => (
+                    <ChakraLink key={item.to} asChild textDecoration="none" _hover={{ textDecoration: "none" }}>
+                      <NavLink to={item.to}>
+                        {({ isActive }) => (
+                          <Box
+                            w="full"
+                            px={3}
+                            py={2}
+                            rounded="md"
+                            fontSize="sm"
+                            fontWeight={isActive ? "semibold" : "medium"}
+                            bg={isActive ? "brand.subtle" : "transparent"}
+                            color={isActive ? "brand.fg" : "fg.muted"}
+                            _hover={{
+                              bg: isActive ? "brand.subtle" : "bg.muted",
+                              color: isActive ? "brand.fg" : "fg",
+                            }}
+                            transition="background 0.12s ease, color 0.12s ease"
+                          >
+                            {item.label}
+                          </Box>
+                        )}
+                      </NavLink>
+                    </ChakraLink>
+                  ))}
+                </Stack>
+              </Stack>
+            ))}
+          </Stack>
+        </Card.Body>
+      </Card.Root>
     </Box>
   );
 }

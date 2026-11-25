@@ -1,14 +1,29 @@
-import { Button, HStack, Input, Stack, Text, Textarea } from "@chakra-ui/react";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  Input,
+  SegmentGroup,
+  SimpleGrid,
+  Stack,
+  Text,
+  Textarea,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LuPencil, LuSparkles, LuTrash2, LuWandSparkles } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill, AiTemplate, SkillSet } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SkillMultiSelect } from "@/components/skills/SkillMultiSelect";
 import { insertAtCursor, WildcardChips } from "@/components/templates/WildcardChips";
-import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Surface } from "@/components/ui/surface";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { UnitNumberInput } from "@/components/ui/number-input";
 import { toaster } from "@/components/ui/toaster";
 
 export function AiTemplatesPage() {
@@ -27,20 +42,26 @@ export function AiTemplatesPage() {
   const [editWordCount, setEditWordCount] = useState(150);
   const [skillIds, setSkillIds] = useState<number[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
     if (accountId == null) return;
-    const [ai, sk, ss] = await Promise.all([
-      api<AiTemplate[]>(`/accounts/${accountId}/ai-templates?pageSize=100`),
-      api<AccountSkill[]>(`/accounts/${accountId}/skills`),
-      api<SkillSet[]>(`/accounts/${accountId}/skill-sets?pageSize=100`),
-    ]);
-    setItems(ai.data);
-    setSkills(sk.data);
-    setSkillSets(ss.data);
+    setLoading(true);
+    try {
+      const [ai, sk, ss] = await Promise.all([
+        api<AiTemplate[]>(`/accounts/${accountId}/ai-templates?pageSize=100`),
+        api<AccountSkill[]>(`/accounts/${accountId}/skills`),
+        api<SkillSet[]>(`/accounts/${accountId}/skill-sets?pageSize=100`),
+      ]);
+      setItems(ai.data);
+      setSkills(sk.data);
+      setSkillSets(ss.data);
+    } finally {
+      setLoading(false);
+    }
   }, [accountId]);
 
   useEffect(() => {
@@ -165,108 +186,226 @@ export function AiTemplatesPage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
-    <>
-      <PageHeader title="AI Templates" description="Prompt-style templates for AI proposals. Use the wizard, review the draft, then save." />
+    <Stack gap={4}>
+      <PageHeader
+        title="AI Templates"
+        description="Prompt-style templates for AI proposals. Use the wizard, review the draft, then save."
+      />
 
-      <Surface mb={4}>
-        <Text fontWeight="600" mb={2}>
-          Wizard
-        </Text>
-        <Stack gap={3} maxW="lg">
-          <Checkbox checked={kind === "company"} onCheckedChange={(d) => setKind(d.checked ? "company" : "individual")}>
-            Bidding as a company (unchecked = individual)
-          </Checkbox>
-          <label className="text-sm font-medium">
-            Years of experience
-            <Input type="number" mt={1} min={0} max={60} value={years} onChange={(e) => setYears(Number(e.target.value))} />
-          </label>
-          <label className="text-sm font-medium">
-            Experience summary
-            <Textarea mt={1} rows={3} value={experience} onChange={(e) => setExperience(e.target.value)} placeholder="Your strengths and domains…" />
-          </label>
-          <label className="text-sm font-medium">
-            Closing name (optional)
-            <Input mt={1} value={closingName} onChange={(e) => setClosingName(e.target.value)} placeholder="Khizar" />
-          </label>
-          <label className="text-sm font-medium">
-            Target word count
-            <Input type="number" mt={1} min={20} max={1000} value={wordCount} onChange={(e) => setWordCount(Number(e.target.value))} />
-          </label>
-          <label className="text-sm font-medium">
-            Portfolio links (one per line)
-            <Textarea mt={1} rows={2} value={portfolioRaw} onChange={(e) => setPortfolioRaw(e.target.value)} placeholder="https://…" />
-          </label>
-          <Button colorPalette="teal" loading={busy} onClick={() => void runWizard()}>
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Card.Title fontSize="sm" fontWeight="semibold">
+            Template Wizard
+          </Card.Title>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={4} maxW="640px">
+            <Field label="Profile voice">
+              <SegmentGroup.Root
+                size="sm"
+                value={kind}
+                onValueChange={(d) => {
+                  if (d.value === "individual" || d.value === "company") setKind(d.value);
+                }}
+                w="fit-content"
+              >
+                <SegmentGroup.Indicator />
+                <SegmentGroup.Item value="individual">
+                  <SegmentGroup.ItemText>Individual</SegmentGroup.ItemText>
+                  <SegmentGroup.ItemHiddenInput />
+                </SegmentGroup.Item>
+                <SegmentGroup.Item value="company">
+                  <SegmentGroup.ItemText>Company</SegmentGroup.ItemText>
+                  <SegmentGroup.ItemHiddenInput />
+                </SegmentGroup.Item>
+              </SegmentGroup.Root>
+            </Field>
+
+            <SimpleGrid columns={{ base: 1, sm: 3 }} gap={3}>
+              <Field label="Years of experience">
+                <UnitNumberInput
+                  min={0}
+                  max={60}
+                  unit="yrs"
+                  value={years}
+                  onValueChange={(v) => setYears(v ?? 0)}
+                />
+              </Field>
+              <Field label="Target word count">
+                <UnitNumberInput
+                  min={20}
+                  max={1000}
+                  unit="words"
+                  value={wordCount}
+                  onValueChange={(v) => setWordCount(v ?? 150)}
+                />
+              </Field>
+              <Field label="Closing name (optional)">
+                <Input
+                  size="sm"
+                  value={closingName}
+                  onChange={(e) => setClosingName(e.target.value)}
+                  placeholder="Khizar"
+                  bg="bg.panel"
+                />
+              </Field>
+            </SimpleGrid>
+
+            <Field label="Experience summary">
+              <Textarea
+                rows={3}
+                value={experience}
+                onChange={(e) => setExperience(e.target.value)}
+                placeholder="Your strengths and domains…"
+                bg="bg.panel"
+              />
+            </Field>
+
+            <Field label="Portfolio links (one per line)">
+              <Textarea
+                rows={2}
+                value={portfolioRaw}
+                onChange={(e) => setPortfolioRaw(e.target.value)}
+                placeholder="https://…"
+                bg="bg.panel"
+              />
+            </Field>
+          </Stack>
+        </Card.Body>
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void runWizard()}>
+            <LuWandSparkles size={14} />
             Generate draft
           </Button>
-        </Stack>
-      </Surface>
+        </Card.Footer>
+      </Card.Root>
 
-      {(draft || editingId != null || content) && (
-        <Surface mb={4}>
-          <Text fontWeight="600" mb={2}>
-            {editingId != null ? "Edit AI template" : "Review & save draft"}
-          </Text>
-          {draft && (
-            <Text fontSize="xs" color="fg.muted" mb={2}>
-              Wizard draft ready — edit before saving.
-            </Text>
-          )}
-          <label className="text-sm font-medium">
-            Word count
-            <Input type="number" mt={1} maxW="160px" value={editWordCount} onChange={(e) => setEditWordCount(Number(e.target.value))} />
-          </label>
-          <WildcardChips variant="ai" onInsert={insertWildcard} />
-          <Textarea ref={textareaRef} mt={2} rows={8} value={content} onChange={(e) => setContent(e.target.value)} aria-label="AI template content" />
-          <Text fontSize="sm" fontWeight="600" mt={3} mb={1}>
-            Skills
-          </Text>
-          <SkillMultiSelect skills={included} skillSets={skillSets} value={skillIds} onChange={setSkillIds} />
-          <HStack mt={3} gap={2}>
-            <Button colorPalette="teal" loading={busy} onClick={() => void save()}>
-              {editingId != null ? "Update" : "Save AI template"}
-            </Button>
-            <Button variant="outline" onClick={resetEditor} disabled={busy}>
-              Clear
-            </Button>
-          </HStack>
-        </Surface>
-      )}
+      {draft || editingId != null || content ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="brand.300" shadow="xs">
+          <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              {editingId != null ? "Edit AI template" : "Review & save draft"}
+            </Card.Title>
+          </Card.Header>
+          <Card.Body p={5}>
+            <Stack gap={4}>
+              {draft ? (
+                <Alert.Root status="info" variant="subtle" rounded="md">
+                  <Alert.Indicator />
+                  <Alert.Description fontSize="xs">
+                    Wizard draft ready — edit and assign skills before saving.
+                  </Alert.Description>
+                </Alert.Root>
+              ) : null}
 
-      {items.length === 0 && <Text color="fg.muted">No AI templates yet.</Text>}
-      {items.map((t) => (
-        <Surface key={t.id} mb={2}>
-          <HStack justify="space-between" mb={1}>
-            <Text fontSize="xs" color="fg.muted">
-              ~{t.wordCount} words · {t.skillIds.length} skills
-            </Text>
-            <HStack>
-              <Button size="xs" variant="outline" onClick={() => startEdit(t)}>
-                Edit
+              <Field label="Word count" maxW="190px">
+                <UnitNumberInput
+                  min={20}
+                  max={1000}
+                  unit="words"
+                  value={editWordCount}
+                  onValueChange={(v) => setEditWordCount(v ?? 150)}
+                />
+              </Field>
+
+              <WildcardChips variant="ai" onInsert={insertWildcard} />
+
+              <Field label="AI template content">
+                <Textarea
+                  ref={textareaRef}
+                  rows={8}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  aria-label="AI template content"
+                  bg="bg.panel"
+                />
+              </Field>
+
+              <Field label="Skills">
+                <SkillMultiSelect skills={included} skillSets={skillSets} value={skillIds} onChange={setSkillIds} />
+              </Field>
+            </Stack>
+          </Card.Body>
+          <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <HStack gap={2}>
+              <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
+                {editingId != null ? "Update" : "Save AI template"}
               </Button>
-              <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(t.id)}>
-                Delete
+              <Button size="sm" variant="outline" onClick={resetEditor} disabled={busy}>
+                Clear
               </Button>
             </HStack>
-          </HStack>
-          <Text fontSize="sm" whiteSpace="pre-wrap">
-            {t.content}
-          </Text>
-        </Surface>
-      ))}
+          </Card.Footer>
+        </Card.Root>
+      ) : null}
+
+      {loading && items.length === 0 ? (
+        <CardSkeleton count={2} />
+      ) : items.length === 0 ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Body p={6}>
+            <EmptyState.Root py={3}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuSparkles />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="md">No AI templates yet</EmptyState.Title>
+                <EmptyState.Description fontSize="sm">
+                  Use the Template Wizard above to generate your first AI proposal prompt.
+                </EmptyState.Description>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          </Card.Body>
+        </Card.Root>
+      ) : (
+        <Stack gap={2.5}>
+          {items.map((t) => (
+            <Card.Root key={t.id} variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <Stack gap={2}>
+                  <HStack justify="space-between" flexWrap="wrap" gap={2}>
+                    <HStack gap={2}>
+                      <Badge size="xs" variant="subtle" colorPalette="brand" className="tabular-nums">
+                        ~{t.wordCount} words
+                      </Badge>
+                      <Badge size="xs" variant="outline" className="tabular-nums">
+                        {t.skillIds.length} skills
+                      </Badge>
+                    </HStack>
+                    <HStack gap={2}>
+                      <Button size="xs" variant="outline" onClick={() => startEdit(t)}>
+                        <LuPencil size={12} />
+                        Edit
+                      </Button>
+                      <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(t.id)}>
+                        <LuTrash2 size={12} />
+                        Delete
+                      </Button>
+                    </HStack>
+                  </HStack>
+                  <Text fontSize="sm" whiteSpace="pre-wrap" color="fg">
+                    {t.content}
+                  </Text>
+                </Stack>
+              </Card.Body>
+            </Card.Root>
+          ))}
+        </Stack>
+      )}
 
       <ConfirmDialog
         open={deleteId != null}
         title="Delete AI template?"
         description="Skills will lose this AI coverage until you add another template."
         confirmLabel="Delete"
+        tone="danger"
         loading={busy}
         onCancel={() => setDeleteId(null)}
         onConfirm={() => void confirmDelete()}
       />
-    </>
+    </Stack>
   );
 }

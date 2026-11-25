@@ -1,12 +1,24 @@
-import { Button, HStack, Input, Text } from "@chakra-ui/react";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  IconButton,
+  Input,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuChevronDown, LuChevronUp, LuFolderKanban, LuPencil, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { TemplateCategory } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Surface } from "@/components/ui/surface";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { Switch } from "@/components/ui/switch";
 import { toaster } from "@/components/ui/toaster";
 
 export function TemplateCategoriesPage() {
@@ -14,6 +26,7 @@ export function TemplateCategoriesPage() {
   const [categories, setCategories] = useState<TemplateCategory[]>([]);
   const [name, setName] = useState("");
   const [includeInEveryBid, setIncludeInEveryBid] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
@@ -22,8 +35,13 @@ export function TemplateCategoriesPage() {
 
   const load = useCallback(async () => {
     if (accountId == null) return;
-    const { data } = await api<TemplateCategory[]>(`/accounts/${accountId}/template-categories`);
-    setCategories(data);
+    setLoading(true);
+    try {
+      const { data } = await api<TemplateCategory[]>(`/accounts/${accountId}/template-categories`);
+      setCategories(data);
+    } finally {
+      setLoading(false);
+    }
   }, [accountId]);
 
   useEffect(() => {
@@ -108,10 +126,10 @@ export function TemplateCategoriesPage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
-    <>
+    <Stack gap={4}>
       <PageHeader
         title="Template Categories"
         description="Paragraph order for assembled proposals. Move up/down to change bid text order."
@@ -122,88 +140,153 @@ export function TemplateCategoriesPage() {
         }
       />
 
-      <Surface mb={4}>
-        <Text fontWeight="600" mb={2}>
-          New category
-        </Text>
-        <HStack flexWrap="wrap" gap={3} mb={2}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Category name" aria-label="Category name" maxW="280px" />
-          <Checkbox checked={includeInEveryBid} onCheckedChange={(d) => setIncludeInEveryBid(!!d.checked)}>
-            Include in every bid
-          </Checkbox>
-          <Button colorPalette="teal" loading={busy} onClick={() => void create()}>
-            Add
-          </Button>
-        </HStack>
-      </Surface>
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Card.Title fontSize="sm" fontWeight="semibold">
+            New category
+          </Card.Title>
+        </Card.Header>
+        <Card.Body p={5}>
+          <HStack flexWrap="wrap" gap={4} align="flex-end">
+            <Field label="Category name" maxW="280px" flex="1" minW="200px">
+              <Input
+                size="sm"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Opening Hook"
+                aria-label="Category name"
+                bg="bg.panel"
+              />
+            </Field>
+            <Switch
+              checked={includeInEveryBid}
+              onCheckedChange={setIncludeInEveryBid}
+            >
+              <Text fontSize="sm">Include in every bid</Text>
+            </Switch>
+            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void create()}>
+              Add
+            </Button>
+          </HStack>
+        </Card.Body>
+      </Card.Root>
 
-      {categories.length === 0 && (
-        <Text color="fg.muted" mb={3}>
-          No categories yet. Click Ensure defaults or add one above.
-        </Text>
+      {loading && categories.length === 0 ? (
+        <CardSkeleton count={3} />
+      ) : categories.length === 0 ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Body p={6}>
+            <EmptyState.Root py={3}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuFolderKanban />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="md">No categories yet</EmptyState.Title>
+                <EmptyState.Description fontSize="sm">
+                  Click Ensure defaults above to seed standard proposal sections, or add a custom category.
+                </EmptyState.Description>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          </Card.Body>
+        </Card.Root>
+      ) : (
+        <Stack gap={2.5}>
+          {categories.map((c, i) => (
+            <Card.Root key={c.id} variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                {editId === c.id ? (
+                  <HStack flexWrap="wrap" gap={3} align="center">
+                    <Input
+                      size="sm"
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      aria-label="Edit category name"
+                      maxW="240px"
+                      bg="bg.panel"
+                    />
+                    <Switch checked={editInclude} onCheckedChange={setEditInclude}>
+                      <Text fontSize="sm">Include in every bid</Text>
+                    </Switch>
+                    <HStack gap={2} ml="auto">
+                      <Button size="xs" colorPalette="brand" loading={busy} onClick={() => void saveEdit()}>
+                        Save
+                      </Button>
+                      <Button size="xs" variant="outline" onClick={() => setEditId(null)}>
+                        Cancel
+                      </Button>
+                    </HStack>
+                  </HStack>
+                ) : (
+                  <HStack justify="space-between" flexWrap="wrap" gap={3}>
+                    <HStack gap={2.5} flexWrap="wrap">
+                      <Badge size="xs" variant="outline" className="tabular-nums">
+                        #{c.priority}
+                      </Badge>
+                      <Text fontSize="sm" fontWeight="semibold" color="fg">
+                        {c.name}
+                      </Text>
+                      <Badge
+                        size="xs"
+                        variant="subtle"
+                        colorPalette={c.includeInEveryBid ? "brand" : "gray"}
+                      >
+                        {c.includeInEveryBid ? "Included in every bid" : "Only when skills match"}
+                      </Badge>
+                    </HStack>
+                    <HStack gap={1.5}>
+                      <IconButton
+                        size="xs"
+                        variant="outline"
+                        aria-label={`Move ${c.name} up`}
+                        disabled={i === 0}
+                        onClick={() => void move(c.id, "up")}
+                      >
+                        <LuChevronUp size={14} />
+                      </IconButton>
+                      <IconButton
+                        size="xs"
+                        variant="outline"
+                        aria-label={`Move ${c.name} down`}
+                        disabled={i === categories.length - 1}
+                        onClick={() => void move(c.id, "down")}
+                      >
+                        <LuChevronDown size={14} />
+                      </IconButton>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setEditId(c.id);
+                          setEditName(c.name);
+                          setEditInclude(c.includeInEveryBid);
+                        }}
+                      >
+                        <LuPencil size={12} />
+                        Edit
+                      </Button>
+                      <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(c.id)}>
+                        <LuTrash2 size={12} />
+                        Delete
+                      </Button>
+                    </HStack>
+                  </HStack>
+                )}
+              </Card.Body>
+            </Card.Root>
+          ))}
+        </Stack>
       )}
-
-      {categories.map((c, i) => (
-        <Surface key={c.id} mb={2}>
-          {editId === c.id ? (
-            <HStack flexWrap="wrap" gap={2}>
-              <Input value={editName} onChange={(e) => setEditName(e.target.value)} aria-label="Edit category name" maxW="240px" />
-              <Checkbox checked={editInclude} onCheckedChange={(d) => setEditInclude(!!d.checked)}>
-                Include in every bid
-              </Checkbox>
-              <Button size="sm" colorPalette="teal" loading={busy} onClick={() => void saveEdit()}>
-                Save
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => setEditId(null)}>
-                Cancel
-              </Button>
-            </HStack>
-          ) : (
-            <HStack justify="space-between" flexWrap="wrap" gap={2}>
-              <div>
-                <Text fontWeight="600">
-                  {c.priority}. {c.name}
-                </Text>
-                <Text fontSize="xs" color="fg.muted">
-                  {c.includeInEveryBid ? "Included in every bid" : "Only when skills match"}
-                </Text>
-              </div>
-              <HStack>
-                <Button size="xs" variant="outline" disabled={i === 0} onClick={() => void move(c.id, "up")}>
-                  Up
-                </Button>
-                <Button size="xs" variant="outline" disabled={i === categories.length - 1} onClick={() => void move(c.id, "down")}>
-                  Down
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    setEditId(c.id);
-                    setEditName(c.name);
-                    setEditInclude(c.includeInEveryBid);
-                  }}
-                >
-                  Edit
-                </Button>
-                <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(c.id)}>
-                  Delete
-                </Button>
-              </HStack>
-            </HStack>
-          )}
-        </Surface>
-      ))}
 
       <ConfirmDialog
         open={deleteId != null}
         title="Delete category?"
         description="Templates in this category must be removed or reassigned first if the API rejects the delete."
         confirmLabel="Delete"
+        tone="danger"
         loading={busy}
         onCancel={() => setDeleteId(null)}
         onConfirm={() => void confirmDelete()}
       />
-    </>
+    </Stack>
   );
 }

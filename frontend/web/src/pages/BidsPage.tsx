@@ -1,10 +1,23 @@
-import { Button, HStack, Input, Stack, Text } from "@chakra-ui/react";
+import {
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  Input,
+  SimpleGrid,
+  Stack,
+  Stat,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuDownload, LuInbox } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, apiBlob, ApiError } from "@/api/client";
 import type { BidRow } from "@/api/types";
 import { MyBidsTable } from "@/components/bids/MyBidsTable";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { Field } from "@/components/ui/field";
+import { TableSkeleton } from "@/components/ui/loading-skeleton";
 import { toaster } from "@/components/ui/toaster";
 
 function isoDaysAgo(days: number): string {
@@ -80,7 +93,7 @@ export function BidsPage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
     <Stack gap={4}>
@@ -89,33 +102,119 @@ export function BidsPage() {
         description="All bids placed in the selected date range."
         actions={
           <Button size="sm" variant="outline" loading={exporting} onClick={() => void exportSheet()}>
+            <LuDownload size={14} />
             Export xlsx
           </Button>
         }
       />
-      <HStack gap={3} flexWrap="wrap">
-        <label className="text-sm">
-          From
-          <Input aria-label="Bids from date" type="date" ml={2} w="auto" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-        <label className="text-sm">
-          To
-          <Input aria-label="Bids to date" type="date" ml={2} w="auto" value={to} onChange={(e) => setTo(e.target.value)} />
-        </label>
-        <Button size="sm" colorPalette="teal" loading={loading} onClick={() => void load()}>
-          Apply
-        </Button>
-      </HStack>
-      {stats && (
-        <Text fontSize="sm" color="fg.muted" data-testid="bids-stats">
-          Range totals: {stats.totals.count} bids (AI {stats.totals.ai}, template {stats.totals.basic}, custom {stats.totals.external})
-        </Text>
-      )}
-      <Text fontSize="sm">
+
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Body p={4}>
+          <HStack gap={3} flexWrap="wrap" align="flex-end">
+            <Field label="From" w="auto">
+              <Input
+                aria-label="Bids from date"
+                type="date"
+                size="sm"
+                w="auto"
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+                bg="bg.panel"
+              />
+            </Field>
+            <Field label="To" w="auto">
+              <Input
+                aria-label="Bids to date"
+                type="date"
+                size="sm"
+                w="auto"
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                bg="bg.panel"
+              />
+            </Field>
+            <Button size="sm" colorPalette="brand" loading={loading} onClick={() => void load()}>
+              Apply
+            </Button>
+          </HStack>
+        </Card.Body>
+      </Card.Root>
+
+      {stats ? (
+        <SimpleGrid columns={{ base: 2, md: 4 }} gap={3} data-testid="bids-stats">
+          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+            <Card.Body p={3.5}>
+              <Stat.Root>
+                <Stat.Label fontSize="xs" color="fg.muted">
+                  Total bids
+                </Stat.Label>
+                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
+                  {stats.totals.count}
+                </Stat.ValueText>
+              </Stat.Root>
+            </Card.Body>
+          </Card.Root>
+          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+            <Card.Body p={3.5}>
+              <Stat.Root>
+                <Stat.Label fontSize="xs" color="fg.muted">
+                  AI bids
+                </Stat.Label>
+                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
+                  {stats.totals.ai}
+                </Stat.ValueText>
+              </Stat.Root>
+            </Card.Body>
+          </Card.Root>
+          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+            <Card.Body p={3.5}>
+              <Stat.Root>
+                <Stat.Label fontSize="xs" color="fg.muted">
+                  Template bids
+                </Stat.Label>
+                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
+                  {stats.totals.basic}
+                </Stat.ValueText>
+              </Stat.Root>
+            </Card.Body>
+          </Card.Root>
+          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+            <Card.Body p={3.5}>
+              <Stat.Root>
+                <Stat.Label fontSize="xs" color="fg.muted">
+                  Custom / External
+                </Stat.Label>
+                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
+                  {stats.totals.external}
+                </Stat.ValueText>
+              </Stat.Root>
+            </Card.Body>
+          </Card.Root>
+        </SimpleGrid>
+      ) : null}
+
+      <Text fontSize="xs" color="fg.muted" className="tabular-nums">
         Showing {rows.length} of {total}
       </Text>
-      {rows.length === 0 && !loading ? (
-        <Text color="fg.muted">No bids in this range.</Text>
+
+      {loading && rows.length === 0 ? (
+        <TableSkeleton rows={5} />
+      ) : rows.length === 0 ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Body p={6}>
+            <EmptyState.Root py={4}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuInbox />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="md">No bids in this range</EmptyState.Title>
+                <EmptyState.Description fontSize="sm">
+                  Expand the date range above and click Apply.
+                </EmptyState.Description>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          </Card.Body>
+        </Card.Root>
       ) : (
         <MyBidsTable rows={rows} onViewBid={(id) => void openDetail(id)} detail={detail} />
       )}

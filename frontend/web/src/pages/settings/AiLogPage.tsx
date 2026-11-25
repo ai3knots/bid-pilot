@@ -1,9 +1,23 @@
-import { Button, HStack, Input, Text } from "@chakra-ui/react";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  Input,
+  SimpleGrid,
+  Stack,
+  Stat,
+  Text,
+  Wrap,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuBot, LuRefreshCw } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { Surface } from "@/components/ui/surface";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { toaster } from "@/components/ui/toaster";
 
 function monthBounds(month: string): { from: string; to: string } {
@@ -46,84 +60,134 @@ export function AiLogPage() {
     void load();
   }, [load]);
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   const models = stats?.byModel ? Object.entries(stats.byModel) : [];
 
   return (
-    <>
+    <Stack gap={4}>
       <PageHeader
         title="AI Bids Log"
         description="AI vs template bid volume for the selected month (from bid stats)."
         actions={
-          <HStack>
-            <Input aria-label="AI log month" type="month" w="auto" value={month} onChange={(e) => setMonth(e.target.value)} />
+          <HStack gap={2} align="flex-end" flexWrap="wrap">
+            <Field label="Month" w="auto">
+              <Input
+                aria-label="AI log month"
+                type="month"
+                size="sm"
+                w="auto"
+                value={month}
+                onChange={(e) => setMonth(e.target.value)}
+                bg="bg.panel"
+              />
+            </Field>
             <Button size="sm" variant="outline" loading={loading} onClick={() => void load()}>
+              <LuRefreshCw size={14} />
               Refresh
             </Button>
           </HStack>
         }
       />
-      <Surface>
-        {loading && !stats && <Text>Loading…</Text>}
-        {stats && (
-          <>
-            <div className="bp-settings-form-grid bp-settings-form-grid--2">
-              <div>
-                <Text fontSize="xs" color="fg.muted">
-                  Total bids
-                </Text>
-                <Text fontSize="2xl" fontWeight="700">
-                  {stats.totals.count}
-                </Text>
-              </div>
-              <div>
-                <Text fontSize="xs" color="fg.muted">
-                  AI bids
-                </Text>
-                <Text fontSize="2xl" fontWeight="700">
-                  {stats.totals.ai}
-                </Text>
-              </div>
-              <div>
-                <Text fontSize="xs" color="fg.muted">
-                  Template bids
-                </Text>
-                <Text fontWeight="600">{stats.totals.basic}</Text>
-              </div>
-              <div>
-                <Text fontSize="xs" color="fg.muted">
-                  Custom / external
-                </Text>
-                <Text fontWeight="600">{stats.totals.external}</Text>
-              </div>
-            </div>
-            {models.length > 0 && (
-              <div style={{ marginTop: "1rem" }}>
-                <Text fontWeight="600" mb={2}>
-                  By model
-                </Text>
-                {models.map(([name, count]) => (
-                  <Text key={name} fontSize="sm">
-                    {name}: {count}
+
+      {loading && !stats ? (
+        <CardSkeleton count={1} />
+      ) : stats ? (
+        <Stack gap={4}>
+          <SimpleGrid columns={{ base: 2, md: 4 }} gap={3}>
+            <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <Stat.Root>
+                  <Stat.Label fontSize="xs" color="fg.muted">
+                    Total bids
+                  </Stat.Label>
+                  <Stat.ValueText fontSize="2xl" fontWeight="bold" className="tabular-nums">
+                    {stats.totals.count}
+                  </Stat.ValueText>
+                </Stat.Root>
+              </Card.Body>
+            </Card.Root>
+            <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <Stat.Root>
+                  <Stat.Label fontSize="xs" color="fg.muted">
+                    AI bids
+                  </Stat.Label>
+                  <Stat.ValueText fontSize="2xl" fontWeight="bold" color="brand.fg" className="tabular-nums">
+                    {stats.totals.ai}
+                  </Stat.ValueText>
+                </Stat.Root>
+              </Card.Body>
+            </Card.Root>
+            <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <Stat.Root>
+                  <Stat.Label fontSize="xs" color="fg.muted">
+                    Template bids
+                  </Stat.Label>
+                  <Stat.ValueText fontSize="2xl" fontWeight="bold" className="tabular-nums">
+                    {stats.totals.basic}
+                  </Stat.ValueText>
+                </Stat.Root>
+              </Card.Body>
+            </Card.Root>
+            <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <Stat.Root>
+                  <Stat.Label fontSize="xs" color="fg.muted">
+                    Custom / external
+                  </Stat.Label>
+                  <Stat.ValueText fontSize="2xl" fontWeight="bold" className="tabular-nums">
+                    {stats.totals.external}
+                  </Stat.ValueText>
+                </Stat.Root>
+              </Card.Body>
+            </Card.Root>
+          </SimpleGrid>
+
+          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+            <Card.Body p={5}>
+              <Stack gap={3}>
+                {models.length > 0 ? (
+                  <Stack gap={2}>
+                    <Text fontSize="sm" fontWeight="semibold">
+                      By model
+                    </Text>
+                    <Wrap gap={2}>
+                      {models.map(([name, count]) => (
+                        <Badge key={name} size="sm" variant="subtle" colorPalette="brand" className="tabular-nums">
+                          {name}: {count}
+                        </Badge>
+                      ))}
+                    </Wrap>
+                  </Stack>
+                ) : null}
+
+                {stats.tokens ? (
+                  <Text fontSize="sm" color="fg.muted" className="tabular-nums">
+                    Tokens — prompt {stats.tokens.prompt ?? "—"}, completion {stats.tokens.completion ?? "—"}, total{" "}
+                    {stats.tokens.total ?? "—"}
                   </Text>
-                ))}
-              </div>
-            )}
-            {stats.tokens && (
-              <Text fontSize="sm" mt={3} color="fg.muted">
-                Tokens — prompt {stats.tokens.prompt ?? "—"}, completion {stats.tokens.completion ?? "—"}, total{" "}
-                {stats.tokens.total ?? "—"}
-              </Text>
-            )}
-            {stats.totals.count === 0 && (
-              <Text mt={3} color="fg.muted">
-                No bids recorded for this month.
-              </Text>
-            )}
-          </>
-        )}
-      </Surface>
-    </>
+                ) : null}
+
+                {stats.totals.count === 0 ? (
+                  <EmptyState.Root py={4}>
+                    <EmptyState.Content>
+                      <EmptyState.Indicator>
+                        <LuBot />
+                      </EmptyState.Indicator>
+                      <EmptyState.Title fontSize="md">No bids recorded for this month</EmptyState.Title>
+                      <EmptyState.Description fontSize="sm">
+                        Select another month or place AI-assisted bids from Search Projects.
+                      </EmptyState.Description>
+                    </EmptyState.Content>
+                  </EmptyState.Root>
+                ) : null}
+              </Stack>
+            </Card.Body>
+          </Card.Root>
+        </Stack>
+      ) : null}
+    </Stack>
   );
 }

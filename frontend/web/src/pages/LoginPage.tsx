@@ -1,4 +1,4 @@
-import { Box, Button, Heading, Input, Stack, Text } from "@chakra-ui/react";
+import { Alert, Box, Button, Card, Heading, HStack, Input, Stack, Text } from "@chakra-ui/react";
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { ApiError } from "@/api/client";
@@ -52,69 +52,101 @@ export function LoginPage() {
   };
 
   return (
-    <Box minH="100vh" display="grid" placeItems="center" bg="bg.canvas" color="fg" className="px-4">
-      <Box
+    <Box minH="100vh" display="grid" placeItems="center" bg="bg.canvas" color="fg" px={4} py={8}>
+      <Card.Root
         as="form"
         onSubmit={onSubmit}
+        variant="outline"
         bg="bg.panel"
-        color="fg"
-        p={8}
+        borderColor="border"
         rounded="lg"
         shadow="md"
         w="full"
-        maxW="md"
-        borderWidth="1px"
-        borderColor="border"
+        maxW="420px"
       >
-        <Heading size="lg" mb={2} color="fg" letterSpacing="-0.02em">
-          BidPilot
-        </Heading>
-        <Text color="fg.muted" mb={6}>
-          {challengeId ? "Enter the code from your authenticator app." : "Sign in to manage Freelancer accounts and bids."}
-        </Text>
-        <Stack gap={4}>
-          {!challengeId ? (
-            <>
-              <Field label="Email">
-                <Input aria-label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" disabled={busy} />
-              </Field>
-              <Field label="Password">
-                <PasswordInput aria-label="Password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" disabled={busy} />
-              </Field>
-              <Checkbox checked={rememberMe} onCheckedChange={(d) => setRememberMe(!!d.checked)} disabled={busy}>
-                Remember me
-              </Checkbox>
-            </>
-          ) : (
-            <>
-              <Field label="Authenticator code">
-                <Input aria-label="Authenticator code" value={code} onChange={(e) => setCode(e.target.value)} required autoComplete="one-time-code" disabled={busy} />
-              </Field>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  setChallengeId(null);
-                  setCode("");
-                  setError(null);
-                }}
-              >
-                Back to email sign-in
-              </Button>
-            </>
-          )}
-          {error && (
-            <Text color="red.700" fontSize="sm" fontWeight="500" role="alert">
-              {error}
-            </Text>
-          )}
-          <Button type="submit" colorPalette="teal" loading={busy} disabled={busy}>
-            {challengeId ? "Verify" : "Sign in"}
-          </Button>
-        </Stack>
-      </Box>
+        <Card.Body p={{ base: 6, sm: 8 }}>
+          <HStack gap={2} mb={2}>
+            <Box w={2.5} h={2.5} rounded="full" bg="brand.solid" />
+            <Heading size="lg" color="fg" letterSpacing="-0.02em">
+              BidPilot
+            </Heading>
+          </HStack>
+          <Text fontSize="sm" color="fg.muted" mb={6}>
+            {challengeId ? "Enter the code from your authenticator app." : "Sign in to manage Freelancer accounts and bids."}
+          </Text>
+          <Stack gap={4}>
+            {!challengeId ? (
+              <>
+                <Field label="Email">
+                  <Input
+                    aria-label="Email"
+                    type="email"
+                    size="md"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoComplete="username"
+                    disabled={busy}
+                    bg="bg.panel"
+                  />
+                </Field>
+                <Field label="Password">
+                  <PasswordInput
+                    aria-label="Password"
+                    size="md"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    autoComplete="current-password"
+                    disabled={busy}
+                    bg="bg.panel"
+                  />
+                </Field>
+                <Checkbox checked={rememberMe} onCheckedChange={(d) => setRememberMe(Boolean(d.checked))} disabled={busy}>
+                  <Text fontSize="sm">Remember me</Text>
+                </Checkbox>
+              </>
+            ) : (
+              <>
+                <Field label="Authenticator code">
+                  <Input
+                    aria-label="Authenticator code"
+                    size="md"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    required
+                    autoComplete="one-time-code"
+                    disabled={busy}
+                    bg="bg.panel"
+                  />
+                </Field>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setChallengeId(null);
+                    setCode("");
+                    setError(null);
+                  }}
+                >
+                  Back to email sign-in
+                </Button>
+              </>
+            )}
+            {error ? (
+              <Alert.Root status="error" variant="subtle" rounded="md" role="alert">
+                <Alert.Indicator />
+                <Alert.Description fontSize="sm">{error}</Alert.Description>
+              </Alert.Root>
+            ) : null}
+            <Button type="submit" size="md" colorPalette="brand" loading={busy} disabled={busy}>
+              {challengeId ? "Verify" : "Sign in"}
+            </Button>
+          </Stack>
+        </Card.Body>
+      </Card.Root>
     </Box>
   );
 }

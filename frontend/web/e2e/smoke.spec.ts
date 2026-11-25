@@ -35,8 +35,8 @@ test.describe("BidPilot SPA smoke", () => {
     await expect(page.getByTestId("sse-status")).toContainText(/SSE:/);
     await expect(page.getByText("Filter Policies")).toBeVisible();
 
-    await page.getByLabel("Decision filter", { exact: true }).check();
-    await page.getByLabel("Project type fixed").check();
+    await page.getByText("Would bid", { exact: true }).click();
+    await page.getByText("Fixed Price", { exact: true }).click();
     await page.getByRole("button", { name: "Apply filters" }).click();
     await page.waitForTimeout(400);
 
@@ -86,8 +86,8 @@ test.describe("BidPilot SPA smoke", () => {
   test("skills view, bulk controls, and priority", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Skills");
-    await expect(page.getByRole("heading", { name: "Included Skills" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Excluded Skills" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Included Skills", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Excluded Skills", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Sync Skills" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Reset priority" })).toBeVisible();
     await expect(page.getByTestId("skill-row").first()).toBeVisible();
@@ -97,13 +97,13 @@ test.describe("BidPilot SPA smoke", () => {
   test("skill sets CRUD", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Skill Sets");
-    await expect(page.getByRole("heading", { name: "Skill Sets" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Skill Sets", exact: true })).toBeVisible();
 
     const setName = `E2E ${Date.now()}`;
     await page.getByLabel("Skill set name").fill(setName);
     const firstSkillRow = page.locator(".bp-skill-multi__row").first();
     if (await firstSkillRow.isVisible().catch(() => false)) {
-      await firstSkillRow.click();
+      await firstSkillRow.locator("label").click();
       const createWait = page.waitForResponse(
         (r) => r.url().includes("/skill-sets") && r.request().method() === "POST" && r.ok(),
       );
@@ -131,7 +131,7 @@ test.describe("BidPilot SPA smoke", () => {
     await expect(page.getByText("Default categories ready")).toBeVisible({ timeout: 5000 });
 
     await gotoNav(page, "AI Templates");
-    await expect(page.getByRole("heading", { name: "AI Templates" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "AI Templates", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Generate draft" })).toBeVisible();
     guards.assertClean();
   });
@@ -148,7 +148,7 @@ test.describe("BidPilot SPA smoke", () => {
     await bidSave;
 
     await gotoNav(page, "Keywords");
-    await expect(page.getByRole("heading", { name: "Excluded Keywords" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Excluded Keywords", exact: true })).toBeVisible();
     const kwSave = page.waitForResponse(
       (r) => r.url().includes("/filters/bid") && r.request().method() === "PATCH" && r.ok(),
     );
@@ -206,15 +206,16 @@ test.describe("BidPilot SPA smoke", () => {
 
     await gotoNav(page, "Schedules");
     await expect(page.getByRole("heading", { name: "Autobidding Schedules" })).toBeVisible();
-    await page.getByLabel("Schedule start").fill("10:30");
-    await page.getByLabel("Timezone").fill("UTC");
+    await page.getByLabel("Schedule start", { exact: true }).selectOption("10");
+    await page.getByLabel("Schedule start minute", { exact: true }).selectOption("30");
+    await page.getByLabel("Timezone", { exact: true }).selectOption("UTC");
     const addSched = page.waitForResponse(
       (r) => r.url().includes("/autobid/schedules") && r.request().method() === "POST" && r.ok(),
     );
     await page.getByRole("button", { name: "Add schedule" }).click();
     await addSched;
 
-    const createdRow = page.getByText(/10:30 \(UTC\)/).first();
+    const createdRow = page.getByText(/at 10:30/).first();
     await expect(createdRow).toBeVisible();
     await page.getByRole("button", { name: "Delete" }).last().click();
     const delSched = page.waitForResponse(
@@ -230,11 +231,11 @@ test.describe("BidPilot SPA smoke", () => {
     await gotoNav(page, "Activity");
     await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
     await expect(page.getByLabel("Activity month")).toBeVisible();
-    await page.getByRole("button", { name: "Important" }).click();
+    await page.getByText("Important", { exact: true }).click();
     await page.waitForTimeout(300);
-    await page.getByRole("button", { name: "Other" }).click();
+    await page.getByText("Other", { exact: true }).click();
     await page.waitForTimeout(300);
-    await page.getByRole("button", { name: "All" }).click();
+    await page.getByText("All", { exact: true }).click();
     guards.assertClean();
   });
 });

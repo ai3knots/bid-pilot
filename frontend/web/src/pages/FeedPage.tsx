@@ -1,11 +1,28 @@
-import { Button, HStack, Text } from "@chakra-ui/react";
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  Input,
+  InputGroup,
+  SegmentGroup,
+  SimpleGrid,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LuFileSearch, LuRefreshCw, LuSearch, LuSlidersHorizontal } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError, newIdempotencyKey } from "@/api/client";
 import type { AccountSkill, FeedProject } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ProjectReportModal } from "@/components/projects/ProjectReportModal";
 import { ProjectSearchCard, type PreviewState } from "@/components/projects/ProjectSearchCard";
+import { Checkbox } from "@/components/ui/checkbox";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { toaster } from "@/components/ui/toaster";
 import { useLiveEvents } from "@/events/EventsContext";
 
@@ -16,6 +33,13 @@ const LISTING_OPTS = [
   { id: "recruiter", label: "Recruiter" },
   { id: "nda", label: "NDA" },
   { id: "ip", label: "IP Agreement" },
+] as const;
+
+const DECISION_OPTS = [
+  { value: "", label: "Any", ariaLabel: "Decision filter any" },
+  { value: "would_bid", label: "Would bid", ariaLabel: "Decision filter" },
+  { value: "skip", label: "Skip", ariaLabel: "Decision filter skip" },
+  { value: "pending", label: "Pending", ariaLabel: "Decision filter pending" },
 ] as const;
 
 export function FeedPage() {
@@ -103,7 +127,6 @@ export function FeedPage() {
     });
   }, [subscribe, load]);
 
-  // Backup poll while the tab is visible — covers missed SSE and keeps facts fresh between ingest cycles.
   useEffect(() => {
     if (accountId == null) return;
     const tick = () => {
@@ -162,11 +185,14 @@ export function FeedPage() {
     if (accountId == null) return;
     setBusyId(projectId);
     try {
-      const { data } = await api<{ bid: { status: string; amount: number }; simulated: boolean }>(`/accounts/${accountId}/projects/${projectId}/bids`, {
-        method: "POST",
-        headers: { "Idempotency-Key": newIdempotencyKey() },
-        json: body,
-      });
+      const { data } = await api<{ bid: { status: string; amount: number }; simulated: boolean }>(
+        `/accounts/${accountId}/projects/${projectId}/bids`,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": newIdempotencyKey() },
+          json: body,
+        },
+      );
       toaster.create({
         title: `Bid ${data.bid.status}`,
         description: data.simulated ? `Simulated · ${data.bid.amount}` : String(data.bid.amount),
@@ -181,167 +207,188 @@ export function FeedPage() {
     }
   };
 
-  if (accountId == null) return <Text>Connect a Freelancer account to see the feed.</Text>;
+  if (accountId == null) {
+    return <Text color="fg.muted">Connect a Freelancer account to see the feed.</Text>;
+  }
 
   return (
-    <div className="bp-search">
+    <Stack gap={4}>
       <PageHeader
         title="Search Projects"
         description="Matched Freelancer projects for this account."
         actions={
-          <HStack>
-            <Text fontSize="sm" data-testid="sse-status" color={sseStatus === "error" ? "red.600" : "fg.muted"}>
+          <HStack gap={2} flexWrap="wrap">
+            <Badge
+              data-testid="sse-status"
+              size="sm"
+              variant="subtle"
+              colorPalette={sseStatus === "error" ? "red" : sseStatus === "open" ? "green" : "gray"}
+            >
               SSE: {sseStatus}
-            </Text>
+            </Badge>
             <Button size="sm" variant="outline" onClick={() => openReport()}>
+              <LuFileSearch size={14} />
               Project Report
             </Button>
             <Button size="sm" variant="outline" onClick={() => void load()} loading={loading}>
+              <LuRefreshCw size={14} />
               Refresh
             </Button>
           </HStack>
         }
       />
 
-      <form
-        className="bp-search-bar"
+      <Box
+        as="form"
         onSubmit={(e) => {
           e.preventDefault();
           setQ(qDraft.trim());
         }}
       >
-        <input
-          aria-label="Search projects"
-          className="bp-search-input"
-          placeholder="Search by title or description…"
-          value={qDraft}
-          onChange={(e) => setQDraft(e.target.value)}
-        />
-        <Button type="submit" className="bp-search-submit" colorPalette="blue">
-          Search
-        </Button>
-      </form>
+        <HStack gap={2}>
+          <InputGroup flex="1" startElement={<LuSearch size={15} />}>
+            <Input
+              aria-label="Search projects"
+              size="md"
+              placeholder="Search by title or description…"
+              value={qDraft}
+              onChange={(e) => setQDraft(e.target.value)}
+              bg="bg.panel"
+            />
+          </InputGroup>
+          <Button type="submit" size="md" colorPalette="brand">
+            Search
+          </Button>
+        </HStack>
+      </Box>
 
-      <div className="bp-filter-policies">
-        <div className="bp-filter-policies__head">
-          <span>Filter Policies</span>
-          <button type="button" className="bp-filter-clear" onClick={clearFilters}>
-            Clear
-          </button>
-        </div>
-        <div className="bp-filter-policies__grid">
-          <fieldset>
-            <legend>Project Types</legend>
-            <label>
-              <input
-                type="checkbox"
-                aria-label="Project type fixed"
-                checked={fixedOn}
-                onChange={(e) => setFixedOn(e.target.checked)}
-              />{" "}
-              Fixed Price
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                aria-label="Project type hourly"
-                checked={hourlyOn}
-                onChange={(e) => setHourlyOn(e.target.checked)}
-              />{" "}
-              Hourly
-            </label>
-          </fieldset>
-          <fieldset>
-            <legend>Match Decision</legend>
-            <label>
-              <input
-                type="radio"
-                name="decision"
-                aria-label="Decision filter any"
-                checked={decision === ""}
-                onChange={() => setDecision("")}
-              />{" "}
-              Any
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="decision"
-                aria-label="Decision filter"
-                value="would_bid"
-                checked={decision === "would_bid"}
-                onChange={() => setDecision("would_bid")}
-              />{" "}
-              Would bid
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="decision"
-                aria-label="Decision filter skip"
-                checked={decision === "skip"}
-                onChange={() => setDecision("skip")}
-              />{" "}
-              Skip
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="decision"
-                aria-label="Decision filter pending"
-                checked={decision === "pending"}
-                onChange={() => setDecision("pending")}
-              />{" "}
-              Pending
-            </label>
-          </fieldset>
-          <fieldset>
-            <legend>Listing Type</legend>
-            {LISTING_OPTS.map((opt) => (
-              <label key={opt.id}>
-                <input
-                  type="checkbox"
-                  aria-label={`Listing filter ${opt.label}`}
-                  checked={listings.includes(opt.id)}
-                  onChange={() => toggleListing(opt.id)}
-                />{" "}
-                {opt.label}
-              </label>
-            ))}
-          </fieldset>
-        </div>
-        <div className="bp-filter-policies__foot">
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack justify="space-between" w="full">
+            <HStack gap={2}>
+              <LuSlidersHorizontal size={15} aria-hidden="true" />
+              <Text fontSize="xs" fontWeight="semibold" textTransform="uppercase" letterSpacing="0.05em" color="fg.muted">
+                Filter Policies
+              </Text>
+            </HStack>
+            <Button type="button" size="xs" variant="ghost" onClick={clearFilters}>
+              Clear
+            </Button>
+          </HStack>
+        </Card.Header>
+        <Card.Body p={5}>
+          <SimpleGrid columns={{ base: 1, md: 3 }} gap={5}>
+            <Stack gap={2.5}>
+              <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
+                Project Types
+              </Text>
+              <Stack gap={2}>
+                <Checkbox
+                  size="sm"
+                  checked={fixedOn}
+                  onCheckedChange={(d) => setFixedOn(Boolean(d.checked))}
+                >
+                  <Text fontSize="sm">Fixed Price</Text>
+                </Checkbox>
+                <Checkbox
+                  size="sm"
+                  checked={hourlyOn}
+                  onCheckedChange={(d) => setHourlyOn(Boolean(d.checked))}
+                >
+                  <Text fontSize="sm">Hourly</Text>
+                </Checkbox>
+              </Stack>
+            </Stack>
+
+            <Stack gap={2.5}>
+              <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
+                Match Decision
+              </Text>
+              <SegmentGroup.Root
+                size="sm"
+                value={decision}
+                onValueChange={(d) => setDecision(d.value ?? "")}
+                w="fit-content"
+              >
+                <SegmentGroup.Indicator />
+                {DECISION_OPTS.map((opt) => (
+                  <SegmentGroup.Item key={opt.value || "any"} value={opt.value}>
+                    <SegmentGroup.ItemText>{opt.label}</SegmentGroup.ItemText>
+                    <SegmentGroup.ItemHiddenInput aria-label={opt.ariaLabel} />
+                  </SegmentGroup.Item>
+                ))}
+              </SegmentGroup.Root>
+            </Stack>
+
+            <Stack gap={2.5}>
+              <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
+                Listing Type
+              </Text>
+              <SimpleGrid columns={2} gap={2}>
+                {LISTING_OPTS.map((opt) => (
+                  <Checkbox
+                    key={opt.id}
+                    size="sm"
+                    checked={listings.includes(opt.id)}
+                    onCheckedChange={() => toggleListing(opt.id)}
+                  >
+                    <Text fontSize="sm">{opt.label}</Text>
+                  </Checkbox>
+                ))}
+              </SimpleGrid>
+            </Stack>
+          </SimpleGrid>
+        </Card.Body>
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle" justifyContent="flex-end">
           <Button
             size="sm"
-            colorPalette="teal"
+            colorPalette="brand"
             aria-label="Apply filters"
             onClick={() => setQ(qDraft.trim())}
           >
             Apply filters
           </Button>
-        </div>
-      </div>
+        </Card.Footer>
+      </Card.Root>
 
-      {error && (
-        <Text color="red.700" mb={3} role="alert">
-          {error}
-          <Button size="xs" variant="outline" ml={2} onClick={() => void load()}>
-            Retry
-          </Button>
-        </Text>
-      )}
-      {loading && items.length === 0 && (
-        <Text color="fg.muted" mb={3}>
-          Loading projects…
-        </Text>
-      )}
-      {items.length === 0 && !loading && !error && (
-        <Text color="fg.muted" mb={3}>
-          No matching projects right now. Adjust filters, or wait for the ingest worker to sync Freelancer.
-        </Text>
-      )}
+      {error ? (
+        <Alert.Root status="error" variant="subtle" rounded="md" role="alert">
+          <Alert.Indicator />
+          <Alert.Content>
+            <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+              <Alert.Description fontSize="sm">{error}</Alert.Description>
+              <Button size="xs" variant="outline" onClick={() => void load()}>
+                Retry
+              </Button>
+            </HStack>
+          </Alert.Content>
+        </Alert.Root>
+      ) : null}
 
-      <div className="bp-search-list">
+      {loading && items.length === 0 ? <CardSkeleton count={3} /> : null}
+
+      {items.length === 0 && !loading && !error ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Body p={6}>
+            <EmptyState.Root py={4}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuSearch />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="md">No matching projects right now</EmptyState.Title>
+                <EmptyState.Description fontSize="sm">
+                  Adjust filters above, or wait for the ingest worker to sync new projects from Freelancer.
+                </EmptyState.Description>
+                <Button size="sm" variant="outline" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          </Card.Body>
+        </Card.Root>
+      ) : null}
+
+      <Stack gap={3}>
         {items.map((p) => (
           <ProjectSearchCard
             key={p.id}
@@ -361,19 +408,24 @@ export function FeedPage() {
             onViewReport={() => openReport(p.link)}
           />
         ))}
-      </div>
+      </Stack>
 
       <ProjectReportModal open={reportOpen} initialLink={reportLink} onClose={() => setReportOpen(false)} />
 
-      <div className="bp-search-pager">
-        <Button size="sm" variant="outline" disabled={!nextCursor || loading} onClick={() => void load({ cursor: nextCursor, append: true })}>
+      <HStack justify="space-between" pt={1}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!nextCursor || loading}
+          onClick={() => void load({ cursor: nextCursor, append: true })}
+        >
           Next
         </Button>
-        <Text fontSize="xs" color="fg.muted">
+        <Text fontSize="xs" color="fg.muted" className="tabular-nums">
           Showing {items.length}
           {nextCursor ? "+" : ""} projects
         </Text>
-      </div>
-    </div>
+      </HStack>
+    </Stack>
   );
 }

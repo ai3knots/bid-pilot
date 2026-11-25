@@ -1,12 +1,27 @@
-import { Button, HStack, Input, Text } from "@chakra-ui/react";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  SimpleGrid,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuCalendarClock, LuPencil, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AutobidSchedule } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Surface } from "@/components/ui/surface";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { UnitNumberInput } from "@/components/ui/number-input";
+import { Switch } from "@/components/ui/switch";
+import { TimeSelect } from "@/components/ui/time-select";
+import { TimezoneSelect } from "@/components/ui/timezone-select";
 import { toaster } from "@/components/ui/toaster";
 
 const DAY_LABELS = [
@@ -33,13 +48,19 @@ export function SchedulesPage() {
   const [schedules, setSchedules] = useState<AutobidSchedule[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     if (accountId == null) return;
-    const { data } = await api<AutobidSchedule[]>(`/accounts/${accountId}/autobid/schedules`);
-    setSchedules(data);
+    setLoading(true);
+    try {
+      const { data } = await api<AutobidSchedule[]>(`/accounts/${accountId}/autobid/schedules`);
+      setSchedules(data);
+    } finally {
+      setLoading(false);
+    }
   }, [accountId]);
 
   useEffect(() => {
@@ -119,104 +140,165 @@ export function SchedulesPage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
-    <>
-      <PageHeader title="Autobidding Schedules" description="Weekly start times. Ops starts due schedules once a day." />
-      <Surface mb={4}>
-        <Text fontWeight="600" mb={2}>
-          {editingId != null ? "Edit schedule" : "New schedule"}
-        </Text>
-        <HStack flexWrap="wrap" gap={2} mb={3}>
-          {DAY_LABELS.map(({ d, label }) => (
-            <Checkbox key={d} checked={form.days.includes(d)} onCheckedChange={() => toggleDay(d)}>
-              {label}
-            </Checkbox>
-          ))}
-        </HStack>
-        <HStack flexWrap="wrap" gap={3} mb={3}>
-          <label className="text-sm font-medium">
-            Start (HH:MM)
-            <Input aria-label="Schedule start" mt={1} value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} w="120px" />
-          </label>
-          <label className="text-sm font-medium">
-            Timezone (IANA)
-            <Input
-              aria-label="Timezone"
-              mt={1}
-              value={form.timezone}
-              onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-              placeholder="Asia/Karachi"
-              w="200px"
-            />
-          </label>
-          <label className="text-sm font-medium">
-            Stop after hours
-            <Input
-              type="number"
-              mt={1}
-              w="120px"
-              value={form.stopAfterHours ?? ""}
-              onChange={(e) => setForm({ ...form, stopAfterHours: e.target.value === "" ? null : Number(e.target.value) })}
-            />
-          </label>
-          <label className="text-sm font-medium">
-            Stop after bids
-            <Input
-              type="number"
-              mt={1}
-              w="120px"
-              value={form.stopAfterBids ?? ""}
-              onChange={(e) => setForm({ ...form, stopAfterBids: e.target.value === "" ? null : Number(e.target.value) })}
-            />
-          </label>
-        </HStack>
-        <Checkbox checked={form.enabled} onCheckedChange={(d) => setForm({ ...form, enabled: !!d.checked })} mb={3}>
-          Enabled
-        </Checkbox>
-        <HStack gap={2}>
-          <Button colorPalette="teal" loading={busy} onClick={() => void save()}>
-            {editingId != null ? "Update" : "Add schedule"}
-          </Button>
-          {editingId != null && (
-            <Button variant="outline" onClick={reset} disabled={busy}>
-              Cancel
-            </Button>
-          )}
-        </HStack>
-      </Surface>
+    <Stack gap={4}>
+      <PageHeader
+        title="Autobidding Schedules"
+        description="Weekly start times. Ops starts due schedules once a day."
+      />
 
-      {schedules.map((s) => (
-        <Surface key={s.id} mb={2} py={3}>
-          <HStack justify="space-between" flexWrap="wrap" gap={2}>
-            <Text fontSize="sm">
-              {s.days.map((d) => DAY_LABELS.find((x) => x.d === d)?.label ?? d).join(", ")} at {s.startTime} ({s.timezone})
-              {s.stopAfterHours != null ? ` · stop ${s.stopAfterHours}h` : ""}
-              {s.stopAfterBids != null ? ` · max ${s.stopAfterBids} bids` : ""}
-              {s.enabled === false ? " · disabled" : ""}
-            </Text>
-            <HStack>
-              <Button size="xs" variant="outline" onClick={() => startEdit(s)}>
-                Edit
-              </Button>
-              <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(s.id)}>
-                Delete
-              </Button>
-            </HStack>
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              {editingId != null ? "Edit schedule" : "New schedule"}
+            </Card.Title>
+            <Switch
+              checked={form.enabled}
+              onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+              aria-label="Enabled"
+            >
+              <Text fontSize="sm">Enabled</Text>
+            </Switch>
           </HStack>
-        </Surface>
-      ))}
-      {schedules.length === 0 && <Text color="fg.muted">No schedules yet.</Text>}
+        </Card.Header>
+
+        <Card.Body p={5}>
+          <Stack gap={4}>
+            <Field label="Days of week">
+              <HStack flexWrap="wrap" gap={2.5}>
+                {DAY_LABELS.map(({ d, label }) => (
+                  <Checkbox key={d} size="sm" checked={form.days.includes(d)} onCheckedChange={() => toggleDay(d)}>
+                    <Text fontSize="sm">{label}</Text>
+                  </Checkbox>
+                ))}
+              </HStack>
+            </Field>
+
+            <SimpleGrid columns={{ base: 1, sm: 2, lg: 4 }} gap={4}>
+              <Field label="Start time">
+                <TimeSelect
+                  aria-label="Schedule start"
+                  value={form.startTime}
+                  onChange={(startTime) => setForm({ ...form, startTime })}
+                />
+              </Field>
+
+              <Field label="Timezone (IANA)">
+                <TimezoneSelect
+                  aria-label="Timezone"
+                  value={form.timezone}
+                  onChange={(timezone) => setForm({ ...form, timezone })}
+                />
+              </Field>
+
+              <Field label="Stop after hours">
+                <UnitNumberInput
+                  min={1}
+                  unit="hrs"
+                  placeholder="Unlimited"
+                  value={form.stopAfterHours}
+                  onValueChange={(v) => setForm({ ...form, stopAfterHours: v })}
+                />
+              </Field>
+
+              <Field label="Stop after bids">
+                <UnitNumberInput
+                  min={1}
+                  unit="bids"
+                  placeholder="Unlimited"
+                  value={form.stopAfterBids}
+                  onValueChange={(v) => setForm({ ...form, stopAfterBids: v })}
+                />
+              </Field>
+            </SimpleGrid>
+          </Stack>
+        </Card.Body>
+
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack gap={2}>
+            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
+              {editingId != null ? "Update" : "Add schedule"}
+            </Button>
+            {editingId != null ? (
+              <Button size="sm" variant="outline" onClick={reset} disabled={busy}>
+                Cancel
+              </Button>
+            ) : null}
+          </HStack>
+        </Card.Footer>
+      </Card.Root>
+
+      {loading && schedules.length === 0 ? (
+        <CardSkeleton count={2} />
+      ) : schedules.length === 0 ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Body p={6}>
+            <EmptyState.Root py={3}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuCalendarClock />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="md">No schedules yet</EmptyState.Title>
+                <EmptyState.Description fontSize="sm">
+                  Add a weekly start time above to run autobidding automatically during selected windows.
+                </EmptyState.Description>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          </Card.Body>
+        </Card.Root>
+      ) : (
+        <Stack gap={2.5}>
+          {schedules.map((s) => (
+            <Card.Root key={s.id} variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <HStack justify="space-between" flexWrap="wrap" gap={3}>
+                  <Stack gap={1}>
+                    <HStack gap={2} flexWrap="wrap">
+                      <Text fontSize="sm" fontWeight="semibold" color="fg">
+                        {s.days.map((d) => DAY_LABELS.find((x) => x.d === d)?.label ?? d).join(", ")} at {s.startTime}
+                      </Text>
+                      <Badge size="xs" variant="outline">
+                        {s.timezone}
+                      </Badge>
+                      <Badge size="xs" variant="subtle" colorPalette={s.enabled === false ? "gray" : "green"}>
+                        {s.enabled === false ? "Disabled" : "Enabled"}
+                      </Badge>
+                    </HStack>
+                    <Text fontSize="xs" color="fg.muted" className="tabular-nums">
+                      {s.stopAfterHours != null ? `Stop after ${s.stopAfterHours}h` : "No hour cap"}
+                      {" · "}
+                      {s.stopAfterBids != null ? `Max ${s.stopAfterBids} bids` : "No bid cap"}
+                    </Text>
+                  </Stack>
+                  <HStack gap={2}>
+                    <Button size="xs" variant="outline" onClick={() => startEdit(s)}>
+                      <LuPencil size={12} />
+                      Edit
+                    </Button>
+                    <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(s.id)}>
+                      <LuTrash2 size={12} />
+                      Delete
+                    </Button>
+                  </HStack>
+                </HStack>
+              </Card.Body>
+            </Card.Root>
+          ))}
+        </Stack>
+      )}
 
       <ConfirmDialog
         open={deleteId != null}
         title="Delete schedule?"
         confirmLabel="Delete"
+        tone="danger"
         loading={busy}
         onCancel={() => setDeleteId(null)}
         onConfirm={() => void confirmDelete()}
       />
-    </>
+    </Stack>
   );
 }

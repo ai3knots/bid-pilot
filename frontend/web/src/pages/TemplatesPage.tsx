@@ -1,5 +1,16 @@
-import { Button, HStack, Text, Textarea } from "@chakra-ui/react";
+import {
+  Badge,
+  Box,
+  Button,
+  Card,
+  EmptyState,
+  HStack,
+  Stack,
+  Text,
+  Textarea,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LuFileText, LuPencil, LuTrash2 } from "react-icons/lu";
 import { Link } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
@@ -8,7 +19,9 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { SkillMultiSelect } from "@/components/skills/SkillMultiSelect";
 import { insertAtCursor, WildcardChips } from "@/components/templates/WildcardChips";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Surface } from "@/components/ui/surface";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { AppNativeSelect } from "@/components/ui/native-select";
 import { toaster } from "@/components/ui/toaster";
 
 export function TemplatesPage() {
@@ -24,26 +37,32 @@ export function TemplatesPage() {
   const [filterCategoryId, setFilterCategoryId] = useState<number | "">("");
   const [previewSkillId, setPreviewSkillId] = useState<number | "">("");
   const [preview, setPreview] = useState("");
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const load = useCallback(async () => {
     if (accountId == null) return;
-    const qs = filterCategoryId ? `?categoryId=${filterCategoryId}&pageSize=100` : "?pageSize=100";
-    const [c, t, sk, ss] = await Promise.all([
-      api<TemplateCategory[]>(`/accounts/${accountId}/template-categories`),
-      api<BidTemplate[]>(`/accounts/${accountId}/templates${qs}`),
-      api<AccountSkill[]>(`/accounts/${accountId}/skills`),
-      api<SkillSet[]>(`/accounts/${accountId}/skill-sets?pageSize=100`),
-    ]);
-    setCategories(c.data);
-    setTemplates(t.data);
-    setSkills(sk.data);
-    setSkillSets(ss.data);
-    setCategoryId((prev) => (prev === "" && c.data[0] ? c.data[0].id : prev));
-    const firstIncluded = sk.data.find((s) => s.state === "included");
-    setPreviewSkillId((prev) => (prev === "" && firstIncluded ? firstIncluded.skillId : prev));
+    setLoading(true);
+    try {
+      const qs = filterCategoryId ? `?categoryId=${filterCategoryId}&pageSize=100` : "?pageSize=100";
+      const [c, t, sk, ss] = await Promise.all([
+        api<TemplateCategory[]>(`/accounts/${accountId}/template-categories`),
+        api<BidTemplate[]>(`/accounts/${accountId}/templates${qs}`),
+        api<AccountSkill[]>(`/accounts/${accountId}/skills`),
+        api<SkillSet[]>(`/accounts/${accountId}/skill-sets?pageSize=100`),
+      ]);
+      setCategories(c.data);
+      setTemplates(t.data);
+      setSkills(sk.data);
+      setSkillSets(ss.data);
+      setCategoryId((prev) => (prev === "" && c.data[0] ? c.data[0].id : prev));
+      const firstIncluded = sk.data.find((s) => s.state === "included");
+      setPreviewSkillId((prev) => (prev === "" && firstIncluded ? firstIncluded.skillId : prev));
+    } finally {
+      setLoading(false);
+    }
   }, [accountId, filterCategoryId]);
 
   useEffect(() => {
@@ -152,15 +171,15 @@ export function TemplatesPage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
-    <>
+    <Stack gap={4}>
       <PageHeader
         title="Templates"
         description="Basic proposal fragments assembled by category and skill."
         actions={
-          <HStack flexWrap="wrap">
+          <HStack flexWrap="wrap" gap={2}>
             <Button asChild size="sm" variant="outline">
               <Link to="/settings/template-categories">Categories</Link>
             </Button>
@@ -171,129 +190,191 @@ export function TemplatesPage() {
         }
       />
 
-      <Surface mb={4}>
-        <Text fontWeight="600" mb={2}>
-          {editingId != null ? "Edit template" : "New template"}
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Card.Title fontSize="sm" fontWeight="semibold">
+            {editingId != null ? "Edit template" : "New template"}
+          </Card.Title>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={4}>
+            <Field label="Category" maxW="280px">
+              <AppNativeSelect
+                aria-label="Template category"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : "")}
+              >
+                <option value="">Select…</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </AppNativeSelect>
+            </Field>
+
+            <WildcardChips onInsert={insertWildcard} />
+
+            <Field label="Template content">
+              <Textarea
+                ref={textareaRef}
+                rows={5}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                placeholder="Hi {{owner_first_name}}, …"
+                aria-label="Template content"
+                bg="bg.panel"
+              />
+            </Field>
+
+            <Field label="Skills">
+              <SkillMultiSelect skills={included} skillSets={skillSets} value={skillIds} onChange={setSkillIds} />
+            </Field>
+          </Stack>
+        </Card.Body>
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack gap={2}>
+            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
+              {editingId != null ? "Update template" : "Create template"}
+            </Button>
+            {editingId != null ? (
+              <Button size="sm" variant="outline" onClick={resetForm} disabled={busy}>
+                Cancel
+              </Button>
+            ) : null}
+          </HStack>
+        </Card.Footer>
+      </Card.Root>
+
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Card.Title fontSize="sm" fontWeight="semibold">
+            Preview assembled proposal
+          </Card.Title>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={3}>
+            <HStack flexWrap="wrap" gap={2.5} align="flex-end">
+              <AppNativeSelect
+                aria-label="Preview skill"
+                maxW="280px"
+                value={previewSkillId}
+                onChange={(e) => setPreviewSkillId(e.target.value ? Number(e.target.value) : "")}
+              >
+                <option value="">Skill…</option>
+                {included.map((s) => (
+                  <option key={s.skillId} value={s.skillId}>
+                    {s.name}
+                  </option>
+                ))}
+              </AppNativeSelect>
+              <Button size="sm" variant="outline" loading={busy} onClick={() => void runPreview()}>
+                Preview
+              </Button>
+            </HStack>
+            {preview ? (
+              <Box p={3.5} rounded="md" bg="bg.subtle" borderWidth="1px" borderColor="border.muted">
+                <Text fontSize="sm" whiteSpace="pre-wrap" lineHeight="1.6">
+                  {preview}
+                </Text>
+              </Box>
+            ) : (
+              <Text fontSize="sm" color="fg.muted">
+                Preview shows how categories + matching templates assemble for one skill.
+              </Text>
+            )}
+          </Stack>
+        </Card.Body>
+      </Card.Root>
+
+      <HStack justify="space-between" flexWrap="wrap" gap={2}>
+        <Text fontSize="sm" fontWeight="semibold" color="fg">
+          Saved templates ({templates.length})
         </Text>
-        <label className="text-sm font-medium">
-          Category
-          <select
-            aria-label="Template category"
-            className="bp-native-select"
-            style={{ display: "block", marginTop: 4, maxWidth: 280 }}
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : "")}
+        <HStack gap={2} align="center">
+          <Text fontSize="xs" color="fg.muted">
+            Filter:
+          </Text>
+          <AppNativeSelect
+            aria-label="Filter by category"
+            w="220px"
+            value={filterCategoryId}
+            onChange={(e) => setFilterCategoryId(e.target.value ? Number(e.target.value) : "")}
           >
-            <option value="">Select…</option>
+            <option value="">All categories</option>
             {categories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
               </option>
             ))}
-          </select>
-        </label>
-        <WildcardChips onInsert={insertWildcard} />
-        <Textarea
-          ref={textareaRef}
-          mt={2}
-          rows={5}
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          placeholder="Hi {{owner_first_name}}, …"
-          aria-label="Template content"
-        />
-        <Text fontSize="sm" fontWeight="600" mt={3} mb={1}>
-          Skills
-        </Text>
-        <SkillMultiSelect skills={included} skillSets={skillSets} value={skillIds} onChange={setSkillIds} />
-        <HStack mt={3} gap={2}>
-          <Button colorPalette="teal" loading={busy} onClick={() => void save()}>
-            {editingId != null ? "Update template" : "Create template"}
-          </Button>
-          {editingId != null && (
-            <Button variant="outline" onClick={resetForm} disabled={busy}>
-              Cancel
-            </Button>
-          )}
+          </AppNativeSelect>
         </HStack>
-      </Surface>
-
-      <Surface mb={4}>
-        <Text fontWeight="600" mb={2}>
-          Preview assembled proposal
-        </Text>
-        <HStack flexWrap="wrap" gap={2} mb={2}>
-          <select
-            aria-label="Preview skill"
-            value={previewSkillId}
-            onChange={(e) => setPreviewSkillId(e.target.value ? Number(e.target.value) : "")}
-            style={{ maxWidth: 280 }}
-          >
-            <option value="">Skill…</option>
-            {included.map((s) => (
-              <option key={s.skillId} value={s.skillId}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <Button size="sm" variant="outline" loading={busy} onClick={() => void runPreview()}>
-            Preview
-          </Button>
-        </HStack>
-        {preview ? (
-          <Text fontSize="sm" whiteSpace="pre-wrap" className="bp-preview-box">
-            {preview}
-          </Text>
-        ) : (
-          <Text fontSize="sm" color="fg.muted">
-            Preview shows how categories + matching templates assemble for one skill.
-          </Text>
-        )}
-      </Surface>
-
-      <HStack mb={3}>
-        <Text fontSize="sm">Filter:</Text>
-        <select aria-label="Filter by category" value={filterCategoryId} onChange={(e) => setFilterCategoryId(e.target.value ? Number(e.target.value) : "")}>
-          <option value="">All categories</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
       </HStack>
 
-      {templates.length === 0 && <Text color="fg.muted">No templates yet.</Text>}
-      {templates.map((t) => (
-        <Surface key={t.id} mb={2}>
-          <HStack justify="space-between" mb={1} flexWrap="wrap" gap={2}>
-            <Text fontSize="xs" color="fg.muted">
-              {catName[t.categoryId] ?? `Category #${t.categoryId}`} · {t.skillIds.length} skills
-            </Text>
-            <HStack>
-              <Button size="xs" variant="outline" onClick={() => startEdit(t)}>
-                Edit
-              </Button>
-              <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(t.id)}>
-                Delete
-              </Button>
-            </HStack>
-          </HStack>
-          <Text fontSize="sm" whiteSpace="pre-wrap">
-            {t.content}
-          </Text>
-        </Surface>
-      ))}
+      {loading && templates.length === 0 ? (
+        <CardSkeleton count={2} />
+      ) : templates.length === 0 ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Body p={6}>
+            <EmptyState.Root py={3}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuFileText />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="md">No templates yet</EmptyState.Title>
+                <EmptyState.Description fontSize="sm">
+                  Create your first template above or ensure default categories first.
+                </EmptyState.Description>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          </Card.Body>
+        </Card.Root>
+      ) : (
+        <Stack gap={2.5}>
+          {templates.map((t) => (
+            <Card.Root key={t.id} variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={4}>
+                <Stack gap={2}>
+                  <HStack justify="space-between" flexWrap="wrap" gap={2}>
+                    <HStack gap={2}>
+                      <Badge size="xs" variant="subtle" colorPalette="brand">
+                        {catName[t.categoryId] ?? `Category #${t.categoryId}`}
+                      </Badge>
+                      <Badge size="xs" variant="outline" className="tabular-nums">
+                        {t.skillIds.length} skills
+                      </Badge>
+                    </HStack>
+                    <HStack gap={2}>
+                      <Button size="xs" variant="outline" onClick={() => startEdit(t)}>
+                        <LuPencil size={12} />
+                        Edit
+                      </Button>
+                      <Button size="xs" variant="outline" colorPalette="red" onClick={() => setDeleteId(t.id)}>
+                        <LuTrash2 size={12} />
+                        Delete
+                      </Button>
+                    </HStack>
+                  </HStack>
+                  <Text fontSize="sm" whiteSpace="pre-wrap" color="fg">
+                    {t.content}
+                  </Text>
+                </Stack>
+              </Card.Body>
+            </Card.Root>
+          ))}
+        </Stack>
+      )}
 
       <ConfirmDialog
         open={deleteId != null}
         title="Delete template?"
         description="This cannot be undone."
         confirmLabel="Delete"
+        tone="danger"
         loading={busy}
         onCancel={() => setDeleteId(null)}
         onConfirm={() => void confirmDelete()}
       />
-    </>
+    </Stack>
   );
 }

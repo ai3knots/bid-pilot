@@ -1,8 +1,8 @@
 import { createSystem, defaultConfig, defineConfig } from "@chakra-ui/react";
 
 /**
- * BidPilot admin SPA: forced light, high-contrast ops theme.
- * Ink on cool paper + teal actions — readable forms, cards, and chrome.
+ * BidPilot unified Chakra UI v3 design system.
+ * +1pt readability typography scale, cool-slate surfaces, deep teal brand actions, crisp 1px borders.
  */
 const config = defineConfig({
   strictTokens: false,
@@ -14,10 +14,15 @@ const config = defineConfig({
       bg: "bg.canvas",
       color: "fg",
       fontFamily: "body",
-      lineHeight: "1.5",
+      fontSize: "md",
+      lineHeight: "1.55",
     },
-    "*, *::before, *::after": {
-      borderColor: "border",
+    "h1, h2, h3, h4": {
+      textWrap: "balance",
+      scrollMarginTop: "84px",
+    },
+    "button, [role='button'], a, select, input, textarea": {
+      touchAction: "manipulation",
     },
   },
   theme: {
@@ -27,18 +32,27 @@ const config = defineConfig({
         body: { value: '"IBM Plex Sans", "Segoe UI", ui-sans-serif, sans-serif' },
         mono: { value: '"IBM Plex Mono", ui-monospace, monospace' },
       },
+      fontSizes: {
+        "2xs": { value: "0.75rem" },
+        xs: { value: "0.8125rem" },
+        sm: { value: "0.9375rem" },
+        md: { value: "1rem" },
+        lg: { value: "1.1875rem" },
+        xl: { value: "1.3125rem" },
+        "2xl": { value: "1.625rem" },
+      },
       colors: {
         brand: {
-          50: { value: "#e6f7f5" },
-          100: { value: "#c0ebe6" },
-          200: { value: "#96ddd5" },
-          300: { value: "#67cfc3" },
-          400: { value: "#3fbdb0" },
-          500: { value: "#0d9488" },
-          600: { value: "#0f766e" },
-          700: { value: "#115e59" },
-          800: { value: "#134e4a" },
-          900: { value: "#13403d" },
+          50: { value: "#f0fdfa" },
+          100: { value: "#ccfbf1" },
+          200: { value: "#99f6e4" },
+          300: { value: "#5eead4" },
+          400: { value: "#2dd4bf" },
+          500: { value: "#14b8a6" },
+          600: { value: "#0d9488" },
+          700: { value: "#0f766e" },
+          800: { value: "#115e59" },
+          900: { value: "#134e4a" },
           950: { value: "#042f2e" },
         },
       },
@@ -47,16 +61,16 @@ const config = defineConfig({
       colors: {
         bg: {
           canvas: {
-            value: { _light: "#eef1f4", _dark: "#0b1220" },
+            value: { _light: "#f1f5f9", _dark: "#0b1220" },
           },
           DEFAULT: {
             value: { _light: "#ffffff", _dark: "#0b1220" },
           },
           subtle: {
-            value: { _light: "#f5f7fa", _dark: "#111827" },
+            value: { _light: "#f8fafc", _dark: "#111827" },
           },
           muted: {
-            value: { _light: "#e8ecf1", _dark: "#1f2937" },
+            value: { _light: "#eef2f6", _dark: "#1f2937" },
           },
           panel: {
             value: { _light: "#ffffff", _dark: "#111827" },
@@ -64,21 +78,24 @@ const config = defineConfig({
         },
         fg: {
           DEFAULT: {
-            value: { _light: "#101828", _dark: "#f8fafc" },
+            value: { _light: "#0f172a", _dark: "#f8fafc" },
           },
           muted: {
-            value: { _light: "#344054", _dark: "#94a3b8" },
+            value: { _light: "#475569", _dark: "#94a3b8" },
           },
           subtle: {
-            value: { _light: "#475467", _dark: "#64748b" },
+            value: { _light: "#64748b", _dark: "#64748b" },
           },
         },
         border: {
           DEFAULT: {
-            value: { _light: "#667085", _dark: "#334155" },
+            value: { _light: "#cbd5e1", _dark: "#334155" },
           },
           muted: {
-            value: { _light: "#98a2b3", _dark: "#1e293b" },
+            value: { _light: "#e2e8f0", _dark: "#1e293b" },
+          },
+          emphasized: {
+            value: { _light: "#94a3b8", _dark: "#475569" },
           },
         },
         brand: {
@@ -90,7 +107,6 @@ const config = defineConfig({
           emphasized: { value: "{colors.brand.200}" },
           focusRing: { value: "{colors.brand.600}" },
         },
-        // Darker teal solids so white labels clear WCAG AA on primary actions.
         teal: {
           solid: { value: "{colors.brand.700}" },
           contrast: { value: "#ffffff" },
@@ -106,6 +122,7 @@ const config = defineConfig({
       button: {
         base: {
           fontWeight: "600",
+          rounded: "md",
         },
         variants: {
           variant: {
@@ -120,8 +137,8 @@ const config = defineConfig({
               color: "fg",
               bg: "bg.panel",
               _hover: {
-                bg: "bg.muted",
-                borderColor: "fg.subtle",
+                bg: "bg.subtle",
+                borderColor: "border.emphasized",
               },
             },
             ghost: {
@@ -137,15 +154,16 @@ const config = defineConfig({
             outline: {
               bg: "bg.panel",
               color: "fg",
-              borderWidth: "2px",
+              borderWidth: "1px",
               borderColor: "border",
+              rounded: "md",
               _placeholder: { color: "fg.subtle" },
-              _hover: { borderColor: "fg" },
+              _hover: { borderColor: "border.emphasized" },
               _focusVisible: {
                 borderColor: "brand.focusRing",
                 outlineWidth: "2px",
                 outlineColor: "brand.focusRing",
-                outlineOffset: "1px",
+                outlineOffset: "0px",
               },
             },
           },
@@ -157,15 +175,16 @@ const config = defineConfig({
             outline: {
               bg: "bg.panel",
               color: "fg",
-              borderWidth: "2px",
+              borderWidth: "1px",
               borderColor: "border",
+              rounded: "md",
               _placeholder: { color: "fg.subtle" },
-              _hover: { borderColor: "fg" },
+              _hover: { borderColor: "border.emphasized" },
               _focusVisible: {
                 borderColor: "brand.focusRing",
                 outlineWidth: "2px",
                 outlineColor: "brand.focusRing",
-                outlineOffset: "1px",
+                outlineOffset: "0px",
               },
             },
           },

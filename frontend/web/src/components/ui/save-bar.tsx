@@ -1,4 +1,4 @@
-import { Button, HStack, Text } from "@chakra-ui/react";
+import { Badge, Button, HStack } from "@chakra-ui/react";
 
 export function SaveBar({
   dirty,
@@ -18,20 +18,31 @@ export function SaveBar({
   hint?: string;
 }) {
   return (
-    <HStack mt={4} gap={3} flexWrap="wrap" className="bp-save-bar">
-      <Button colorPalette="teal" onClick={onSave} loading={loading} disabled={dirty === false}>
+    <HStack mt={4} gap={3} flexWrap="wrap" align="center">
+      <Button
+        size="sm"
+        colorPalette="brand"
+        onClick={onSave}
+        loading={loading}
+        disabled={dirty === false}
+      >
         {saveLabel}
       </Button>
-      {onReset && (
-        <Button variant="outline" onClick={onReset} disabled={loading || dirty === false}>
+      {onReset ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={onReset}
+          disabled={loading || dirty === false}
+        >
           {resetLabel}
         </Button>
-      )}
-      {dirty && (
-        <Text fontSize="xs" color="orange.600">
+      ) : null}
+      {dirty ? (
+        <Badge size="sm" variant="subtle" colorPalette="orange">
           {hint ?? "Unsaved changes"}
-        </Text>
-      )}
+        </Badge>
+      ) : null}
     </HStack>
   );
 }

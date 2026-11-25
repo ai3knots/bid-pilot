@@ -1,7 +1,8 @@
-import { Box, Button, Flex, HStack, Text, VStack } from "@chakra-ui/react";
+import { Badge, Box, Button, Flex, HStack, Text, VStack } from "@chakra-ui/react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { useAuth } from "@/auth/AuthContext";
+import { AppNativeSelect } from "@/components/ui/native-select";
 
 const links = [
   { to: "/", label: "Feed" },
@@ -20,33 +21,42 @@ export function AppShell() {
   const { accounts, accountId, setAccountId, setup } = useAccount();
 
   return (
-    <Flex minH="100vh" bg="bg.canvas" color="fg">
+    <Flex minH="100vh" bg="bg.canvas" color="fg" direction={{ base: "column", md: "row" }}>
       <Box
         as="aside"
         w={{ base: "100%", md: "220px" }}
+        flexShrink={0}
         bg="bg.panel"
-        borderRightWidth="1px"
+        borderRightWidth={{ base: 0, md: "1px" }}
+        borderBottomWidth={{ base: "1px", md: 0 }}
         borderColor="border"
         p={4}
-        className="shrink-0"
       >
-        <Text fontWeight="700" fontSize="xl" letterSpacing="-0.02em" mb={5} color="fg">
+        <Text fontWeight="bold" fontSize="xl" letterSpacing="-0.02em" mb={5} color="fg">
           BidPilot
         </Text>
         <VStack align="stretch" gap={1} as="nav" aria-label="Primary">
           {links.map((l) => (
-            <NavLink
-              key={l.to}
-              to={l.to}
-              end={l.to === "/"}
-              className={({ isActive }) => (isActive ? "bp-nav-link bp-nav-link--active" : "bp-nav-link")}
-            >
-              {l.label}
+            <NavLink key={l.to} to={l.to} end={l.to === "/"} style={{ textDecoration: "none" }}>
+              {({ isActive }) => (
+                <Box
+                  px={3}
+                  py={2}
+                  rounded="md"
+                  fontSize="sm"
+                  fontWeight={isActive ? "semibold" : "medium"}
+                  bg={isActive ? "brand.subtle" : "transparent"}
+                  color={isActive ? "brand.fg" : "fg.muted"}
+                  _hover={{ bg: isActive ? "brand.subtle" : "bg.muted", color: isActive ? "brand.fg" : "fg" }}
+                >
+                  {l.label}
+                </Box>
+              )}
             </NavLink>
           ))}
         </VStack>
       </Box>
-      <Flex direction="column" flex="1" minW={0}>
+      <Flex direction="column" flex="1" minW="0">
         <HStack
           as="header"
           justify="space-between"
@@ -59,27 +69,27 @@ export function AppShell() {
           flexWrap="wrap"
         >
           <HStack gap={3} flexWrap="wrap">
-            <Text fontSize="sm" fontWeight="500" color="fg.muted">
+            <Text fontSize="sm" fontWeight="medium" color="fg.muted">
               Account
             </Text>
-            <select
+            <AppNativeSelect
               aria-label="Account switcher"
-              className="rounded-md border px-2 py-1.5 text-sm font-medium"
+              w="180px"
               value={accountId ?? ""}
               onChange={(e) => setAccountId(Number(e.target.value))}
             >
-              {accounts.length === 0 && <option value="">No accounts</option>}
+              {accounts.length === 0 ? <option value="">No accounts</option> : null}
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.label}
                 </option>
               ))}
-            </select>
-            {setup && (
-              <Text fontSize="xs" fontWeight="600" color={setup.ready ? "green.700" : "orange.700"}>
+            </AppNativeSelect>
+            {setup ? (
+              <Badge size="sm" variant="subtle" colorPalette={setup.ready ? "green" : "orange"}>
                 Setup {setup.ready ? "ready" : "incomplete"}
-              </Text>
-            )}
+              </Badge>
+            ) : null}
           </HStack>
           <HStack gap={3}>
             <Text fontSize="sm" color="fg.muted">

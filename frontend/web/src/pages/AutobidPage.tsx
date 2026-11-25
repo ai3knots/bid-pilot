@@ -1,14 +1,24 @@
-import { Button, HStack, Input, Stack, Text } from "@chakra-ui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  HStack,
+  SimpleGrid,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuCalendarClock } from "react-icons/lu";
 import { Link } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AutobidSettings } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Field } from "@/components/ui/field";
+import { UnitNumberInput } from "@/components/ui/number-input";
 import { SaveBar } from "@/components/ui/save-bar";
-import { Surface } from "@/components/ui/surface";
+import { Switch } from "@/components/ui/switch";
 import { toaster } from "@/components/ui/toaster";
 
 export function AutobidPage() {
@@ -66,7 +76,7 @@ export function AutobidPage() {
     void persist({ ...settings, enabled: checked });
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
     <Stack gap={4}>
@@ -75,72 +85,97 @@ export function AutobidPage() {
         description="Safe defaults for delay, interval, and session limits. Schedules live on a separate page."
         actions={
           <Button asChild size="sm" variant="outline">
-            <Link to="/settings/schedules">Manage schedules</Link>
+            <Link to="/settings/schedules">
+              <LuCalendarClock size={14} />
+              Manage schedules
+            </Link>
           </Button>
         }
       />
 
-      <Surface>
-        {settings.summary && (
-          <Text fontSize="sm" mb={3} fontWeight="600">
-            {settings.summary}
-            {settings.remainingBids != null ? ` · ${settings.remainingBids} bids left` : ""}
-            {settings.remainingMinutes != null ? ` · ${settings.remainingMinutes} min left` : ""}
-          </Text>
-        )}
-        <Checkbox checked={settings.enabled} onCheckedChange={(d) => onToggleEnabled(!!d.checked)} mb={4}>
-          Autobidding enabled
-        </Checkbox>
-        <Stack gap={3} maxW="md">
-          <label className="text-sm font-medium">
-            Delay before first bid (seconds)
-            <Input
-              type="number"
-              mt={1}
-              value={settings.delaySeconds}
-              onChange={(e) => setSettings({ ...settings, delaySeconds: Number(e.target.value) })}
-            />
-          </label>
-          <label className="text-sm font-medium">
-            Interval between bids (seconds)
-            <Input
-              type="number"
-              mt={1}
-              value={settings.intervalSeconds}
-              onChange={(e) => setSettings({ ...settings, intervalSeconds: Number(e.target.value) })}
-            />
-          </label>
-          <label className="text-sm font-medium">
-            Time limit (minutes, blank = none)
-            <Input
-              type="number"
-              mt={1}
-              value={settings.timeLimitMinutes ?? ""}
-              onChange={(e) =>
-                setSettings({ ...settings, timeLimitMinutes: e.target.value === "" ? null : Number(e.target.value) })
-              }
-            />
-          </label>
-          <label className="text-sm font-medium">
-            Bids limit (blank = none)
-            <Input
-              type="number"
-              mt={1}
-              value={settings.bidsLimit ?? ""}
-              onChange={(e) => setSettings({ ...settings, bidsLimit: e.target.value === "" ? null : Number(e.target.value) })}
-            />
-          </label>
-        </Stack>
-        <SaveBar loading={busy} onSave={() => void persist(settings)} saveLabel="Save settings" />
-        <HStack mt={4}>
-          <Text fontSize="sm" color="fg.muted">
-            Weekly start times →
-          </Text>
-          <Button asChild size="sm" variant="ghost">
-            <Link to="/settings/schedules">Autobidding Schedules</Link>
-          </Button>
-        </HStack>
-      </Surface>
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              Session Guardrails
+            </Card.Title>
+            <Switch
+              checked={settings.enabled}
+              onCheckedChange={onToggleEnabled}
+              aria-label="Autobidding enabled"
+            >
+              <Text fontSize="sm" fontWeight="medium">
+                Autobidding enabled
+              </Text>
+            </Switch>
+          </HStack>
+        </Card.Header>
+
+        <Card.Body p={5}>
+          <Stack gap={4}>
+            {settings.summary ? (
+              <Alert.Root status={settings.enabled ? "info" : "neutral"} variant="subtle" rounded="md">
+                <Alert.Indicator />
+                <Alert.Description fontSize="sm" fontWeight="medium">
+                  {settings.summary}
+                  {settings.remainingBids != null ? ` · ${settings.remainingBids} bids left` : ""}
+                  {settings.remainingMinutes != null ? ` · ${settings.remainingMinutes} min left` : ""}
+                </Alert.Description>
+              </Alert.Root>
+            ) : null}
+
+            <SimpleGrid columns={{ base: 1, sm: 2 }} gap={4} maxW="640px">
+              <Field label="Delay before first bid">
+                <UnitNumberInput
+                  min={0}
+                  unit="sec"
+                  value={settings.delaySeconds}
+                  onValueChange={(v) => setSettings({ ...settings, delaySeconds: v ?? 0 })}
+                />
+              </Field>
+              <Field label="Interval between bids">
+                <UnitNumberInput
+                  min={0}
+                  unit="sec"
+                  value={settings.intervalSeconds}
+                  onValueChange={(v) => setSettings({ ...settings, intervalSeconds: v ?? 0 })}
+                />
+              </Field>
+              <Field label="Time limit" helperText="Leave blank for no time limit.">
+                <UnitNumberInput
+                  min={1}
+                  unit="min"
+                  placeholder="Unlimited"
+                  value={settings.timeLimitMinutes}
+                  onValueChange={(v) => setSettings({ ...settings, timeLimitMinutes: v })}
+                />
+              </Field>
+              <Field label="Bids limit" helperText="Leave blank for no bid count cap.">
+                <UnitNumberInput
+                  min={1}
+                  unit="bids"
+                  placeholder="Unlimited"
+                  value={settings.bidsLimit}
+                  onValueChange={(v) => setSettings({ ...settings, bidsLimit: v })}
+                />
+              </Field>
+            </SimpleGrid>
+
+            <SaveBar loading={busy} onSave={() => void persist(settings)} saveLabel="Save settings" />
+          </Stack>
+        </Card.Body>
+
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack gap={2}>
+            <Text fontSize="sm" color="fg.muted">
+              Weekly start times →
+            </Text>
+            <Button asChild size="xs" variant="outline">
+              <Link to="/settings/schedules">Autobidding Schedules</Link>
+            </Button>
+          </HStack>
+        </Card.Footer>
+      </Card.Root>
 
       <ConfirmDialog
         open={confirmEnable}

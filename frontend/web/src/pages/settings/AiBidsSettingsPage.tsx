@@ -1,10 +1,20 @@
-import { Button, Input, Stack, Text } from "@chakra-ui/react";
+import {
+  Button,
+  Card,
+  HStack,
+  SimpleGrid,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { UnitNumberInput } from "@/components/ui/number-input";
 import { SaveBar } from "@/components/ui/save-bar";
-import { Surface } from "@/components/ui/surface";
+import { Switch } from "@/components/ui/switch";
 import { useFilters, type FilterView } from "@/hooks/useFilters";
 
 const INHERIT = [
@@ -35,8 +45,8 @@ export function AiBidsSettingsPage() {
     return JSON.stringify(form) !== JSON.stringify(baseline);
   }, [form, baseline]);
 
-  if (accountId == null) return <Text>Select an account.</Text>;
-  if (!form) return <Text>Loading…</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  if (!form) return <CardSkeleton count={2} />;
 
   const inherit = new Set(form.inheritFields ?? []);
 
@@ -65,7 +75,7 @@ export function AiBidsSettingsPage() {
   };
 
   return (
-    <>
+    <Stack gap={4}>
       <PageHeader
         title="AI Bids Settings"
         description="AI-specific filters and which groups inherit from bid filters."
@@ -75,91 +85,132 @@ export function AiBidsSettingsPage() {
           </Button>
         }
       />
-      <Surface mb={4}>
-        <Text fontWeight="600" mb={2}>
-          Inherit from bid filters
-        </Text>
-        <Text fontSize="sm" color="fg.muted" mb={3}>
-          Checked groups copy values from Project Filters / Client Filters when AI evaluates a bid.
-        </Text>
-        <Stack gap={1} mb={4}>
-          {INHERIT.map((opt) => (
-            <Checkbox
-              key={opt.id}
-              checked={inherit.has(opt.id)}
-              onCheckedChange={(d) => {
-                const next = new Set(inherit);
-                if (d.checked) next.add(opt.id);
-                else next.delete(opt.id);
-                setForm({ ...form, inheritFields: [...next] });
+
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Card.Title fontSize="sm" fontWeight="semibold">
+            Inherit from bid filters
+          </Card.Title>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={3}>
+            <Text fontSize="sm" color="fg.muted">
+              Checked groups copy values from Project Filters / Client Filters when AI evaluates a bid.
+            </Text>
+            <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap={2.5}>
+              {INHERIT.map((opt) => (
+                <Checkbox
+                  key={opt.id}
+                  size="sm"
+                  checked={inherit.has(opt.id)}
+                  onCheckedChange={(d) => {
+                    const next = new Set(inherit);
+                    if (d.checked) next.add(opt.id);
+                    else next.delete(opt.id);
+                    setForm({ ...form, inheritFields: [...next] });
+                  }}
+                >
+                  <Text fontSize="sm">{opt.label}</Text>
+                </Checkbox>
+              ))}
+            </SimpleGrid>
+          </Stack>
+        </Card.Body>
+      </Card.Root>
+
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Card.Title fontSize="sm" fontWeight="semibold">
+            AI overrides
+          </Card.Title>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={5}>
+            <SimpleGrid columns={{ base: 1, sm: 2 }} gap={4} maxW="640px">
+              <Field label="Min fixed USD">
+                <UnitNumberInput
+                  min={0}
+                  prefix="$"
+                  unit="USD"
+                  value={form.minFixedUsd}
+                  onValueChange={(v) => setForm({ ...form, minFixedUsd: v ?? 0 })}
+                />
+              </Field>
+              <Field label="Min hourly USD">
+                <UnitNumberInput
+                  min={0}
+                  prefix="$"
+                  unit="USD/hr"
+                  value={form.minHourlyUsd}
+                  onValueChange={(v) => setForm({ ...form, minHourlyUsd: v ?? 0 })}
+                />
+              </Field>
+              <Field label="Min client reviews (when reported)">
+                <UnitNumberInput
+                  min={0}
+                  unit="reviews"
+                  value={form.minClientReviews ?? 0}
+                  onValueChange={(v) => setForm({ ...form, minClientReviews: v ?? 0 })}
+                />
+              </Field>
+              <Field label="Min rating (blank = off)">
+                <UnitNumberInput
+                  min={0}
+                  max={5}
+                  step={0.1}
+                  unit="★"
+                  placeholder="Off"
+                  value={form.minRating}
+                  onValueChange={(v) =>
+                    setForm({
+                      ...form,
+                      minRating: v,
+                      allowUnratedClients: v == null || v <= 0,
+                    })
+                  }
+                />
+              </Field>
+            </SimpleGrid>
+
+            <SimpleGrid columns={{ base: 1, sm: 3 }} gap={3}>
+              <HStack justify="space-between" px={3.5} py={2.5} rounded="md" borderWidth="1px" borderColor="border.muted">
+                <Text fontSize="sm">Require payment verified</Text>
+                <Switch
+                  checked={form.requirePaymentVerified}
+                  onCheckedChange={(checked) => setForm({ ...form, requirePaymentVerified: checked })}
+                  aria-label="Require payment verified"
+                />
+              </HStack>
+              <HStack justify="space-between" px={3.5} py={2.5} rounded="md" borderWidth="1px" borderColor="border.muted">
+                <Text fontSize="sm">Require email verified</Text>
+                <Switch
+                  checked={form.requireEmailVerified}
+                  onCheckedChange={(checked) => setForm({ ...form, requireEmailVerified: checked })}
+                  aria-label="Require email verified"
+                />
+              </HStack>
+              <HStack justify="space-between" px={3.5} py={2.5} rounded="md" borderWidth="1px" borderColor="border.muted">
+                <Text fontSize="sm">Require deposit made</Text>
+                <Switch
+                  checked={form.requireDepositMade}
+                  onCheckedChange={(checked) => setForm({ ...form, requireDepositMade: checked })}
+                  aria-label="Require deposit made"
+                />
+              </HStack>
+            </SimpleGrid>
+
+            <SaveBar
+              dirty={dirty}
+              loading={saving || loading}
+              onSave={() => void save()}
+              onReset={() => {
+                if (baseline) setForm(structuredClone(baseline));
+                else void load();
               }}
-            >
-              {opt.label}
-            </Checkbox>
-          ))}
-        </Stack>
-
-        <Text fontWeight="600" mb={2}>
-          AI overrides
-        </Text>
-        <Stack gap={3} maxW="md">
-          <label className="text-sm font-medium">
-            Min fixed USD
-            <Input type="number" mt={1} value={form.minFixedUsd} onChange={(e) => setForm({ ...form, minFixedUsd: Number(e.target.value) })} />
-          </label>
-          <label className="text-sm font-medium">
-            Min hourly USD
-            <Input type="number" mt={1} value={form.minHourlyUsd} onChange={(e) => setForm({ ...form, minHourlyUsd: Number(e.target.value) })} />
-          </label>
-          <label className="text-sm font-medium">
-            Min client reviews (when reported)
-            <Input
-              type="number"
-              mt={1}
-              value={form.minClientReviews ?? 0}
-              onChange={(e) => setForm({ ...form, minClientReviews: Number(e.target.value) })}
             />
-          </label>
-          <label className="text-sm font-medium">
-            Min rating (null = off)
-            <Input
-              type="number"
-              mt={1}
-              step={0.1}
-              value={form.minRating ?? ""}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  minRating: e.target.value === "" ? null : Number(e.target.value),
-                  allowUnratedClients: e.target.value === "" || Number(e.target.value) <= 0,
-                })
-              }
-            />
-          </label>
-          <Checkbox
-            checked={form.requirePaymentVerified}
-            onCheckedChange={(d) => setForm({ ...form, requirePaymentVerified: !!d.checked })}
-          >
-            Require payment verified
-          </Checkbox>
-          <Checkbox checked={form.requireEmailVerified} onCheckedChange={(d) => setForm({ ...form, requireEmailVerified: !!d.checked })}>
-            Require email verified
-          </Checkbox>
-          <Checkbox checked={form.requireDepositMade} onCheckedChange={(d) => setForm({ ...form, requireDepositMade: !!d.checked })}>
-            Require deposit made
-          </Checkbox>
-        </Stack>
-
-        <SaveBar
-          dirty={dirty}
-          loading={saving || loading}
-          onSave={() => void save()}
-          onReset={() => {
-            if (baseline) setForm(structuredClone(baseline));
-            else void load();
-          }}
-        />
-      </Surface>
-    </>
+          </Stack>
+        </Card.Body>
+      </Card.Root>
+    </Stack>
   );
 }

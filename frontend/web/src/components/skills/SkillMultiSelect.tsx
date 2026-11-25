@@ -1,5 +1,6 @@
-import { Button, HStack, Input, Text } from "@chakra-ui/react";
+import { Box, Button, HStack, Input, InputGroup, Stack, Text, Wrap } from "@chakra-ui/react";
 import { useMemo, useState } from "react";
+import { LuSearch } from "react-icons/lu";
 import { Checkbox } from "@/components/ui/checkbox";
 
 export interface SelectableSkill {
@@ -50,42 +51,75 @@ export function SkillMultiSelect({
   };
 
   return (
-    <div className="bp-skill-multi">
-      <HStack mb={2} flexWrap="wrap" gap={2}>
+    <Stack gap={2.5}>
+      <HStack flexWrap="wrap" gap={2}>
         <Button size="xs" variant="outline" onClick={() => onChange(skills.map((s) => s.skillId))} disabled={!skills.length}>
           Check all
         </Button>
         <Button size="xs" variant="outline" onClick={() => onChange([])} disabled={!value.length}>
           Uncheck all
         </Button>
-        <Text fontSize="xs" color="fg.muted">
+        <Text fontSize="xs" color="fg.muted" className="tabular-nums">
           {value.length} selected
         </Text>
       </HStack>
-      {skillSets.length > 0 && (
-        <HStack mb={2} flexWrap="wrap" gap={1}>
+      {skillSets.length > 0 ? (
+        <Wrap gap={1.5}>
           {skillSets.map((set) => (
-            <Button key={set.id} size="xs" variant="subtle" colorPalette="teal" onClick={() => applySet(set)}>
+            <Button key={set.id} size="xs" variant="subtle" colorPalette="brand" onClick={() => applySet(set)}>
               {set.name} ({set.skills.length})
             </Button>
           ))}
-        </HStack>
-      )}
-      <Input size="sm" mb={2} placeholder="Filter skills…" aria-label="Filter skills" value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="bp-skill-multi__list" style={{ maxHeight }}>
-        {filtered.length === 0 && (
+        </Wrap>
+      ) : null}
+      <InputGroup startElement={<LuSearch size={14} />}>
+        <Input
+          size="sm"
+          placeholder="Filter skills…"
+          aria-label="Filter skills"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          bg="bg.panel"
+        />
+      </InputGroup>
+      <Box
+        maxH={typeof maxHeight === "number" ? `${maxHeight}px` : maxHeight}
+        overflowY="auto"
+        borderWidth="1px"
+        borderColor="border"
+        rounded="md"
+        bg="bg.panel"
+        p={1.5}
+      >
+        {filtered.length === 0 ? (
           <Text fontSize="sm" color="fg.muted" p={2}>
             No skills match.
           </Text>
+        ) : (
+          <Stack gap={0.5}>
+            {filtered.map((s) => {
+              const checked = selected.has(s.skillId);
+              return (
+                <Box
+                  key={s.skillId}
+                  className="bp-skill-multi__row"
+                  px={2}
+                  py={1}
+                  rounded="sm"
+                  bg={checked ? "brand.subtle" : "transparent"}
+                  _hover={{ bg: checked ? "brand.subtle" : "bg.subtle" }}
+                >
+                  <Checkbox size="sm" checked={checked} onCheckedChange={() => toggle(s.skillId)}>
+                    <Text fontSize="sm" color="fg">
+                      {s.name}
+                    </Text>
+                  </Checkbox>
+                </Box>
+              );
+            })}
+          </Stack>
         )}
-        {filtered.map((s) => (
-          <label key={s.skillId} className="bp-skill-multi__row">
-            <Checkbox checked={selected.has(s.skillId)} onCheckedChange={() => toggle(s.skillId)}>
-              {s.name}
-            </Checkbox>
-          </label>
-        ))}
-      </div>
-    </div>
+      </Box>
+    </Stack>
   );
 }

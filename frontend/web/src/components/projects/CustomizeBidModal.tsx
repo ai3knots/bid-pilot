@@ -1,6 +1,20 @@
-import { Button, HStack, Input, Text, Textarea } from "@chakra-ui/react";
+import {
+  Button,
+  CloseButton,
+  Dialog,
+  HStack,
+  Portal,
+  SimpleGrid,
+  Stack,
+  Text,
+  Textarea,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuShuffle } from "react-icons/lu";
 import { api, ApiError, newIdempotencyKey } from "@/api/client";
+import { Field } from "@/components/ui/field";
+import { AppNativeSelect } from "@/components/ui/native-select";
+import { UnitNumberInput } from "@/components/ui/number-input";
 import { toaster } from "@/components/ui/toaster";
 
 export interface CustomizeTarget {
@@ -98,68 +112,120 @@ export function CustomizeBidModal({
   };
 
   return (
-    <div className="bp-modal-backdrop" role="presentation" onClick={() => !placing && onClose()}>
-      <div className="bp-modal" role="dialog" aria-modal="true" aria-label="Customize bid" onClick={(e) => e.stopPropagation()}>
-        <button type="button" className="bp-modal-close" aria-label="Close customize modal" onClick={onClose}>
-          ×
-        </button>
-        <div className="bp-modal-head">
-          <h2>Customize Bid · {target.title}</h2>
-        </div>
-        <div className="bp-modal-body">
-          <HStack gap={2} mb={3} flexWrap="wrap" align="flex-end">
-            <label className="text-sm font-medium">
-              Skill
-              <select
-                aria-label="Generate for skill"
-                style={{ display: "block", marginTop: 4 }}
-                value={skillId}
-                onChange={(e) => {
-                  const val = e.target.value ? Number(e.target.value) : "";
-                  setSkillId(val);
-                  void generate(val);
-                }}
-              >
-                <option value="">Auto / Random matching skill</option>
-                {target.skills.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button size="sm" variant="outline" loading={loading} onClick={() => void generate()}>
-              Generate Random Bid
-            </Button>
-          </HStack>
+    <Dialog.Root
+      open={Boolean(target)}
+      placement="center"
+      size="lg"
+      onOpenChange={(d) => {
+        if (!d.open && !placing) onClose();
+      }}
+    >
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner>
+          <Dialog.Content aria-label="Customize bid" maxW="660px" mx={4} overscrollBehavior="contain">
+            <Dialog.Header borderBottomWidth="1px" borderColor="border.muted" px={6} py={4}>
+              <Dialog.Title fontSize="md" fontWeight="semibold" pr={8}>
+                Customize Bid · {target.title}
+              </Dialog.Title>
+              <Dialog.CloseTrigger asChild>
+                <CloseButton size="sm" aria-label="Close customize modal" disabled={placing} />
+              </Dialog.CloseTrigger>
+            </Dialog.Header>
+            <Dialog.Body px={6} py={5}>
+              <Stack gap={4}>
+                <HStack gap={2.5} flexWrap="wrap" align="flex-end">
+                  <Field label="Skill" flex="1" minW="220px">
+                    <AppNativeSelect
+                      aria-label="Generate for skill"
+                      value={skillId}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : "";
+                        setSkillId(val);
+                        void generate(val);
+                      }}
+                    >
+                      <option value="">Auto / Random matching skill</option>
+                      {target.skills.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </AppNativeSelect>
+                  </Field>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={loading}
+                    onClick={() => void generate()}
+                  >
+                    <LuShuffle size={14} />
+                    Generate Random Bid
+                  </Button>
+                </HStack>
 
-          <HStack gap={3} mb={3} flexWrap="wrap">
-            <label className="text-sm font-medium">
-              Amount ({target.currency})
-              <Input type="number" mt={1} w="140px" aria-label="Bid amount" value={amount} onChange={(e) => setAmount(Number(e.target.value))} />
-            </label>
-            <label className="text-sm font-medium">
-              Period ({isHourly ? "hr/week" : "days"})
-              <Input type="number" mt={1} w="120px" aria-label="Bid period" value={periodDays} onChange={(e) => setPeriodDays(Number(e.target.value))} />
-            </label>
-          </HStack>
+                <SimpleGrid columns={{ base: 1, sm: 2 }} gap={3}>
+                  <Field label={`Amount (${target.currency})`}>
+                    <UnitNumberInput
+                      aria-label="Bid amount"
+                      value={amount}
+                      min={0}
+                      unit={target.currency}
+                      onValueChange={(v) => setAmount(v ?? 0)}
+                    />
+                  </Field>
+                  <Field label={`Period (${isHourly ? "hr/week" : "days"})`}>
+                    <UnitNumberInput
+                      aria-label="Bid period"
+                      value={periodDays}
+                      min={1}
+                      unit={isHourly ? "hr/wk" : "days"}
+                      onValueChange={(v) => setPeriodDays(v ?? 1)}
+                    />
+                  </Field>
+                </SimpleGrid>
 
-          <Textarea aria-label="Proposal text" value={text} onChange={(e) => setText(e.target.value)} rows={8} mb={3} />
-          <HStack justify="space-between" flexWrap="wrap" gap={2}>
-            <Text fontSize="xs" color="fg.muted">
-              Edit proposal or click Generate Random Bid to remix.
-            </Text>
-            <HStack gap={2}>
-              <Button variant="outline" onClick={onClose} disabled={placing}>
-                Cancel
-              </Button>
-              <Button colorPalette="teal" loading={placing} disabled={!text.trim()} onClick={() => void place()}>
-                Place customized bid
-              </Button>
-            </HStack>
-          </HStack>
-        </div>
-      </div>
-    </div>
+                <Field label="Proposal">
+                  <Textarea
+                    aria-label="Proposal text"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    rows={8}
+                    bg="bg.panel"
+                  />
+                </Field>
+              </Stack>
+            </Dialog.Body>
+            <Dialog.Footer
+              borderTopWidth="1px"
+              borderColor="border.muted"
+              px={6}
+              py={4}
+              justifyContent="space-between"
+              flexWrap="wrap"
+              gap={3}
+            >
+              <Text fontSize="xs" color="fg.muted">
+                Edit proposal or click Generate Random Bid to remix.
+              </Text>
+              <HStack gap={2}>
+                <Button variant="outline" size="sm" onClick={onClose} disabled={placing}>
+                  Cancel
+                </Button>
+                <Button
+                  colorPalette="brand"
+                  size="sm"
+                  loading={placing}
+                  disabled={!text.trim()}
+                  onClick={() => void place()}
+                >
+                  Place customized bid
+                </Button>
+              </HStack>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
   );
 }

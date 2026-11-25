@@ -1,11 +1,27 @@
-import { Button, HStack, Input, Stack, Text } from "@chakra-ui/react";
+import {
+  Badge,
+  Button,
+  ButtonGroup,
+  Card,
+  EmptyState,
+  HStack,
+  IconButton,
+  SegmentGroup,
+  SimpleGrid,
+  Stack,
+  Table,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LuDollarSign, LuPlus, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { BudgetTier, CurrencyPriceRule, PriceRule, PricingSettings } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { Field } from "@/components/ui/field";
+import { AppNativeSelect } from "@/components/ui/native-select";
+import { UnitNumberInput } from "@/components/ui/number-input";
 import { SaveBar } from "@/components/ui/save-bar";
-import { Surface } from "@/components/ui/surface";
 import { toaster } from "@/components/ui/toaster";
 
 const TIER_CURRENCIES = ["USD", "GBP", "EUR", "AUD", "CAD", "INR", "NZD", "SGD", "HKD"] as const;
@@ -146,211 +162,391 @@ export function BidPricePage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
-    <>
-      <PageHeader title="Bid Price" description="Formula percentages, USD tier prices, and project-currency fixed rules." />
+    <Stack gap={4}>
+      <PageHeader
+        title="Bid Price"
+        description="Formula percentages, USD tier prices, and project-currency fixed rules."
+      />
 
-      <Surface mb={4}>
-        <Stack gap={3} maxW="md">
-          <label className="text-sm font-medium">
-            Lower %
-            <Input type="number" mt={1} value={settings.lowerPct} onChange={(e) => setSettings({ ...settings, lowerPct: Number(e.target.value) })} />
-          </label>
-          <label className="text-sm font-medium">
-            Higher %
-            <Input type="number" mt={1} value={settings.higherPct} onChange={(e) => setSettings({ ...settings, higherPct: Number(e.target.value) })} />
-          </label>
-          <Text fontSize="xs" color="fg.muted">
-            Default period days is edited on Project Period (kept in sync with the same pricing settings object).
-          </Text>
-          <SaveBar loading={busy} onSave={() => void saveSettings()} />
-        </Stack>
-      </Surface>
-
-      {tiers.length > 0 && (
-        <Surface mb={4}>
-          <HStack justify="space-between" flexWrap="wrap" gap={2} mb={3}>
-            <div>
-              <Text fontWeight="600">Quick-fill from Freelancer budget tiers</Text>
-              <Text fontSize="xs" color="fg.muted">
-                Prefills matching rules below for the chosen project type and currency, then click Save.
-              </Text>
-            </div>
-            <HStack gap={2} flexWrap="wrap">
-              <Button size="xs" variant={tierType === "fixed" ? "solid" : "outline"} colorPalette="teal" onClick={() => setTierType("fixed")}>
-                Fixed
-              </Button>
-              <Button size="xs" variant={tierType === "hourly" ? "solid" : "outline"} colorPalette="teal" onClick={() => setTierType("hourly")}>
-                Hourly
-              </Button>
-              <select
-                aria-label="Tier currency"
-                className="rounded-md border px-2 py-1 text-sm"
-                value={tierCurrency}
-                onChange={(e) => setTierCurrency(e.target.value)}
-              >
-                {TIER_CURRENCIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </HStack>
-          </HStack>
-          <HStack gap={2} mb={3} flexWrap="wrap">
-            <Button size="xs" variant="outline" onClick={() => quickFill("lowest")}>
-              Lowest
-            </Button>
-            <Button size="xs" variant="outline" onClick={() => quickFill("average")}>
-              Average
-            </Button>
-            <Button size="xs" variant="outline" onClick={() => quickFill("highest")}>
-              Highest
-            </Button>
-          </HStack>
-          <Text fontSize="xs" color="fg.muted">
-            {visibleTiers
-              .map((t) => {
-                const r = t.ranges[tierCurrency];
-                return r ? `${t.label}: ${r.min}–${r.max} ${tierCurrency}` : "";
-              })
-              .filter(Boolean)
-              .join(" · ")}
-          </Text>
-        </Surface>
-      )}
-
-      <Surface mb={4}>
-        <Text fontWeight="600" mb={2}>
-          Budget tiers (USD)
-        </Text>
-        {rules.map((r, i) => (
-          <Stack key={i} direction="row" gap={2} mb={2} flexWrap="wrap" align="center">
-            <select
-              className="rounded-md border px-2 py-1 text-sm"
-              value={r.projectType}
-              onChange={(e) =>
-                setRules((prev) => prev.map((x, j) => (j === i ? { ...x, projectType: e.target.value as "fixed" | "hourly" } : x)))
-              }
-            >
-              <option value="fixed">fixed</option>
-              <option value="hourly">hourly</option>
-            </select>
-            <Input
-              w="100px"
-              type="number"
-              aria-label={`Rule ${i + 1} min`}
-              value={r.budgetMinUsd}
-              onChange={(e) => setRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMinUsd: Number(e.target.value) } : x)))}
-            />
-            <Text>–</Text>
-            <Input
-              w="100px"
-              type="number"
-              aria-label={`Rule ${i + 1} max`}
-              value={r.budgetMaxUsd}
-              onChange={(e) => setRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMaxUsd: Number(e.target.value) } : x)))}
-            />
-            <Text>→</Text>
-            <Input
-              w="100px"
-              type="number"
-              aria-label={`Rule ${i + 1} price`}
-              value={r.priceUsd}
-              onChange={(e) => setRules((prev) => prev.map((x, j) => (j === i ? { ...x, priceUsd: Number(e.target.value) } : x)))}
-            />
-            <Button size="xs" variant="outline" colorPalette="red" onClick={() => setRules((prev) => prev.filter((_, j) => j !== i))}>
-              Remove
-            </Button>
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Card.Title fontSize="sm" fontWeight="semibold">
+            Formula percentages
+          </Card.Title>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={4}>
+            <SimpleGrid columns={{ base: 1, sm: 2 }} gap={4} maxW="460px">
+              <Field label="Lower %">
+                <UnitNumberInput
+                  min={1}
+                  max={500}
+                  unit="%"
+                  value={settings.lowerPct}
+                  onValueChange={(v) => setSettings({ ...settings, lowerPct: v ?? 100 })}
+                />
+              </Field>
+              <Field label="Higher %">
+                <UnitNumberInput
+                  min={1}
+                  max={500}
+                  unit="%"
+                  value={settings.higherPct}
+                  onValueChange={(v) => setSettings({ ...settings, higherPct: v ?? 100 })}
+                />
+              </Field>
+            </SimpleGrid>
+            <Text fontSize="xs" color="fg.muted">
+              Default period days is edited on Project Period (kept in sync with the same pricing settings object).
+            </Text>
+            <SaveBar loading={busy} onSave={() => void saveSettings()} />
           </Stack>
-        ))}
-        <HStack gap={2} mt={2}>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setRules((prev) => [...prev, { projectType: "fixed", budgetMinUsd: 0, budgetMaxUsd: 100, priceUsd: 50 }])}
-          >
-            Add rule
-          </Button>
-          <Button colorPalette="teal" loading={busy} onClick={() => void saveRules()}>
+        </Card.Body>
+      </Card.Root>
+
+      {tiers.length > 0 ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <HStack justify="space-between" flexWrap="wrap" gap={3} w="full">
+              <Stack gap={0.5}>
+                <Card.Title fontSize="sm" fontWeight="semibold">
+                  Quick-fill from Freelancer budget tiers
+                </Card.Title>
+                <Text fontSize="xs" color="fg.muted">
+                  Prefills matching rules below for the chosen project type and currency, then click Save.
+                </Text>
+              </Stack>
+              <HStack gap={2} flexWrap="wrap" align="center">
+                <SegmentGroup.Root
+                  size="sm"
+                  value={tierType}
+                  onValueChange={(d) => {
+                    if (d.value === "fixed" || d.value === "hourly") setTierType(d.value);
+                  }}
+                >
+                  <SegmentGroup.Indicator />
+                  <SegmentGroup.Item value="fixed">
+                    <SegmentGroup.ItemText>Fixed</SegmentGroup.ItemText>
+                    <SegmentGroup.ItemHiddenInput />
+                  </SegmentGroup.Item>
+                  <SegmentGroup.Item value="hourly">
+                    <SegmentGroup.ItemText>Hourly</SegmentGroup.ItemText>
+                    <SegmentGroup.ItemHiddenInput />
+                  </SegmentGroup.Item>
+                </SegmentGroup.Root>
+                <AppNativeSelect
+                  aria-label="Tier currency"
+                  size="sm"
+                  w="104px"
+                  value={tierCurrency}
+                  onChange={(e) => setTierCurrency(e.target.value)}
+                >
+                  {TIER_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </AppNativeSelect>
+              </HStack>
+            </HStack>
+          </Card.Header>
+          <Card.Body p={5}>
+            <Stack gap={3}>
+              <HStack gap={2.5} flexWrap="wrap" align="center">
+                <Text fontSize="xs" fontWeight="medium" color="fg.muted">
+                  Fill preset:
+                </Text>
+                <ButtonGroup size="sm" variant="outline">
+                  <Button onClick={() => quickFill("lowest")}>Lowest</Button>
+                  <Button onClick={() => quickFill("average")}>Average</Button>
+                  <Button onClick={() => quickFill("highest")}>Highest</Button>
+                </ButtonGroup>
+              </HStack>
+              <HStack gap={1.5} flexWrap="wrap">
+                {visibleTiers.map((t) => {
+                  const r = t.ranges[tierCurrency];
+                  if (!r) return null;
+                  return (
+                    <Badge key={t.label} size="sm" variant="subtle" className="tabular-nums">
+                      {t.label}: {r.min}–{r.max} {tierCurrency}
+                    </Badge>
+                  );
+                })}
+              </HStack>
+            </Stack>
+          </Card.Body>
+        </Card.Root>
+      ) : null}
+
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack justify="space-between" flexWrap="wrap" gap={2} w="full">
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              Budget tiers (USD)
+            </Card.Title>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => setRules((prev) => [...prev, { projectType: "fixed", budgetMinUsd: 0, budgetMaxUsd: 100, priceUsd: 50 }])}
+            >
+              <LuPlus size={13} />
+              Add rule
+            </Button>
+          </HStack>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={3}>
+            {rules.length === 0 ? (
+              <EmptyState.Root py={3}>
+                <EmptyState.Content>
+                  <EmptyState.Indicator>
+                    <LuDollarSign />
+                  </EmptyState.Indicator>
+                  <EmptyState.Title fontSize="sm">No USD budget rules</EmptyState.Title>
+                  <EmptyState.Description fontSize="xs">
+                    Use Quick-fill above or click Add rule to define USD bid tiers.
+                  </EmptyState.Description>
+                </EmptyState.Content>
+              </EmptyState.Root>
+            ) : (
+              <Table.ScrollArea borderWidth="1px" borderColor="border" rounded="md">
+                <Table.Root size="sm">
+                  <Table.Header bg="bg.subtle">
+                    <Table.Row>
+                      <Table.ColumnHeader w="120px">Type</Table.ColumnHeader>
+                      <Table.ColumnHeader>Min Budget</Table.ColumnHeader>
+                      <Table.ColumnHeader>Max Budget</Table.ColumnHeader>
+                      <Table.ColumnHeader>Bid Price</Table.ColumnHeader>
+                      <Table.ColumnHeader w="56px" />
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {rules.map((r, i) => (
+                      <Table.Row key={i}>
+                        <Table.Cell>
+                          <AppNativeSelect
+                            aria-label={`Rule ${i + 1} type`}
+                            value={r.projectType}
+                            onChange={(e) =>
+                              setRules((prev) =>
+                                prev.map((x, j) => (j === i ? { ...x, projectType: e.target.value as "fixed" | "hourly" } : x)),
+                              )
+                            }
+                          >
+                            <option value="fixed">fixed</option>
+                            <option value="hourly">hourly</option>
+                          </AppNativeSelect>
+                        </Table.Cell>
+                        <Table.Cell>
+                          <UnitNumberInput
+                            min={0}
+                            prefix="$"
+                            aria-label={`Rule ${i + 1} min`}
+                            value={r.budgetMinUsd}
+                            onValueChange={(v) =>
+                              setRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMinUsd: v ?? 0 } : x)))
+                            }
+                          />
+                        </Table.Cell>
+                        <Table.Cell>
+                          <UnitNumberInput
+                            min={0}
+                            prefix="$"
+                            aria-label={`Rule ${i + 1} max`}
+                            value={r.budgetMaxUsd}
+                            onValueChange={(v) =>
+                              setRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMaxUsd: v ?? 0 } : x)))
+                            }
+                          />
+                        </Table.Cell>
+                        <Table.Cell>
+                          <UnitNumberInput
+                            min={1}
+                            prefix="$"
+                            aria-label={`Rule ${i + 1} price`}
+                            value={r.priceUsd}
+                            onValueChange={(v) =>
+                              setRules((prev) => prev.map((x, j) => (j === i ? { ...x, priceUsd: v ?? 1 } : x)))
+                            }
+                          />
+                        </Table.Cell>
+                        <Table.Cell textAlign="right">
+                          <IconButton
+                            size="xs"
+                            variant="ghost"
+                            colorPalette="red"
+                            aria-label={`Remove rule ${i + 1}`}
+                            onClick={() => setRules((prev) => prev.filter((_, j) => j !== i))}
+                          >
+                            <LuTrash2 size={14} />
+                          </IconButton>
+                        </Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Table.Body>
+                </Table.Root>
+              </Table.ScrollArea>
+            )}
+          </Stack>
+        </Card.Body>
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void saveRules()}>
             Save price rules
           </Button>
-        </HStack>
-      </Surface>
+        </Card.Footer>
+      </Card.Root>
 
-      <Surface>
-        <Text fontWeight="600" mb={1}>
-          Currency-specific price rules
-        </Text>
-        <Text fontSize="xs" color="fg.muted" mb={3}>
-          Fixed prices in a project&apos;s own currency (takes priority over USD rules and formula).
-        </Text>
-        {currencyRules.map((r, i) => (
-          <Stack key={i} direction="row" gap={2} mb={2} flexWrap="wrap" align="center">
-            <select
-              className="rounded-md border px-2 py-1 text-sm"
-              value={r.projectType}
-              onChange={(e) =>
-                setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, projectType: e.target.value as "fixed" | "hourly" } : x)))
+      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <HStack justify="space-between" flexWrap="wrap" gap={2} w="full">
+            <Stack gap={0.5}>
+              <Card.Title fontSize="sm" fontWeight="semibold">
+                Currency-specific price rules
+              </Card.Title>
+              <Text fontSize="xs" color="fg.muted">
+                Fixed prices in a project&apos;s own currency (takes priority over USD rules and formula).
+              </Text>
+            </Stack>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                setCurrencyRules((prev) => [
+                  ...prev,
+                  { projectType: "fixed", currencyCode: tierCurrency === "USD" ? "EUR" : tierCurrency, budgetMin: 250, budgetMax: 750, price: 450 },
+                ])
               }
             >
-              <option value="fixed">fixed</option>
-              <option value="hourly">hourly</option>
-            </select>
-            <Input
-              w="80px"
-              aria-label={`Currency rule ${i + 1} code`}
-              value={r.currencyCode}
-              onChange={(e) => setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, currencyCode: e.target.value.toUpperCase() } : x)))}
-            />
-            <Input
-              w="100px"
-              type="number"
-              aria-label={`Currency rule ${i + 1} min`}
-              value={r.budgetMin}
-              onChange={(e) => setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMin: Number(e.target.value) } : x)))}
-            />
-            <Text>–</Text>
-            <Input
-              w="100px"
-              type="number"
-              aria-label={`Currency rule ${i + 1} max`}
-              value={r.budgetMax}
-              onChange={(e) => setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMax: Number(e.target.value) } : x)))}
-            />
-            <Text>→</Text>
-            <Input
-              w="100px"
-              type="number"
-              aria-label={`Currency rule ${i + 1} price`}
-              value={r.price}
-              onChange={(e) => setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, price: Number(e.target.value) } : x)))}
-            />
-            <Button size="xs" variant="outline" colorPalette="red" onClick={() => setCurrencyRules((prev) => prev.filter((_, j) => j !== i))}>
-              Remove
+              <LuPlus size={13} />
+              Add currency rule
             </Button>
+          </HStack>
+        </Card.Header>
+        <Card.Body p={5}>
+          <Stack gap={3}>
+            {currencyRules.length === 0 ? (
+              <EmptyState.Root py={3}>
+                <EmptyState.Content>
+                  <EmptyState.Indicator>
+                    <LuDollarSign />
+                  </EmptyState.Indicator>
+                  <EmptyState.Title fontSize="sm">No currency-specific rules</EmptyState.Title>
+                  <EmptyState.Description fontSize="xs">
+                    Add a currency rule to override USD conversions for EUR, GBP, AUD, or other currencies.
+                  </EmptyState.Description>
+                </EmptyState.Content>
+              </EmptyState.Root>
+            ) : (
+              <Table.ScrollArea borderWidth="1px" borderColor="border" rounded="md">
+                <Table.Root size="sm">
+                  <Table.Header bg="bg.subtle">
+                    <Table.Row>
+                      <Table.ColumnHeader w="115px">Type</Table.ColumnHeader>
+                      <Table.ColumnHeader w="110px">Currency</Table.ColumnHeader>
+                      <Table.ColumnHeader>Min Budget</Table.ColumnHeader>
+                      <Table.ColumnHeader>Max Budget</Table.ColumnHeader>
+                      <Table.ColumnHeader>Bid Price</Table.ColumnHeader>
+                      <Table.ColumnHeader w="56px" />
+                    </Table.Row>
+                  </Table.Header>
+                  <Table.Body>
+                    {currencyRules.map((r, i) => {
+                      const currencyOptions = TIER_CURRENCIES.includes(r.currencyCode as (typeof TIER_CURRENCIES)[number])
+                        ? [...TIER_CURRENCIES]
+                        : [r.currencyCode, ...TIER_CURRENCIES];
+                      return (
+                        <Table.Row key={i}>
+                          <Table.Cell>
+                            <AppNativeSelect
+                              aria-label={`Currency rule ${i + 1} type`}
+                              value={r.projectType}
+                              onChange={(e) =>
+                                setCurrencyRules((prev) =>
+                                  prev.map((x, j) => (j === i ? { ...x, projectType: e.target.value as "fixed" | "hourly" } : x)),
+                                )
+                              }
+                            >
+                              <option value="fixed">fixed</option>
+                              <option value="hourly">hourly</option>
+                            </AppNativeSelect>
+                          </Table.Cell>
+                          <Table.Cell>
+                            <AppNativeSelect
+                              aria-label={`Currency rule ${i + 1} code`}
+                              value={r.currencyCode}
+                              onChange={(e) =>
+                                setCurrencyRules((prev) =>
+                                  prev.map((x, j) => (j === i ? { ...x, currencyCode: e.target.value.toUpperCase() } : x)),
+                                )
+                              }
+                            >
+                              {currencyOptions.map((c) => (
+                                <option key={c} value={c}>
+                                  {c}
+                                </option>
+                              ))}
+                            </AppNativeSelect>
+                          </Table.Cell>
+                          <Table.Cell>
+                            <UnitNumberInput
+                              min={0}
+                              aria-label={`Currency rule ${i + 1} min`}
+                              value={r.budgetMin}
+                              onValueChange={(v) =>
+                                setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMin: v ?? 0 } : x)))
+                              }
+                            />
+                          </Table.Cell>
+                          <Table.Cell>
+                            <UnitNumberInput
+                              min={0}
+                              aria-label={`Currency rule ${i + 1} max`}
+                              value={r.budgetMax}
+                              onValueChange={(v) =>
+                                setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, budgetMax: v ?? 0 } : x)))
+                              }
+                            />
+                          </Table.Cell>
+                          <Table.Cell>
+                            <UnitNumberInput
+                              min={1}
+                              unit={r.currencyCode}
+                              aria-label={`Currency rule ${i + 1} price`}
+                              value={r.price}
+                              onValueChange={(v) =>
+                                setCurrencyRules((prev) => prev.map((x, j) => (j === i ? { ...x, price: v ?? 1 } : x)))
+                              }
+                            />
+                          </Table.Cell>
+                          <Table.Cell textAlign="right">
+                            <IconButton
+                              size="xs"
+                              variant="ghost"
+                              colorPalette="red"
+                              aria-label={`Remove currency rule ${i + 1}`}
+                              onClick={() => setCurrencyRules((prev) => prev.filter((_, j) => j !== i))}
+                            >
+                              <LuTrash2 size={14} />
+                            </IconButton>
+                          </Table.Cell>
+                        </Table.Row>
+                      );
+                    })}
+                  </Table.Body>
+                </Table.Root>
+              </Table.ScrollArea>
+            )}
           </Stack>
-        ))}
-        <HStack gap={2} mt={2}>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              setCurrencyRules((prev) => [
-                ...prev,
-                { projectType: "fixed", currencyCode: tierCurrency === "USD" ? "EUR" : tierCurrency, budgetMin: 250, budgetMax: 750, price: 450 },
-              ])
-            }
-          >
-            Add currency rule
-          </Button>
-          <Button colorPalette="teal" variant="outline" loading={busy} onClick={() => void saveCurrencyRules()}>
+        </Card.Body>
+        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+          <Button size="sm" variant="outline" colorPalette="brand" loading={busy} onClick={() => void saveCurrencyRules()}>
             Save currency rules
           </Button>
-        </HStack>
-      </Surface>
-    </>
+        </Card.Footer>
+      </Card.Root>
+    </Stack>
   );
 }

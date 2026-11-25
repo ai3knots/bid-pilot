@@ -1,18 +1,6 @@
-import { Button, HStack, Text } from "@chakra-ui/react";
-import { useEffect } from "react";
+import { Button, Dialog, Portal, Text } from "@chakra-ui/react";
 
-/** Lightweight confirm dialog (no Chakra Dialog dependency). Escape / backdrop cancel. */
-export function ConfirmDialog({
-  open,
-  title,
-  description,
-  confirmLabel = "Confirm",
-  cancelLabel = "Cancel",
-  tone = "danger",
-  loading,
-  onConfirm,
-  onCancel,
-}: {
+export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description?: string;
@@ -22,45 +10,67 @@ export function ConfirmDialog({
   loading?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
-}) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !loading) onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, loading, onCancel]);
+}
 
-  if (!open) return null;
-
+export function ConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
+  tone = "primary",
+  loading,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
   return (
-    <div className="bp-modal-backdrop" role="presentation" onClick={() => !loading && onCancel()}>
-      <div
-        className="bp-modal bp-modal--confirm"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="bp-confirm-title"
-        aria-describedby={description ? "bp-confirm-desc" : undefined}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <Text id="bp-confirm-title" fontWeight="700" mb={2}>
-          {title}
-        </Text>
-        {description && (
-          <Text id="bp-confirm-desc" fontSize="sm" color="fg.muted" mb={4}>
-            {description}
-          </Text>
-        )}
-        <HStack justify="flex-end" gap={2}>
-          <Button variant="outline" onClick={onCancel} disabled={loading}>
-            {cancelLabel}
-          </Button>
-          <Button colorPalette={tone === "danger" ? "red" : "teal"} loading={loading} onClick={onConfirm}>
-            {confirmLabel}
-          </Button>
-        </HStack>
-      </div>
-    </div>
+    <Dialog.Root
+      open={open}
+      role="alertdialog"
+      placement="center"
+      onOpenChange={(details) => {
+        if (!details.open && !loading) {
+          onCancel();
+        }
+      }}
+    >
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner>
+          <Dialog.Content maxW="440px" mx={4} overscrollBehavior="contain">
+            <Dialog.Header px={6} pt={5} pb={description ? 2 : 3}>
+              <Dialog.Title fontSize="md" fontWeight="semibold">
+                {title}
+              </Dialog.Title>
+            </Dialog.Header>
+            {description ? (
+              <Dialog.Body px={6} pt={0} pb={4}>
+                <Text fontSize="sm" color="fg.muted" lineHeight="1.55">
+                  {description}
+                </Text>
+              </Dialog.Body>
+            ) : null}
+            <Dialog.Footer px={6} pb={5} pt={2}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onCancel}
+                disabled={loading}
+              >
+                {cancelLabel}
+              </Button>
+              <Button
+                colorPalette={tone === "danger" ? "red" : "brand"}
+                size="sm"
+                onClick={onConfirm}
+                loading={loading}
+              >
+                {confirmLabel}
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
   );
 }

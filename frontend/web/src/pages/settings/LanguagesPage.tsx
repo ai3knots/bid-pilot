@@ -1,6 +1,7 @@
 import { Text } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { ToggleGrid } from "@/components/ui/toggle-grid";
 import { useCatalogs } from "@/hooks/useCatalogs";
 import { useFilters } from "@/hooks/useFilters";
@@ -15,8 +16,8 @@ export function LanguagesPage() {
     if (form) setExcluded(new Set(form.excludeLanguages.map((c) => c.toLowerCase())));
   }, [form]);
 
-  if (accountId == null) return <Text>Select an account.</Text>;
-  if (!form || !catalogs) return <Text>Loading…</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  if (!form || !catalogs) return <CardSkeleton count={1} />;
 
   const items = catalogs.languages.map((c) => ({
     id: c.code.toLowerCase(),
@@ -42,7 +43,12 @@ export function LanguagesPage() {
         void patch({ excludeLanguages: [...excluded] }).finally(() => setSaving(false));
       }}
     >
-      <ToggleGrid items={items} onChange={setOn} showSearch={false} />
+      <ToggleGrid
+        items={items}
+        onChange={setOn}
+        searchPlaceholder="Filter languages…"
+        showSearch
+      />
     </SettingsCard>
   );
 }

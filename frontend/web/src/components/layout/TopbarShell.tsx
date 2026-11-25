@@ -1,5 +1,23 @@
-import { Box, Button, Flex, HStack, Menu, Portal, Text } from "@chakra-ui/react";
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Card,
+  CloseButton,
+  Drawer,
+  Flex,
+  HStack,
+  IconButton,
+  Link as ChakraLink,
+  Menu,
+  Portal,
+  Separator,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuChevronDown, LuMenu, LuShieldAlert, LuVolume2, LuVolumeX } from "react-icons/lu";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError, newIdempotencyKey } from "@/api/client";
@@ -7,9 +25,10 @@ import type { KillSwitchOverview } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { CustomizeBidModal, type CustomizeTarget } from "@/components/projects/CustomizeBidModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { AppNativeSelect } from "@/components/ui/native-select";
 import { toaster } from "@/components/ui/toaster";
 import { EventsProvider, useLiveEvents, type NotificationItem } from "@/events/EventsContext";
-import { topNav } from "@/nav";
+import { settingsGroups, topNav } from "@/nav";
 
 interface AutobidSettings {
   enabled: boolean;
@@ -33,6 +52,7 @@ function TopbarInner() {
   const { soundEnabled, setSoundEnabled, notifications, dismissNotification } = useLiveEvents();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [killSwitch, setKillSwitch] = useState<KillSwitchOverview | null>(null);
   const [killBusy, setKillBusy] = useState(false);
   const [confirmKill, setConfirmKill] = useState<null | { active: boolean }>(null);
@@ -139,81 +159,147 @@ function TopbarInner() {
 
   return (
     <Flex direction="column" minH="100vh" bg="bg.canvas" color="fg">
-      <Box as="header" bg="bg.panel" borderBottomWidth="1px" borderColor="border" className="bp-topbar" position="sticky" top={0} zIndex={20}>
-        <HStack px={{ base: 3, md: 5 }} py={2.5} justify="space-between" gap={3} flexWrap="wrap">
-          <HStack gap={4} flexWrap="wrap">
-            <Link to="/" className="bp-brand">
-              BidPilot
-            </Link>
-            <HStack as="nav" aria-label="Primary" gap={1} flexWrap="wrap">
+      <Box
+        as="header"
+        bg="bg.panel"
+        borderBottomWidth="1px"
+        borderColor="border"
+        shadow="2xs"
+        position="sticky"
+        top={0}
+        zIndex={20}
+      >
+        <HStack px={{ base: 4, md: 6 }} py={3} justify="space-between" gap={3} maxW="1400px" mx="auto" w="full" flexWrap="wrap">
+          <HStack gap={{ base: 2.5, md: 5 }} minW="0">
+            <IconButton
+              display={{ base: "inline-flex", md: "none" }}
+              size="sm"
+              variant="ghost"
+              aria-label="Open navigation menu"
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <LuMenu size={18} />
+            </IconButton>
+
+            <ChakraLink asChild textDecoration="none" _hover={{ textDecoration: "none" }}>
+              <Link to="/">
+                <HStack gap={2}>
+                  <Box
+                    w={2.5}
+                    h={2.5}
+                    rounded="full"
+                    bg="brand.solid"
+                    flexShrink={0}
+                  />
+                  <Text fontSize="lg" fontWeight="bold" letterSpacing="-0.02em" color="fg">
+                    BidPilot
+                  </Text>
+                </HStack>
+              </Link>
+            </ChakraLink>
+
+            <HStack as="nav" aria-label="Primary" gap={1} display={{ base: "none", md: "flex" }}>
               {topNav.map((l) => (
-                <NavLink
-                  key={l.to}
-                  to={l.to}
-                  end={"end" in l ? l.end : false}
-                  className={({ isActive }) => (isActive ? "bp-top-link bp-top-link--active" : "bp-top-link")}
-                >
-                  {l.label}
-                </NavLink>
+                <ChakraLink key={l.to} asChild textDecoration="none" _hover={{ textDecoration: "none" }}>
+                  <NavLink to={l.to} end={"end" in l ? l.end : false}>
+                    {({ isActive }) => (
+                      <Box
+                        px={3}
+                        py={1.5}
+                        rounded="md"
+                        fontSize="sm"
+                        fontWeight={isActive ? "semibold" : "medium"}
+                        bg={isActive ? "brand.subtle" : "transparent"}
+                        color={isActive ? "brand.fg" : "fg.muted"}
+                        _hover={{
+                          bg: isActive ? "brand.subtle" : "bg.muted",
+                          color: isActive ? "brand.fg" : "fg",
+                        }}
+                        transition="background 0.12s ease, color 0.12s ease"
+                      >
+                        {l.label}
+                      </Box>
+                    )}
+                  </NavLink>
+                </ChakraLink>
               ))}
             </HStack>
           </HStack>
 
-          <HStack gap={2.5} flexWrap="wrap">
-            {setup && (
-              <Text fontSize="xs" fontWeight="600" color={setup.ready ? "green.700" : "orange.700"}>
+          <HStack gap={2.5} flexWrap="wrap" justify="flex-end" align="center">
+            {setup ? (
+              <Badge
+                display={{ base: "none", lg: "inline-flex" }}
+                size="md"
+                variant="subtle"
+                colorPalette={setup.ready ? "green" : "orange"}
+              >
                 Setup {setup.ready ? "ready" : "incomplete"}
-              </Text>
-            )}
-            <Text fontSize="xs" color="fg.muted" data-testid="autobid-chip">
+              </Badge>
+            ) : null}
+
+            <Badge
+              data-testid="autobid-chip"
+              size="md"
+              variant="subtle"
+              colorPalette={account?.autobidEnabled ? "brand" : "gray"}
+            >
               Autobid {account?.autobidEnabled ? "on" : "off"}
               {account?.executionMode ? ` · ${account.executionMode}` : ""}
-            </Text>
+            </Badge>
 
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               aria-label="Notification sound"
               title="Toggle new-project sound alert"
               onClick={() => setSoundEnabled(!soundEnabled)}
             >
-              Sound: {soundEnabled ? "On" : "Off"}
+              {soundEnabled ? <LuVolume2 size={15} /> : <LuVolumeX size={15} />}
+              <Text display={{ base: "none", sm: "inline" }}>
+                Sound: {soundEnabled ? "On" : "Off"}
+              </Text>
             </Button>
 
-            {isAdmin && (
+            {isAdmin ? (
               <Button
-                size="xs"
+                size="sm"
                 variant={globalHalted || accountHalted ? "solid" : "outline"}
                 colorPalette={globalHalted || accountHalted ? "red" : "gray"}
                 onClick={() => setConfirmKill({ active: !globalHalted })}
               >
+                <LuShieldAlert size={15} />
                 {globalHalted ? "Kill switch ON" : accountHalted ? "Account halted" : "Kill switch"}
               </Button>
-            )}
+            ) : null}
 
-            <select
+            <AppNativeSelect
               aria-label="Account switcher"
-              className="rounded-md border px-2 py-1.5 text-sm font-medium"
+              size="sm"
+              w={{ base: "135px", sm: "175px" }}
               value={accountId ?? ""}
               onChange={(e) => setAccountId(Number(e.target.value))}
             >
-              {accounts.length === 0 && <option value="">No accounts</option>}
+              {accounts.length === 0 ? <option value="">No accounts</option> : null}
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.label}
                 </option>
               ))}
-            </select>
+            </AppNativeSelect>
 
             <Menu.Root open={menuOpen} onOpenChange={(d) => setMenuOpen(d.open)}>
               <Menu.Trigger asChild>
                 <Button size="sm" variant="outline" colorPalette="gray" aria-label="Account menu">
-                  {user?.email ?? "Account"} ▾
+                  <Text maxW={{ base: "90px", sm: "160px" }} truncate>
+                    {user?.email ?? "Account"}
+                  </Text>
+                  <LuChevronDown size={14} />
                 </Button>
               </Menu.Trigger>
               <Portal>
                 <Menu.Positioner>
-                  <Menu.Content minW="260px">
+                  <Menu.Content minW="240px">
                     <Menu.Item value="autobid-on" onClick={() => void toggleAutobid(true)}>
                       Turn on Autobidding
                     </Menu.Item>
@@ -263,92 +349,215 @@ function TopbarInner() {
         </HStack>
       </Box>
 
-      {(tokenWarning || globalHalted || accountHalted) && (
-        <Box bg="red.50" borderBottomWidth="1px" borderColor="red.200" px={{ base: 3, md: 5 }} py={2}>
-          <HStack justify="space-between" maxW="1400px" mx="auto" flexWrap="wrap" gap={2}>
-            <Text fontSize="sm" color="red.800" fontWeight="600">
-              {globalHalted
-                ? `Global kill switch is active${killSwitch?.global.reason ? `: ${killSwitch.global.reason}` : ""}. Automatic bidding is paused.`
-                : accountHalted
-                  ? "Autobidding kill switch is active for this account."
-                  : tokenWarning}
-            </Text>
-            <Button asChild size="xs" variant="outline" colorPalette="red">
-              <Link to="/settings/account">Review Account & Security</Link>
-            </Button>
-          </HStack>
-        </Box>
-      )}
+      <Drawer.Root
+        open={mobileNavOpen}
+        placement="start"
+        onOpenChange={(d) => setMobileNavOpen(d.open)}
+      >
+        <Portal>
+          <Drawer.Backdrop />
+          <Drawer.Positioner>
+            <Drawer.Content maxW="300px" overscrollBehavior="contain">
+              <Drawer.Header borderBottomWidth="1px" borderColor="border.muted">
+                <Drawer.Title fontSize="md" fontWeight="bold">
+                  BidPilot Navigation
+                </Drawer.Title>
+                <Drawer.CloseTrigger asChild>
+                  <CloseButton size="sm" aria-label="Close navigation menu" />
+                </Drawer.CloseTrigger>
+              </Drawer.Header>
+              <Drawer.Body py={4}>
+                <Stack gap={4}>
+                  <Stack gap={1}>
+                    <Text fontSize="xs" fontWeight="semibold" textTransform="uppercase" letterSpacing="0.05em" color="fg.muted" px={3}>
+                      Workspace
+                    </Text>
+                    {topNav.map((l) => (
+                      <ChakraLink key={l.to} asChild textDecoration="none" _hover={{ textDecoration: "none" }}>
+                        <NavLink
+                          to={l.to}
+                          end={"end" in l ? l.end : false}
+                          onClick={() => setMobileNavOpen(false)}
+                        >
+                          {({ isActive }) => (
+                            <Box
+                              w="full"
+                              px={3}
+                              py={2}
+                              rounded="md"
+                              fontSize="sm"
+                              fontWeight={isActive ? "semibold" : "medium"}
+                              bg={isActive ? "brand.subtle" : "transparent"}
+                              color={isActive ? "brand.fg" : "fg"}
+                            >
+                              {l.label}
+                            </Box>
+                          )}
+                        </NavLink>
+                      </ChakraLink>
+                    ))}
+                  </Stack>
+                  <Separator />
+                  {settingsGroups.map((group, idx) => (
+                    <Stack key={group.title ?? `mobile-group-${idx}`} gap={1}>
+                      {group.title ? (
+                        <Text fontSize="xs" fontWeight="semibold" textTransform="uppercase" letterSpacing="0.05em" color="fg.muted" px={3}>
+                          {group.title}
+                        </Text>
+                      ) : null}
+                      {group.items.map((item) => (
+                        <ChakraLink key={item.to} asChild textDecoration="none" _hover={{ textDecoration: "none" }}>
+                          <NavLink
+                            to={item.to}
+                            onClick={() => setMobileNavOpen(false)}
+                          >
+                            {({ isActive }) => (
+                              <Box
+                                w="full"
+                                px={3}
+                                py={2}
+                                rounded="md"
+                                fontSize="sm"
+                                fontWeight={isActive ? "semibold" : "medium"}
+                                bg={isActive ? "brand.subtle" : "transparent"}
+                                color={isActive ? "brand.fg" : "fg.muted"}
+                              >
+                                {item.label}
+                              </Box>
+                            )}
+                          </NavLink>
+                        </ChakraLink>
+                      ))}
+                    </Stack>
+                  ))}
+                </Stack>
+              </Drawer.Body>
+            </Drawer.Content>
+          </Drawer.Positioner>
+        </Portal>
+      </Drawer.Root>
 
-      {notifications.length > 0 && (
-        <aside className="bp-notif-stack" aria-label="New project notifications">
-          {notifications.map((n) => (
-            <div key={n.key} className="bp-notif-card" data-testid="sse-project-notification">
-              <div className="bp-notif-card__head">
-                <div>
-                  <Text fontSize="xs" fontWeight="700" color="teal.700">
-                    New matching project · {n.project.type} · {formatBudget(n.project)}
-                  </Text>
-                  <div className="bp-notif-card__title">
-                    {n.project.link ? (
-                      <a href={n.project.link} target="_blank" rel="noreferrer">
-                        {n.project.title}
-                      </a>
-                    ) : (
-                      n.project.title
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Dismiss notification"
-                  onClick={() => dismissNotification(n.key)}
-                  style={{ border: 0, background: "transparent", cursor: "pointer", fontSize: "1.1rem", lineHeight: 1 }}
-                >
-                  ×
-                </button>
-              </div>
-              {n.project.description && <p className="bp-notif-card__desc">{n.project.description}</p>}
-              {n.project.skills.length > 0 && (
-                <Text fontSize="xs" color="fg.muted" mb={2}>
-                  {n.project.skills.slice(0, 5).map((s) => s.name).join(", ")}
-                </Text>
-              )}
-              <HStack gap={2}>
-                <Button
-                  size="xs"
-                  colorPalette="green"
-                  loading={busyNotifKey === n.key}
-                  onClick={() => void quickBidNotification(n)}
-                >
-                  Place Bid
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    setCustomize({
-                      accountId: n.accountId,
-                      target: {
-                        projectId: n.project.id,
-                        title: n.project.title,
-                        currency: n.project.currency,
-                        type: n.project.type,
-                        skills: n.project.skills,
-                      },
-                    });
-                    dismissNotification(n.key);
-                  }}
-                >
-                  Customize
+      {(tokenWarning || globalHalted || accountHalted) ? (
+        <Box px={{ base: 4, md: 6 }} pt={4} maxW="1400px" w="full" mx="auto">
+          <Alert.Root status="error" variant="subtle" rounded="md" borderWidth="1px" borderColor="red.200">
+            <Alert.Indicator />
+            <Alert.Content>
+              <HStack justify="space-between" flexWrap="wrap" gap={2} w="full">
+                <Alert.Description fontSize="sm" fontWeight="medium">
+                  {globalHalted
+                    ? `Global kill switch is active${killSwitch?.global.reason ? `: ${killSwitch.global.reason}` : ""}. Automatic bidding is paused.`
+                    : accountHalted
+                      ? "Autobidding kill switch is active for this account."
+                      : tokenWarning}
+                </Alert.Description>
+                <Button asChild size="xs" variant="outline" colorPalette="red">
+                  <Link to="/settings/account">Review Account & Security</Link>
                 </Button>
               </HStack>
-            </div>
-          ))}
-        </aside>
-      )}
+            </Alert.Content>
+          </Alert.Root>
+        </Box>
+      ) : null}
 
-      <Box as="main" flex="1" p={{ base: 3, md: 5 }} maxW="1400px" w="full" mx="auto">
+      {notifications.length > 0 ? (
+        <Box
+          as="aside"
+          aria-label="New project notifications"
+          position="fixed"
+          top="76px"
+          right={{ base: 4, md: 6 }}
+          zIndex={1500}
+          w={{ base: "calc(100vw - 32px)", sm: "370px" }}
+          maxW="370px"
+        >
+          <Stack gap={2.5}>
+            {notifications.map((n) => (
+              <Card.Root
+                key={n.key}
+                data-testid="sse-project-notification"
+                bg="bg.panel"
+                borderColor="brand.300"
+                borderWidth="1px"
+                shadow="md"
+                rounded="md"
+              >
+                <Card.Body p={4}>
+                  <Stack gap={2}>
+                    <HStack justify="space-between" align="start" gap={2}>
+                      <Stack gap={0.5} minW="0">
+                        <Text fontSize="xs" fontWeight="semibold" color="brand.fg">
+                          New matching project · {n.project.type} · {formatBudget(n.project)}
+                        </Text>
+                        <Text fontSize="sm" fontWeight="semibold" color="fg" lineClamp={2}>
+                          {n.project.link ? (
+                            <ChakraLink
+                              href={n.project.link}
+                              target="_blank"
+                              rel="noreferrer"
+                              color="fg"
+                              _hover={{ color: "brand.fg", textDecoration: "underline" }}
+                            >
+                              {n.project.title}
+                            </ChakraLink>
+                          ) : (
+                            n.project.title
+                          )}
+                        </Text>
+                      </Stack>
+                      <CloseButton
+                        size="xs"
+                        aria-label="Dismiss notification"
+                        onClick={() => dismissNotification(n.key)}
+                      />
+                    </HStack>
+                    {n.project.description ? (
+                      <Text fontSize="xs" color="fg.muted" lineClamp={2}>
+                        {n.project.description}
+                      </Text>
+                    ) : null}
+                    {n.project.skills.length > 0 ? (
+                      <Text fontSize="xs" color="fg.subtle" truncate>
+                        {n.project.skills.slice(0, 5).map((s) => s.name).join(", ")}
+                      </Text>
+                    ) : null}
+                    <HStack gap={2} pt={1}>
+                      <Button
+                        size="xs"
+                        colorPalette="brand"
+                        loading={busyNotifKey === n.key}
+                        onClick={() => void quickBidNotification(n)}
+                      >
+                        Place Bid
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setCustomize({
+                            accountId: n.accountId,
+                            target: {
+                              projectId: n.project.id,
+                              title: n.project.title,
+                              currency: n.project.currency,
+                              type: n.project.type,
+                              skills: n.project.skills,
+                            },
+                          });
+                          dismissNotification(n.key);
+                        }}
+                      >
+                        Customize
+                      </Button>
+                    </HStack>
+                  </Stack>
+                </Card.Body>
+              </Card.Root>
+            ))}
+          </Stack>
+        </Box>
+      ) : null}
+
+      <Box as="main" flex="1" px={{ base: 4, md: 6 }} py={{ base: 4, md: 6 }} maxW="1400px" w="full" mx="auto">
         <Outlet />
       </Box>
 

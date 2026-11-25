@@ -1,6 +1,7 @@
-import { Button, HStack, Text } from "@chakra-ui/react";
+import { Button, Stack, Text, Wrap } from "@chakra-ui/react";
 
 /** Basic template wildcards (no portfolio_links). AI templates can pass `ai` for the extra chip. */
+
 export const BASIC_WILDCARD_CHIPS = [
   { key: "project_title", label: "Project Title" },
   { key: "owner_full_name", label: "Owner Full Name" },
@@ -21,18 +22,26 @@ export function WildcardChips({
 }) {
   const chips = variant === "ai" ? AI_WILDCARD_CHIPS : BASIC_WILDCARD_CHIPS;
   return (
-    <div className="bp-wildcard-chips">
-      <Text fontSize="xs" color="fg.muted" mb={1}>
+    <Stack gap={1.5}>
+      <Text fontSize="xs" fontWeight="medium" color="fg.muted">
         Insert wildcard
       </Text>
-      <HStack flexWrap="wrap" gap={1}>
+      <Wrap gap={1.5}>
         {chips.map((c) => (
-          <Button key={c.key} size="xs" variant="outline" onClick={() => onInsert(`{{${c.key}}}`)}>
+          <Button
+            key={c.key}
+            type="button"
+            size="xs"
+            variant="outline"
+            colorPalette="brand"
+            fontFamily="mono"
+            onClick={() => onInsert(`{{${c.key}}}`)}
+          >
             {c.label}
           </Button>
         ))}
-      </HStack>
-    </div>
+      </Wrap>
+    </Stack>
   );
 }
 

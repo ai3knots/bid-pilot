@@ -1,7 +1,8 @@
-import { Text } from "@chakra-ui/react";
+import { Stack, Tabs, Text } from "@chakra-ui/react";
 import { useEffect, useMemo, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsNotice } from "@/components/settings/SettingsNotice";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { ToggleGrid } from "@/components/ui/toggle-grid";
 import { useCatalogs } from "@/hooks/useCatalogs";
 import { useFilters } from "@/hooks/useFilters";
@@ -35,8 +36,8 @@ export function CountriesPage() {
     return map;
   }, [catalogs, excluded]);
 
-  if (accountId == null) return <Text>Select an account.</Text>;
-  if (!form || !catalogs) return <Text>Loading…</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  if (!form || !catalogs) return <CardSkeleton count={1} />;
 
   const setOn = (id: string, on: boolean) => {
     setExcluded((prev) => {
@@ -55,25 +56,38 @@ export function CountriesPage() {
 
   return (
     <SettingsCard title="Excluded Countries" onSubmit={() => void submit()} submitting={saving || loading}>
-      <SettingsNotice>
-        You will not see any project for these countries, and these projects will always be ignored when auto bidding is
-        enabled.
-      </SettingsNotice>
-      <div className="bp-settings-tabs" role="tablist" aria-label="Country activity">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            className={`bp-settings-tab ${tab === t.id ? "bp-settings-tab--active" : ""}`}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <ToggleGrid items={byTier[tab]} onChange={setOn} showSearch={false} />
+      <Stack gap={4}>
+        <SettingsNotice>
+          You will not see any project for these countries, and these projects will always be ignored when auto bidding is
+          enabled.
+        </SettingsNotice>
+
+        <Tabs.Root
+          value={tab}
+          variant="line"
+          colorPalette="brand"
+          onValueChange={(d) => {
+            if (d.value === "most" || d.value === "moderate" || d.value === "least") {
+              setTab(d.value);
+            }
+          }}
+        >
+          <Tabs.List aria-label="Country activity" mb={3}>
+            {TABS.map((t) => (
+              <Tabs.Trigger key={t.id} value={t.id}>
+                {t.label} ({byTier[t.id].length})
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+        </Tabs.Root>
+
+        <ToggleGrid
+          items={byTier[tab]}
+          onChange={setOn}
+          searchPlaceholder="Filter countries…"
+          showSearch
+        />
+      </Stack>
     </SettingsCard>
   );
 }

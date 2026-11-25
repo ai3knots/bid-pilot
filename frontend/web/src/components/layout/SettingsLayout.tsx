@@ -4,9 +4,9 @@ import { SettingsRail } from "./SettingsRail";
 
 export function SettingsLayout() {
   return (
-    <Flex gap={4} align="start" flexWrap={{ base: "wrap", md: "nowrap" }}>
+    <Flex gap={5} align="start" w="full">
       <SettingsRail />
-      <Box flex="1" minW={0}>
+      <Box flex="1" minW="0">
         <Outlet />
       </Box>
     </Flex>

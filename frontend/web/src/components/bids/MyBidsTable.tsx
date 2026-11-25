@@ -1,5 +1,19 @@
-import { Badge, Box, Button, HStack, Text, VStack } from "@chakra-ui/react";
+import {
+  Badge,
+  Button,
+  CloseButton,
+  Dialog,
+  EmptyState,
+  HStack,
+  Link as ChakraLink,
+  Portal,
+  Stack,
+  Table,
+  Text,
+  VStack,
+} from "@chakra-ui/react";
 import { useMemo, useState } from "react";
+import { LuArrowDown, LuArrowUp, LuArrowUpDown, LuExternalLink, LuInbox } from "react-icons/lu";
 import type { BidRow } from "@/api/types";
 
 type SortKey = "time" | "title" | "amount";
@@ -54,12 +68,9 @@ function projectHref(b: BidRow): string {
   return b.link ?? (b.seoUrl ? `https://www.freelancer.com/projects/${b.seoUrl}` : `https://www.freelancer.com/projects/${b.freelancerProjectId}`);
 }
 
-function SortMark({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
-  return (
-    <span className={`bp-sort ${active ? "bp-sort--on" : ""}`} aria-hidden>
-      {active ? (dir === "asc" ? "▲" : "▼") : "⇅"}
-    </span>
-  );
+function SortIcon({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
+  if (!active) return <LuArrowUpDown size={13} />;
+  return dir === "asc" ? <LuArrowUp size={13} /> : <LuArrowDown size={13} />;
 }
 
 export function MyBidsTable({
@@ -97,154 +108,237 @@ export function MyBidsTable({
 
   if (rows.length === 0) {
     return (
-      <Box className="bp-bids-empty" py={10} textAlign="center">
-        <Text color="fg.muted">No bids yet for this range.</Text>
-      </Box>
+      <EmptyState.Root py={8}>
+        <EmptyState.Content>
+          <EmptyState.Indicator>
+            <LuInbox />
+          </EmptyState.Indicator>
+          <EmptyState.Title fontSize="md">No bids in this range</EmptyState.Title>
+          <EmptyState.Description fontSize="sm">
+            Adjust the date filter above or place bids from Search Projects.
+          </EmptyState.Description>
+        </EmptyState.Content>
+      </EmptyState.Root>
     );
   }
 
   return (
-    <Box className="bp-bids-wrap" overflowX="auto">
-      <table className="bp-bids-table">
-        <thead>
-          <tr>
-            <th>
-              <button type="button" className="bp-th-btn" onClick={() => toggleSort("time")}>
-                Time <SortMark active={sortKey === "time"} dir={sortDir} />
-              </button>
-            </th>
-            <th>
-              <button type="button" className="bp-th-btn" onClick={() => toggleSort("title")}>
-                Project Title <SortMark active={sortKey === "title"} dir={sortDir} />
-              </button>
-            </th>
-            <th>
-              <button type="button" className="bp-th-btn" onClick={() => toggleSort("amount")}>
-                Bid Amount <SortMark active={sortKey === "amount"} dir={sortDir} />
-              </button>
-            </th>
-            <th>
-              <span className="bp-th-label">
-                User Details <span className="bp-sort">⇅</span>
-              </span>
-            </th>
-            <th>
-              <span className="bp-th-label">
-                View Bid <span className="bp-sort">⇅</span>
-              </span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((b) => {
-            const isHourly = b.periodUnit === "hr_week" || (b.projectType ?? "").toLowerCase() === "hourly";
-            const bidAt = b.placedAt ?? b.createdAt;
-            const rating = b.client?.rating;
-            const reviews = b.client?.reviewCount;
-            const unrated = rating == null && (reviews == null || reviews === 0);
-            const cityCountry = [b.client?.city, b.client?.country].filter(Boolean).join(", ");
-            return (
-              <tr key={b.id} data-testid="bid-row">
-                <td className="bp-bids-time">
-                  <div>Bid: {formatWhen(bidAt)}</div>
-                  <div>Proj: {formatWhen(b.postedAt)}</div>
-                  <div>Diff: {formatDiff(b.secondsAfterPosting)}</div>
-                </td>
-                <td className="bp-bids-project">
-                  <HStack align="start" gap={2} mb={1} flexWrap="wrap">
-                    <Badge
-                      className={isHourly ? "bp-type-hourly" : "bp-type-fixed"}
-                      rounded="md"
-                      px={2}
-                      fontSize="xs"
-                      fontWeight="700"
-                      textTransform="capitalize"
-                    >
-                      {isHourly ? "Hourly" : "Fixed"}
-                    </Badge>
-                    <a className="bp-bids-title" href={projectHref(b)} target="_blank" rel="noreferrer">
-                      {b.title}
-                    </a>
-                  </HStack>
-                  {b.summary && <p className="bp-bids-summary">{b.summary}</p>}
-                  <p className="bp-bids-skills">
-                    <span className="bp-bids-skills-label">Skills:</span>{" "}
-                    {(b.skills ?? []).map((s) => s.name).join(", ") || "—"}
-                  </p>
-                </td>
-                <td className="bp-bids-amount">
-                  <div className="bp-bids-amount-main">
-                    Bid: {money(b.amount, b.currency)}{" "}
-                    <span className="bp-bids-amount-period">
-                      ({isHourly ? `in ${b.periodDays} hr/week` : `in ${b.periodDays} Days`})
-                    </span>
-                  </div>
-                  <div>
-                    Avg: {money(b.avgBidAtBid, b.currency)}
-                    {b.bidCountAtBid != null ? ` (${b.bidCountAtBid} bids)` : ""}
-                  </div>
-                  <div>Budget: {budgetRange(b)}</div>
-                </td>
-                <td className="bp-bids-user">
-                  <VStack align="start" gap={1}>
-                    <Text fontSize="lg" lineHeight="1" title={cityCountry || "Unknown"}>
-                      {flagEmoji(b.client?.country)}
-                    </Text>
-                    <Badge
-                      className={unrated || (reviews ?? 0) === 0 ? "bp-pill-bad" : "bp-pill-good"}
-                      rounded="md"
-                      fontSize="xs"
-                      fontWeight="700"
-                    >
-                      {reviews == null && rating == null ? "0 reviews" : `${reviews ?? 0} review${(reviews ?? 0) === 1 ? "" : "s"}`}
-                    </Badge>
-                    <Badge
-                      className={unrated || (rating ?? 0) <= 0 ? "bp-pill-bad" : "bp-pill-good"}
-                      rounded="md"
-                      fontSize="xs"
-                      fontWeight="700"
-                    >
-                      {rating == null ? "0.00 star" : `${rating.toFixed(2)} star`}
-                    </Badge>
-                  </VStack>
-                </td>
-                <td className="bp-bids-actions">
-                  <VStack align="start" gap={1}>
-                    <Button variant="plain" size="xs" className="bp-link-view" onClick={() => onViewBid(b.id)}>
-                      View bid
-                    </Button>
-                    {b.sealed ? (
-                      <span className="bp-link-sealed">Sealed Bid</span>
-                    ) : (
-                      <span className="bp-link-sealed bp-link-sealed--off">Open bid</span>
-                    )}
-                    <Text fontSize="xs" color="fg.muted">
-                      {b.status}
-                      {b.kind === "ai" ? " · AI" : ""}
-                    </Text>
-                  </VStack>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+    <>
+      <Table.ScrollArea borderWidth="1px" borderColor="border" rounded="md" bg="bg.panel" shadow="xs">
+        <Table.Root size="md" interactive>
+          <Table.Header bg="bg.subtle">
+            <Table.Row>
+              <Table.ColumnHeader minW="185px">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  px={1.5}
+                  fontWeight="semibold"
+                  color={sortKey === "time" ? "brand.fg" : "fg"}
+                  onClick={() => toggleSort("time")}
+                >
+                  Time <SortIcon active={sortKey === "time"} dir={sortDir} />
+                </Button>
+              </Table.ColumnHeader>
+              <Table.ColumnHeader minW="290px">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  px={1.5}
+                  fontWeight="semibold"
+                  color={sortKey === "title" ? "brand.fg" : "fg"}
+                  onClick={() => toggleSort("title")}
+                >
+                  Project Title <SortIcon active={sortKey === "title"} dir={sortDir} />
+                </Button>
+              </Table.ColumnHeader>
+              <Table.ColumnHeader minW="205px">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  px={1.5}
+                  fontWeight="semibold"
+                  color={sortKey === "amount" ? "brand.fg" : "fg"}
+                  onClick={() => toggleSort("amount")}
+                >
+                  Bid Amount <SortIcon active={sortKey === "amount"} dir={sortDir} />
+                </Button>
+              </Table.ColumnHeader>
+              <Table.ColumnHeader minW="135px" fontSize="sm" fontWeight="semibold">
+                User Details
+              </Table.ColumnHeader>
+              <Table.ColumnHeader minW="125px" fontSize="sm" fontWeight="semibold">
+                View Bid
+              </Table.ColumnHeader>
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
+            {sorted.map((b) => {
+              const isHourly = b.periodUnit === "hr_week" || (b.projectType ?? "").toLowerCase() === "hourly";
+              const bidAt = b.placedAt ?? b.createdAt;
+              const rating = b.client?.rating;
+              const reviews = b.client?.reviewCount;
+              const unrated = rating == null && (reviews == null || reviews === 0);
+              const cityCountry = [b.client?.city, b.client?.country].filter(Boolean).join(", ");
+              return (
+                <Table.Row key={b.id} data-testid="bid-row" _hover={{ bg: "bg.subtle" }}>
+                  <Table.Cell verticalAlign="top" className="tabular-nums">
+                    <Stack gap={1} fontSize="xs" color="fg.muted">
+                      <Text color="fg" fontWeight="medium">
+                        Bid: {formatWhen(bidAt)}
+                      </Text>
+                      <Text>Proj: {formatWhen(b.postedAt)}</Text>
+                      <Text>Diff: {formatDiff(b.secondsAfterPosting)}</Text>
+                    </Stack>
+                  </Table.Cell>
 
-      {detail && (
-        <Box mt={3} p={3} bg="bg.muted" rounded="md" role="dialog" aria-label="Bid detail" className="bp-bid-detail">
-          <HStack justify="space-between" mb={2}>
-            <Text fontWeight="700" fontSize="sm">
-              Proposal
-            </Text>
-            <Button size="xs" variant="ghost" onClick={() => onViewBid(detail.id)}>
-              Close
-            </Button>
-          </HStack>
-          <Text fontSize="sm" whiteSpace="pre-wrap">
-            {detail.text}
-          </Text>
-        </Box>
-      )}
-    </Box>
+                  <Table.Cell verticalAlign="top">
+                    <Stack gap={2}>
+                      <HStack align="center" gap={2} flexWrap="wrap">
+                        <Badge
+                          size="sm"
+                          variant="subtle"
+                          colorPalette={isHourly ? "orange" : "brand"}
+                        >
+                          {isHourly ? "Hourly" : "Fixed"}
+                        </Badge>
+                        <ChakraLink
+                          href={projectHref(b)}
+                          target="_blank"
+                          rel="noreferrer"
+                          fontSize="sm"
+                          fontWeight="semibold"
+                          color="fg"
+                          display="inline-flex"
+                          alignItems="center"
+                          gap={1.5}
+                          _hover={{ color: "brand.fg", textDecoration: "underline" }}
+                        >
+                          {b.title}
+                          <LuExternalLink size={13} aria-hidden="true" />
+                        </ChakraLink>
+                      </HStack>
+                      {b.summary ? (
+                        <Text fontSize="xs" color="fg.muted" lineClamp={2}>
+                          {b.summary}
+                        </Text>
+                      ) : null}
+                      <Text fontSize="xs" color="fg.muted">
+                        <Text as="span" fontWeight="medium" color="fg">
+                          Skills:{" "}
+                        </Text>
+                        {(b.skills ?? []).map((s) => s.name).join(", ") || "—"}
+                      </Text>
+                    </Stack>
+                  </Table.Cell>
+
+                  <Table.Cell verticalAlign="top" className="tabular-nums">
+                    <Stack gap={1} fontSize="xs" color="fg.muted">
+                      <Text fontSize="sm" fontWeight="semibold" color="fg">
+                        {money(b.amount, b.currency)}{" "}
+                        <Text as="span" fontSize="xs" fontWeight="normal" color="fg.muted">
+                          ({isHourly ? `${b.periodDays} hr/wk` : `${b.periodDays} Days`})
+                        </Text>
+                      </Text>
+                      <Text>
+                        Avg: {money(b.avgBidAtBid, b.currency)}
+                        {b.bidCountAtBid != null ? ` (${b.bidCountAtBid} bids)` : ""}
+                      </Text>
+                      <Text>Budget: {budgetRange(b)}</Text>
+                    </Stack>
+                  </Table.Cell>
+
+                  <Table.Cell verticalAlign="top">
+                    <VStack align="start" gap={1.5}>
+                      <Text fontSize="md" lineHeight="1" title={cityCountry || "Unknown"}>
+                        {flagEmoji(b.client?.country)}
+                      </Text>
+                      <Badge
+                        size="sm"
+                        variant="subtle"
+                        colorPalette={unrated || (reviews ?? 0) === 0 ? "red" : "green"}
+                      >
+                        {reviews == null && rating == null
+                          ? "0 reviews"
+                          : `${reviews ?? 0} review${(reviews ?? 0) === 1 ? "" : "s"}`}
+                      </Badge>
+                      <Badge
+                        size="sm"
+                        variant="subtle"
+                        colorPalette={unrated || (rating ?? 0) <= 0 ? "red" : "green"}
+                      >
+                        {rating == null ? "0.00 star" : `${rating.toFixed(2)} star`}
+                      </Badge>
+                    </VStack>
+                  </Table.Cell>
+
+                  <Table.Cell verticalAlign="top">
+                    <VStack align="start" gap={1.5}>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        colorPalette="brand"
+                        onClick={() => onViewBid(b.id)}
+                      >
+                        View bid
+                      </Button>
+                      <Badge
+                        size="sm"
+                        variant="subtle"
+                        colorPalette={b.sealed ? "purple" : "gray"}
+                      >
+                        {b.sealed ? "Sealed Bid" : "Open bid"}
+                      </Badge>
+                      <Text fontSize="xs" color="fg.muted">
+                        {b.status}
+                        {b.kind === "ai" ? " · AI" : ""}
+                      </Text>
+                    </VStack>
+                  </Table.Cell>
+                </Table.Row>
+              );
+            })}
+          </Table.Body>
+        </Table.Root>
+      </Table.ScrollArea>
+
+      <Dialog.Root
+        open={Boolean(detail)}
+        placement="center"
+        size="lg"
+        onOpenChange={(d) => {
+          if (!d.open && detail) onViewBid(detail.id);
+        }}
+      >
+        <Portal>
+          <Dialog.Backdrop />
+          <Dialog.Positioner>
+            <Dialog.Content aria-label="Bid detail" maxW="660px" mx={4} overscrollBehavior="contain">
+              <Dialog.Header borderBottomWidth="1px" borderColor="border.muted" px={6} py={4}>
+                <Dialog.Title fontSize="md" fontWeight="semibold">
+                  Bid detail
+                </Dialog.Title>
+                <Dialog.CloseTrigger asChild>
+                  <CloseButton size="sm" aria-label="Close" />
+                </Dialog.CloseTrigger>
+              </Dialog.Header>
+              <Dialog.Body px={6} py={5}>
+                <Text fontSize="sm" whiteSpace="pre-wrap" lineHeight="1.65" color="fg">
+                  {detail?.text}
+                </Text>
+              </Dialog.Body>
+              <Dialog.Footer borderTopWidth="1px" borderColor="border.muted" px={6} py={3.5}>
+                <Button size="sm" variant="outline" onClick={() => detail && onViewBid(detail.id)}>
+                  Close
+                </Button>
+              </Dialog.Footer>
+            </Dialog.Content>
+          </Dialog.Positioner>
+        </Portal>
+      </Dialog.Root>
+    </>
   );
 }

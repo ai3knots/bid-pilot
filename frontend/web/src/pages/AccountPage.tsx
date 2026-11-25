@@ -1,5 +1,18 @@
-import { Button, Heading, HStack, Input, Stack, Text } from "@chakra-ui/react";
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Card,
+  HStack,
+  Input,
+  Separator,
+  SimpleGrid,
+  Stack,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
+import { LuKeyRound, LuShieldAlert, LuShieldCheck, LuUserPlus } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { KillSwitchOverview } from "@/api/types";
@@ -8,7 +21,6 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { PasswordInput } from "@/components/ui/password-input";
-import { Surface } from "@/components/ui/surface";
 import { toaster } from "@/components/ui/toaster";
 
 export function AccountPage() {
@@ -199,252 +211,386 @@ export function AccountPage() {
   };
 
   return (
-    <Stack gap={6} maxW="lg">
-      <PageHeader title="Account & Security" description="Freelancer connection, password, and two-factor security." />
+    <Stack gap={5}>
+      <PageHeader
+        title="Account & Security"
+        description="Freelancer connection, password, and two-factor security."
+        actions={
+          <HStack gap={2} flexWrap="wrap">
+            <Badge size="sm" variant="subtle" colorPalette="brand">
+              {user?.email} ({user?.role})
+            </Badge>
+            <Badge size="sm" variant="subtle" colorPalette={user?.twoFactorEnabled ? "green" : "gray"}>
+              2FA {user?.twoFactorEnabled ? "on" : "off"}
+            </Badge>
+          </HStack>
+        }
+      />
 
-      <Text fontSize="sm">
-        Signed in as {user?.email} ({user?.role}) · 2FA {user?.twoFactorEnabled ? "on" : "off"}
-      </Text>
-
-      <Surface>
-        <Heading size="sm" mb={3}>
-          Freelancer accounts
-        </Heading>
-        {accounts.length === 0 ? (
-          <Text fontSize="sm" color="fg.muted" mb={3}>
-            No Freelancer accounts connected yet.
-          </Text>
-        ) : (
-          <Stack gap={2} mb={4}>
-            {accounts.map((a) => (
-              <HStack key={a.id} justify="space-between" flexWrap="wrap" gap={2}>
-                <Text fontSize="sm" fontWeight={a.id === accountId ? "700" : "500"}>
-                  {a.label} · {a.status}
-                  {a.freelancerUserId != null ? ` · FLN #${a.freelancerUserId}` : ""}
-                  {a.autobidEnabled ? " · autobid on" : ""}
-                  {a.token?.expired
-                    ? " · token expired"
-                    : a.token?.expiringSoon
-                      ? ` · token expiring soon${a.token.daysLeft != null ? ` (${a.token.daysLeft}d left)` : ""}`
-                      : a.token?.daysLeft != null
-                        ? ` · ${a.token.daysLeft}d token left`
-                        : ""}
+      <SimpleGrid columns={{ base: 1, xl: 2 }} gap={4} alignItems="start">
+        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+          <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              Freelancer accounts
+            </Card.Title>
+          </Card.Header>
+          <Card.Body p={5}>
+            <Stack gap={4}>
+              {accounts.length === 0 ? (
+                <Text fontSize="sm" color="fg.muted">
+                  No Freelancer accounts connected yet.
                 </Text>
-                <Button size="xs" variant="outline" onClick={() => setAccountId(a.id)} disabled={a.id === accountId}>
-                  {a.id === accountId ? "Selected" : "Select"}
-                </Button>
-              </HStack>
-            ))}
-          </Stack>
-        )}
-
-        {account && (
-          <Stack gap={3} mb={4}>
-            <HStack flexWrap="wrap" gap={2}>
-              <Button
-                size="sm"
-                variant="outline"
-                loading={busy}
-                onClick={() =>
-                  account.status === "active"
-                    ? setConfirm({
-                        kind: "pause",
-                        title: "Pause this account?",
-                        description: "Matching and autobidding stop until you activate it again.",
-                      })
-                    : void patchAccount({ status: "active" })
-                }
-              >
-                {account.status === "active" ? "Pause account" : "Activate account"}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                loading={busy}
-                onClick={() => void patchAccount({ executionMode: account.executionMode === "auto" ? "assisted" : "auto" })}
-              >
-                Mode: {account.executionMode === "auto" ? "auto → assisted" : "assisted → auto"}
-              </Button>
-            </HStack>
-            <HStack gap={2} align="flex-end">
-              <Field label="Rename selected account">
-                <Input
-                  value={labelEdit}
-                  onChange={(e) => setLabelEdit(e.target.value)}
-                  placeholder={account.label}
-                  aria-label="Account label"
-                />
-              </Field>
-              <Button size="sm" variant="outline" loading={busy} onClick={() => void saveLabel()}>
-                Save label
-              </Button>
-            </HStack>
-          </Stack>
-        )}
-
-        <Stack gap={3}>
-          <Field label="Account label (optional)">
-            <Input value={connectLabel} onChange={(e) => setConnectLabel(e.target.value)} placeholder="Main profile" aria-label="Connect account label" />
-          </Field>
-          <Field label="Freelancer personal token">
-            <PasswordInput value={connectToken} onChange={(e) => setConnectToken(e.target.value)} aria-label="Freelancer connect token" />
-          </Field>
-          <Button colorPalette="teal" loading={busy} onClick={() => void connect()}>
-            Connect Freelancer account
-          </Button>
-        </Stack>
-
-        {accountId != null && (
-          <Stack gap={3} mt={6} pt={4} borderTopWidth="1px" borderColor="border">
-            <Text fontSize="sm" fontWeight="600">
-              Replace token for selected account
-            </Text>
-            <Field label="New Freelancer token">
-              <PasswordInput value={replaceToken} onChange={(e) => setReplaceToken(e.target.value)} aria-label="Freelancer replace token" />
-            </Field>
-            <Button
-              variant="outline"
-              loading={busy}
-              onClick={() =>
-                setConfirm({
-                  kind: "replace",
-                  title: "Replace Freelancer token?",
-                  description: "The current token will be revoked for this account. Keep the new token ready.",
-                })
-              }
-            >
-              Replace token
-            </Button>
-          </Stack>
-        )}
-      </Surface>
-
-      {user?.role === "admin" && killOverview && (
-        <Surface>
-          <Heading size="sm" mb={2}>
-            Admin kill switch
-          </Heading>
-          <Text fontSize="sm" color="fg.muted" mb={3}>
-            Emergency brake for automatic bidding. Manual bids remain allowed.
-          </Text>
-          <Stack gap={3}>
-            <Field label="Reason">
-              <Input value={killReason} onChange={(e) => setKillReason(e.target.value)} aria-label="Kill switch reason" />
-            </Field>
-            <HStack flexWrap="wrap" gap={2}>
-              <Button
-                size="sm"
-                colorPalette={killOverview.global.active ? "teal" : "red"}
-                variant={killOverview.global.active ? "outline" : "solid"}
-                loading={busy}
-                onClick={() => void setKill(!killOverview.global.active)}
-              >
-                {killOverview.global.active ? "Clear global kill switch" : "Activate global kill switch"}
-              </Button>
-              {accountId != null && (
-                <Button
-                  size="sm"
-                  colorPalette="orange"
-                  variant="outline"
-                  loading={busy}
-                  onClick={() => {
-                    const active = killOverview.accounts.some((a) => a.accountId === accountId && a.active);
-                    void setKill(!active, accountId);
-                  }}
-                >
-                  {killOverview.accounts.some((a) => a.accountId === accountId && a.active)
-                    ? "Clear selected account kill switch"
-                    : "Halt selected account"}
-                </Button>
+              ) : (
+                <Stack gap={2}>
+                  {accounts.map((a) => {
+                    const selected = a.id === accountId;
+                    return (
+                      <HStack
+                        key={a.id}
+                        justify="space-between"
+                        flexWrap="wrap"
+                        gap={2}
+                        px={3}
+                        py={2.5}
+                        rounded="md"
+                        borderWidth="1px"
+                        borderColor={selected ? "brand.300" : "border.muted"}
+                        bg={selected ? "brand.subtle" : "bg.panel"}
+                      >
+                        <Stack gap={1} minW="0" flex="1">
+                          <HStack gap={2} flexWrap="wrap">
+                            <Text fontSize="sm" fontWeight="semibold" color="fg">
+                              {a.label}
+                            </Text>
+                            <Badge size="xs" variant="subtle" colorPalette={a.status === "active" ? "green" : "orange"}>
+                              {a.status}
+                            </Badge>
+                            {a.freelancerUserId != null ? (
+                              <Badge size="xs" variant="outline" className="tabular-nums">
+                                FLN #{a.freelancerUserId}
+                              </Badge>
+                            ) : null}
+                            {a.autobidEnabled ? (
+                              <Badge size="xs" variant="solid" colorPalette="brand">
+                                autobid on
+                              </Badge>
+                            ) : null}
+                          </HStack>
+                          <Text fontSize="xs" color="fg.muted">
+                            {a.token?.expired
+                              ? "Token expired"
+                              : a.token?.expiringSoon
+                                ? `Token expiring soon${a.token.daysLeft != null ? ` (${a.token.daysLeft}d left)` : ""}`
+                                : a.token?.daysLeft != null
+                                  ? `${a.token.daysLeft}d token left`
+                                  : "Token active"}
+                          </Text>
+                        </Stack>
+                        <Button
+                          size="xs"
+                          variant={selected ? "solid" : "outline"}
+                          colorPalette="brand"
+                          onClick={() => setAccountId(a.id)}
+                          disabled={selected}
+                        >
+                          {selected ? "Selected" : "Select"}
+                        </Button>
+                      </HStack>
+                    );
+                  })}
+                </Stack>
               )}
-            </HStack>
-          </Stack>
-        </Surface>
-      )}
 
-      <Surface>
-        <Heading size="sm" mb={3}>
-          Change password
-        </Heading>
-        <Stack gap={3}>
-          <Field label="Current password">
-            <PasswordInput value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} />
-          </Field>
-          <Field label="New password">
-            <PasswordInput value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-          </Field>
-          <Button colorPalette="teal" loading={pwdBusy} onClick={() => void changePassword()}>
-            Update password
-          </Button>
-        </Stack>
-      </Surface>
+              {account ? (
+                <Stack gap={3} pt={2} borderTopWidth="1px" borderColor="border.muted">
+                  <HStack flexWrap="wrap" gap={2}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={busy}
+                      onClick={() =>
+                        account.status === "active"
+                          ? setConfirm({
+                              kind: "pause",
+                              title: "Pause this account?",
+                              description: "Matching and autobidding stop until you activate it again.",
+                            })
+                          : void patchAccount({ status: "active" })
+                      }
+                    >
+                      {account.status === "active" ? "Pause account" : "Activate account"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={busy}
+                      onClick={() =>
+                        void patchAccount({ executionMode: account.executionMode === "auto" ? "assisted" : "auto" })
+                      }
+                    >
+                      Mode: {account.executionMode === "auto" ? "auto → assisted" : "assisted → auto"}
+                    </Button>
+                  </HStack>
+                  <HStack gap={2} align="flex-end">
+                    <Field label="Rename selected account" flex="1">
+                      <Input
+                        size="sm"
+                        value={labelEdit}
+                        onChange={(e) => setLabelEdit(e.target.value)}
+                        placeholder={account.label}
+                        aria-label="Account label"
+                        bg="bg.panel"
+                      />
+                    </Field>
+                    <Button size="sm" variant="outline" loading={busy} onClick={() => void saveLabel()}>
+                      Save label
+                    </Button>
+                  </HStack>
+                </Stack>
+              ) : null}
 
-      <Surface>
-        <Heading size="sm" mb={3}>
-          Two-factor authentication
-        </Heading>
-        {!user?.twoFactorEnabled ? (
-          <Stack gap={3}>
-            <Button variant="outline" loading={tfaBusy} onClick={() => void begin2fa()}>
-              Set up 2FA
-            </Button>
-            {setup && (
-              <>
-                <Text fontSize="sm">
-                  Secret: <code>{setup.secret}</code>
-                </Text>
-                <Text fontSize="xs" wordBreak="break-all" color="fg.muted">
-                  {setup.otpauthUrl}
-                </Text>
-                <Text fontSize="sm" fontWeight="600">
-                  Recovery codes (store offline)
-                </Text>
-                <Text fontSize="xs" fontFamily="mono" whiteSpace="pre-wrap">
-                  {setup.recoveryCodes.join("\n")}
-                </Text>
-                <Field label="Code from authenticator">
-                  <Input value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" />
+              <Separator />
+
+              <Stack gap={3}>
+                <Field label="Account label (optional)">
+                  <Input
+                    size="sm"
+                    value={connectLabel}
+                    onChange={(e) => setConnectLabel(e.target.value)}
+                    placeholder="Main profile"
+                    aria-label="Connect account label"
+                    bg="bg.panel"
+                  />
                 </Field>
-                <Button colorPalette="teal" loading={tfaBusy} onClick={() => void enable2fa()}>
-                  Enable 2FA
+                <Field label="Freelancer personal token">
+                  <PasswordInput
+                    size="sm"
+                    value={connectToken}
+                    onChange={(e) => setConnectToken(e.target.value)}
+                    aria-label="Freelancer connect token"
+                    bg="bg.panel"
+                  />
+                </Field>
+                <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void connect()} w="fit-content">
+                  <LuUserPlus size={14} />
+                  Connect Freelancer account
                 </Button>
-              </>
-            )}
-          </Stack>
-        ) : (
-          <Stack gap={3}>
-            <Text fontSize="sm" color="fg.muted">
-              Two-factor is enabled for this login.
-            </Text>
-            <Field label="Password">
-              <PasswordInput value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} />
-            </Field>
-            <Field label="Authenticator code">
-              <Input value={disableCode} onChange={(e) => setDisableCode(e.target.value)} autoComplete="one-time-code" />
-            </Field>
-            <Button
-              colorPalette="red"
-              variant="outline"
-              loading={tfaBusy}
-              onClick={() =>
-                setConfirm({
-                  kind: "disable2fa",
-                  title: "Disable two-factor authentication?",
-                  description: "Your account will only require email and password until you enable 2FA again.",
-                })
-              }
-            >
-              Disable 2FA
-            </Button>
-          </Stack>
-        )}
-      </Surface>
+              </Stack>
+
+              {accountId != null ? (
+                <>
+                  <Separator />
+                  <Stack gap={3}>
+                    <Text fontSize="sm" fontWeight="semibold">
+                      Replace token for selected account
+                    </Text>
+                    <Field label="New Freelancer token">
+                      <PasswordInput
+                        size="sm"
+                        value={replaceToken}
+                        onChange={(e) => setReplaceToken(e.target.value)}
+                        aria-label="Freelancer replace token"
+                        bg="bg.panel"
+                      />
+                    </Field>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={busy}
+                      w="fit-content"
+                      onClick={() =>
+                        setConfirm({
+                          kind: "replace",
+                          title: "Replace Freelancer token?",
+                          description: "The current token will be revoked for this account. Keep the new token ready.",
+                        })
+                      }
+                    >
+                      Replace token
+                    </Button>
+                  </Stack>
+                </>
+              ) : null}
+            </Stack>
+          </Card.Body>
+        </Card.Root>
+
+        <Stack gap={4}>
+          {user?.role === "admin" && killOverview ? (
+            <Card.Root variant="outline" bg="bg.panel" borderColor={killOverview.global.active ? "red.300" : "border"} shadow="xs">
+              <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+                <HStack gap={2}>
+                  <LuShieldAlert size={16} />
+                  <Card.Title fontSize="sm" fontWeight="semibold">
+                    Admin kill switch
+                  </Card.Title>
+                </HStack>
+              </Card.Header>
+              <Card.Body p={5}>
+                <Stack gap={3}>
+                  <Text fontSize="sm" color="fg.muted">
+                    Emergency brake for automatic bidding. Manual bids remain allowed.
+                  </Text>
+                  <Field label="Reason">
+                    <Input
+                      size="sm"
+                      value={killReason}
+                      onChange={(e) => setKillReason(e.target.value)}
+                      aria-label="Kill switch reason"
+                      bg="bg.panel"
+                    />
+                  </Field>
+                  <HStack flexWrap="wrap" gap={2}>
+                    <Button
+                      size="sm"
+                      colorPalette={killOverview.global.active ? "brand" : "red"}
+                      variant={killOverview.global.active ? "outline" : "solid"}
+                      loading={busy}
+                      onClick={() => void setKill(!killOverview.global.active)}
+                    >
+                      {killOverview.global.active ? "Clear global kill switch" : "Activate global kill switch"}
+                    </Button>
+                    {accountId != null ? (
+                      <Button
+                        size="sm"
+                        colorPalette="orange"
+                        variant="outline"
+                        loading={busy}
+                        onClick={() => {
+                          const active = killOverview.accounts.some((a) => a.accountId === accountId && a.active);
+                          void setKill(!active, accountId);
+                        }}
+                      >
+                        {killOverview.accounts.some((a) => a.accountId === accountId && a.active)
+                          ? "Clear selected account kill switch"
+                          : "Halt selected account"}
+                      </Button>
+                    ) : null}
+                  </HStack>
+                </Stack>
+              </Card.Body>
+            </Card.Root>
+          ) : null}
+
+          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+            <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+              <HStack gap={2}>
+                <LuKeyRound size={15} />
+                <Card.Title fontSize="sm" fontWeight="semibold">
+                  Change password
+                </Card.Title>
+              </HStack>
+            </Card.Header>
+            <Card.Body p={5}>
+              <Stack gap={3}>
+                <Field label="Current password">
+                  <PasswordInput size="sm" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} bg="bg.panel" />
+                </Field>
+                <Field label="New password">
+                  <PasswordInput size="sm" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} bg="bg.panel" />
+                </Field>
+                <Button size="sm" colorPalette="brand" loading={pwdBusy} onClick={() => void changePassword()} w="fit-content">
+                  Update password
+                </Button>
+              </Stack>
+            </Card.Body>
+          </Card.Root>
+
+          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+            <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+              <HStack gap={2}>
+                <LuShieldCheck size={15} />
+                <Card.Title fontSize="sm" fontWeight="semibold">
+                  Two-factor authentication
+                </Card.Title>
+              </HStack>
+            </Card.Header>
+            <Card.Body p={5}>
+              {!user?.twoFactorEnabled ? (
+                <Stack gap={3}>
+                  <Button size="sm" variant="outline" loading={tfaBusy} onClick={() => void begin2fa()} w="fit-content">
+                    Set up 2FA
+                  </Button>
+                  {setup ? (
+                    <Stack gap={3}>
+                      <Alert.Root status="info" variant="subtle" rounded="md">
+                        <Alert.Indicator />
+                        <Alert.Description fontSize="xs">
+                          Secret: <code>{setup.secret}</code>
+                        </Alert.Description>
+                      </Alert.Root>
+                      <Text fontSize="xs" wordBreak="break-all" color="fg.muted">
+                        {setup.otpauthUrl}
+                      </Text>
+                      <Box p={3} rounded="md" bg="bg.subtle" borderWidth="1px" borderColor="border.muted">
+                        <Text fontSize="xs" fontWeight="semibold" mb={1}>
+                          Recovery codes (store offline)
+                        </Text>
+                        <Text fontSize="xs" fontFamily="mono" whiteSpace="pre-wrap">
+                          {setup.recoveryCodes.join("\n")}
+                        </Text>
+                      </Box>
+                      <Field label="Code from authenticator">
+                        <Input
+                          size="sm"
+                          value={code}
+                          onChange={(e) => setCode(e.target.value)}
+                          autoComplete="one-time-code"
+                          bg="bg.panel"
+                        />
+                      </Field>
+                      <Button size="sm" colorPalette="brand" loading={tfaBusy} onClick={() => void enable2fa()} w="fit-content">
+                        Enable 2FA
+                      </Button>
+                    </Stack>
+                  ) : null}
+                </Stack>
+              ) : (
+                <Stack gap={3}>
+                  <Text fontSize="sm" color="fg.muted">
+                    Two-factor is enabled for this login.
+                  </Text>
+                  <Field label="Password">
+                    <PasswordInput size="sm" value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} bg="bg.panel" />
+                  </Field>
+                  <Field label="Authenticator code">
+                    <Input
+                      size="sm"
+                      value={disableCode}
+                      onChange={(e) => setDisableCode(e.target.value)}
+                      autoComplete="one-time-code"
+                      bg="bg.panel"
+                    />
+                  </Field>
+                  <Button
+                    size="sm"
+                    colorPalette="red"
+                    variant="outline"
+                    loading={tfaBusy}
+                    w="fit-content"
+                    onClick={() =>
+                      setConfirm({
+                        kind: "disable2fa",
+                        title: "Disable two-factor authentication?",
+                        description: "Your account will only require email and password until you enable 2FA again.",
+                      })
+                    }
+                  >
+                    Disable 2FA
+                  </Button>
+                </Stack>
+              )}
+            </Card.Body>
+          </Card.Root>
+        </Stack>
+      </SimpleGrid>
 
       <ConfirmDialog
         open={confirm != null}
         title={confirm?.title ?? ""}
         description={confirm?.description}
         confirmLabel={confirm?.kind === "pause" ? "Pause" : confirm?.kind === "replace" ? "Replace" : "Disable"}
+        tone={confirm?.kind === "disable2fa" ? "danger" : "primary"}
         loading={busy || tfaBusy}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {

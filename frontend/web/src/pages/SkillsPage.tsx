@@ -1,12 +1,31 @@
-import { Button, HStack, Input, Text } from "@chakra-ui/react";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  HStack,
+  IconButton,
+  Input,
+  InputGroup,
+  SegmentGroup,
+  SimpleGrid,
+  Stack,
+  Tag,
+  Text,
+} from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { LuChevronDown, LuChevronUp, LuPlus, LuRefreshCw, LuSearch, LuSparkles } from "react-icons/lu";
 import { Link } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill } from "@/api/types";
+import { PageHeader } from "@/components/layout/PageHeader";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { UnitNumberInput } from "@/components/ui/number-input";
+import { Switch } from "@/components/ui/switch";
 import { toaster } from "@/components/ui/toaster";
 
 interface CatalogSkill {
@@ -18,6 +37,7 @@ interface CatalogSkill {
 export function SkillsPage() {
   const { accountId, account, reload: reloadAccount } = useAccount();
   const [skills, setSkills] = useState<AccountSkill[]>([]);
+  const [loading, setLoading] = useState(false);
   const [q, setQ] = useState("");
   const [catalog, setCatalog] = useState<CatalogSkill[]>([]);
   const [showExcluded, setShowExcluded] = useState(true);
@@ -26,13 +46,19 @@ export function SkillsPage() {
   const [minValue, setMinValue] = useState(1);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [searchingCatalog, setSearchingCatalog] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmBulk, setConfirmBulk] = useState<null | boolean>(null);
 
   const load = useCallback(async () => {
     if (accountId == null) return;
-    const { data } = await api<AccountSkill[]>(`/accounts/${accountId}/skills`);
-    setSkills(data);
+    setLoading(true);
+    try {
+      const { data } = await api<AccountSkill[]>(`/accounts/${accountId}/skills`);
+      setSkills(data);
+    } finally {
+      setLoading(false);
+    }
   }, [accountId]);
 
   useEffect(() => {
@@ -167,11 +193,14 @@ export function SkillsPage() {
       toaster.create({ title: "Type at least 2 characters", type: "warning" });
       return;
     }
+    setSearchingCatalog(true);
     try {
       const { data } = await api<CatalogSkill[]>(`/accounts/${accountId}/skills/catalog?q=${encodeURIComponent(q)}`);
       setCatalog(data);
     } catch (e) {
       toaster.create({ title: e instanceof ApiError ? e.message : "Catalog search failed", type: "error" });
+    } finally {
+      setSearchingCatalog(false);
     }
   };
 
@@ -192,7 +221,12 @@ export function SkillsPage() {
     try {
       await api(`/accounts/${accountId}`, { method: "PATCH", json: { showExcludedSkillsInSearch: checked } });
       await reloadAccount();
-      toaster.create({ title: checked ? "Excluded-skill projects shown in Search Projects (red)" : "Excluded-skill projects hidden from Search Projects", type: "success" });
+      toaster.create({
+        title: checked
+          ? "Excluded-skill projects shown in Search Projects (red)"
+          : "Excluded-skill projects hidden from Search Projects",
+        type: "success",
+      });
     } catch (e) {
       toaster.create({ title: e instanceof ApiError ? e.message : "Could not update preference", type: "error" });
     } finally {
@@ -200,18 +234,25 @@ export function SkillsPage() {
     }
   };
 
-  if (accountId == null) return <Text>Select an account.</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
   return (
-    <div className="bp-skills-page">
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginBottom: "0.75rem" }}>
-        <Button asChild size="sm" variant="outline">
-          <Link to="/settings/skill-sets">Skill Sets</Link>
-        </Button>
-        <Button size="sm" colorPalette="blue" loading={syncing} onClick={() => void sync()}>
-          Sync Skills
-        </Button>
-      </div>
+    <Stack gap={4}>
+      <PageHeader
+        title="Skills"
+        description="Manage included skills, matching priority, and excluded skills."
+        actions={
+          <HStack gap={2} flexWrap="wrap">
+            <Button asChild size="sm" variant="outline">
+              <Link to="/settings/skill-sets">Skill Sets</Link>
+            </Button>
+            <Button size="sm" colorPalette="brand" loading={syncing} onClick={() => void sync()}>
+              <LuRefreshCw size={14} />
+              Sync Skills
+            </Button>
+          </HStack>
+        }
+      />
 
       <SettingsCard
         title="Included Skills"
@@ -219,141 +260,241 @@ export function SkillsPage() {
         submitting={saving}
         onSubmit={() => void saveIncluded()}
         footerLeft={
-          <HStack>
-            <Button size="sm" colorPalette="green" loading={bulkBusy} onClick={() => setConfirmBulk(true)}>
+          <HStack gap={2} flexWrap="wrap">
+            <Button size="xs" variant="subtle" colorPalette="green" loading={bulkBusy} onClick={() => setConfirmBulk(true)}>
               Enable all
             </Button>
-            <Button size="sm" colorPalette="red" loading={bulkBusy} onClick={() => setConfirmBulk(false)}>
+            <Button size="xs" variant="subtle" colorPalette="red" loading={bulkBusy} onClick={() => setConfirmBulk(false)}>
               Disable all
             </Button>
-            <Button size="sm" variant="outline" onClick={() => void resetPriority()}>
+            <Button size="xs" variant="outline" onClick={() => void resetPriority()}>
               Reset priority
             </Button>
           </HStack>
         }
       >
-        <SettingsNotice>
-          Select skills BidPilot should match. Sync refreshes from Freelancer. Enabled: {included.filter((s) => s.enabled).length} /{" "}
-          {included.length || 0}. Use ▲/▼ to set bid priority order.
-        </SettingsNotice>
+        <Stack gap={4}>
+          <SettingsNotice>
+            Select skills BidPilot should match. Sync refreshes from Freelancer. Enabled:{" "}
+            {included.filter((s) => s.enabled).length} / {included.length || 0}. Use priority arrows to control tie-break order.
+          </SettingsNotice>
 
-        <div className="bp-settings-form-grid bp-settings-form-grid--2" style={{ marginBottom: "1rem" }}>
-          <div className="bp-settings-field">
-            <label htmlFor="min-skills-type">Minimum matching skills</label>
-            <select id="min-skills-type" aria-label="Minimum skills type" value={minType} onChange={(e) => setMinType(e.target.value as "N" | "P")}>
-              <option value="N">Quantity</option>
-              <option value="P">Percentage</option>
-            </select>
-          </div>
-          <div className="bp-settings-field">
-            <label htmlFor="min-skills-value">{minType === "N" ? "Minimum count" : "Minimum percent"}</label>
-            <input
-              id="min-skills-value"
-              aria-label="Minimum skills value"
-              type="number"
-              min={minType === "N" ? 1 : 0}
-              max={minType === "P" ? 100 : 50}
-              value={minValue}
-              onChange={(e) => setMinValue(Number(e.target.value))}
-            />
-          </div>
-        </div>
+          <SimpleGrid columns={{ base: 1, sm: 2 }} gap={4} maxW="540px">
+            <Field label="Minimum matching mode">
+              <SegmentGroup.Root
+                size="sm"
+                value={minType}
+                onValueChange={(d) => {
+                  if (d.value === "N" || d.value === "P") setMinType(d.value);
+                }}
+                w="fit-content"
+              >
+                <SegmentGroup.Indicator />
+                <SegmentGroup.Item value="N">
+                  <SegmentGroup.ItemText>Quantity</SegmentGroup.ItemText>
+                  <SegmentGroup.ItemHiddenInput aria-label="Minimum skills type Quantity" />
+                </SegmentGroup.Item>
+                <SegmentGroup.Item value="P">
+                  <SegmentGroup.ItemText>Percentage</SegmentGroup.ItemText>
+                  <SegmentGroup.ItemHiddenInput aria-label="Minimum skills type Percentage" />
+                </SegmentGroup.Item>
+              </SegmentGroup.Root>
+            </Field>
 
-        {prioritized.length === 0 ? (
-          <Text color="fg.muted">No included skills yet — sync from Freelancer.</Text>
-        ) : (
-          <div className="bp-skill-grid">
-            {prioritized.map((s, i) => (
-              <div key={s.skillId} className="bp-skill-item" data-testid="skill-row">
-                <button
-                  type="button"
-                  className={`bp-skill-plus ${s.enabled ? "" : "bp-skill-plus--off"}`}
-                  aria-label={`${s.enabled ? "Disable" : "Enable"} ${s.name}`}
-                  onClick={() => void setEnabled(s.skillId, !s.enabled)}
+            <Field label={minType === "N" ? "Minimum count" : "Minimum percent"}>
+              <UnitNumberInput
+                id="min-skills-value"
+                aria-label="Minimum skills value"
+                min={minType === "N" ? 1 : 0}
+                max={minType === "P" ? 100 : 50}
+                value={minValue}
+                unit={minType === "P" ? "%" : "skills"}
+                onValueChange={(v) => setMinValue(v ?? (minType === "N" ? 1 : 0))}
+              />
+            </Field>
+          </SimpleGrid>
+
+          {loading && prioritized.length === 0 ? (
+            <CardSkeleton count={2} />
+          ) : prioritized.length === 0 ? (
+            <EmptyState.Root py={4}>
+              <EmptyState.Content>
+                <EmptyState.Indicator>
+                  <LuSparkles />
+                </EmptyState.Indicator>
+                <EmptyState.Title fontSize="sm">No included skills yet</EmptyState.Title>
+                <EmptyState.Description fontSize="xs">
+                  Click Sync Skills above to import your Freelancer profile skills.
+                </EmptyState.Description>
+              </EmptyState.Content>
+            </EmptyState.Root>
+          ) : (
+            <SimpleGrid columns={{ base: 1, lg: 2 }} gap={2}>
+              {prioritized.map((s, i) => (
+                <HStack
+                  key={s.skillId}
+                  data-testid="skill-row"
+                  justify="space-between"
+                  gap={2}
+                  px={3}
+                  py={2}
+                  rounded="md"
+                  borderWidth="1px"
+                  borderColor={s.enabled ? "brand.300" : "border.muted"}
+                  bg={s.enabled ? "brand.subtle" : "bg.panel"}
                 >
-                  {s.enabled ? "✓" : "+"}
-                </button>
-                <span>{s.name}</span>
-                <HStack gap={0} ml="auto">
-                  <Button size="xs" variant="ghost" aria-label={`Move ${s.name} up`} disabled={i === 0} onClick={() => void movePriority(s.skillId, "up")}>
-                    ▲
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    aria-label={`Move ${s.name} down`}
-                    disabled={i === prioritized.length - 1}
-                    onClick={() => void movePriority(s.skillId, "down")}
-                  >
-                    ▼
-                  </Button>
-                  <Button size="xs" variant="ghost" colorPalette="red" onClick={() => void setState(s.skillId, "excluded")}>
-                    Exclude
-                  </Button>
+                  <HStack gap={2.5} minW="0" flex="1">
+                    <Switch
+                      checked={s.enabled}
+                      onCheckedChange={(next) => void setEnabled(s.skillId, next)}
+                      aria-label={`${s.enabled ? "Disable" : "Enable"} ${s.name}`}
+                    />
+                    <Text fontSize="sm" fontWeight="medium" color="fg" truncate>
+                      {s.name}
+                    </Text>
+                    {s.priority != null ? (
+                      <Badge size="xs" variant="outline" className="tabular-nums">
+                        #{s.priority}
+                      </Badge>
+                    ) : null}
+                  </HStack>
+                  <HStack gap={1} flexShrink={0}>
+                    <IconButton
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`Move ${s.name} up`}
+                      disabled={i === 0}
+                      onClick={() => void movePriority(s.skillId, "up")}
+                    >
+                      <LuChevronUp size={14} />
+                    </IconButton>
+                    <IconButton
+                      size="xs"
+                      variant="ghost"
+                      aria-label={`Move ${s.name} down`}
+                      disabled={i === prioritized.length - 1}
+                      onClick={() => void movePriority(s.skillId, "down")}
+                    >
+                      <LuChevronDown size={14} />
+                    </IconButton>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      colorPalette="red"
+                      onClick={() => void setState(s.skillId, "excluded")}
+                    >
+                      Exclude
+                    </Button>
+                  </HStack>
                 </HStack>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </SimpleGrid>
+          )}
+        </Stack>
       </SettingsCard>
 
-      <div style={{ height: "1rem" }} />
-
       <SettingsCard title="Excluded Skills">
-        <SettingsNotice>Excluded skills are always ignored by autobidding.</SettingsNotice>
-        <label className="bp-settings-field" style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
-          <input
-            type="checkbox"
-            checked={account?.showExcludedSkillsInSearch ?? false}
-            disabled={savingSearchFlag}
-            onChange={(e) => void toggleSearchVisibility(e.target.checked)}
-            aria-label="Show excluded-skill projects in Search Projects"
-          />
-          Show projects with excluded skills in Search Projects (highlighted in red)
-        </label>
-        <label className="bp-settings-field" style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
-          <input type="checkbox" checked={showExcluded} onChange={(e) => setShowExcluded(e.target.checked)} aria-label="Show excluded skills" />
-          Show excluded skills list below
-        </label>
+        <Stack gap={4}>
+          <SettingsNotice>Excluded skills are always ignored by autobidding.</SettingsNotice>
 
-        {showExcluded && (
-          <>
-            <HStack mb={3}>
-              <Input aria-label="Skill catalog search" placeholder="Search catalog to exclude…" value={q} onChange={(e) => setQ(e.target.value)} />
-              <Button size="sm" variant="outline" onClick={() => void searchCatalog()}>
-                Search
-              </Button>
-            </HStack>
-            {catalog.length > 0 && (
-              <div className="bp-skill-grid" style={{ marginBottom: "1rem" }}>
-                {catalog.map((c) => (
-                  <div key={c.skillId} className="bp-skill-item">
-                    <button type="button" className="bp-skill-plus bp-skill-plus--off" aria-label={`Exclude ${c.name}`} onClick={() => void addExcluded(c)}>
-                      +
-                    </button>
-                    <span>{c.name}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {excluded.length === 0 ? (
-              <Text color="fg.muted" fontSize="sm">
-                No excluded skills.
+          <Stack gap={2.5}>
+            <Switch
+              checked={account?.showExcludedSkillsInSearch ?? false}
+              disabled={savingSearchFlag}
+              onCheckedChange={(checked) => void toggleSearchVisibility(checked)}
+              aria-label="Show excluded-skill projects in Search Projects"
+            >
+              <Text fontSize="sm">
+                Show projects with excluded skills in Search Projects (highlighted in red)
               </Text>
-            ) : (
-              <div className="bp-skill-grid">
-                {excluded.map((s) => (
-                  <div key={s.skillId} className="bp-skill-item">
-                    <span className="bp-tag-chip">{s.name}</span>
-                    <Button size="xs" variant="ghost" ml="auto" onClick={() => void setState(s.skillId, "included")}>
-                      Include
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        )}
+            </Switch>
+            <Switch
+              checked={showExcluded}
+              onCheckedChange={setShowExcluded}
+              aria-label="Show excluded skills"
+            >
+              <Text fontSize="sm">Show excluded skills list below</Text>
+            </Switch>
+          </Stack>
+
+          {showExcluded ? (
+            <Stack gap={3}>
+              <HStack gap={2}>
+                <InputGroup flex="1" maxW="340px" startElement={<LuSearch size={14} />}>
+                  <Input
+                    size="sm"
+                    aria-label="Skill catalog search"
+                    placeholder="Search catalog to exclude…"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    bg="bg.panel"
+                  />
+                </InputGroup>
+                <Button size="sm" variant="outline" loading={searchingCatalog} onClick={() => void searchCatalog()}>
+                  Search
+                </Button>
+              </HStack>
+
+              {catalog.length > 0 ? (
+                <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap={2}>
+                  {catalog.map((c) => (
+                    <HStack
+                      key={c.skillId}
+                      justify="space-between"
+                      px={3}
+                      py={2}
+                      rounded="md"
+                      borderWidth="1px"
+                      borderColor="border.muted"
+                      bg="bg.subtle"
+                    >
+                      <Text fontSize="sm" truncate>
+                        {c.name}
+                      </Text>
+                      <IconButton
+                        size="xs"
+                        variant="outline"
+                        colorPalette="red"
+                        aria-label={`Exclude ${c.name}`}
+                        onClick={() => void addExcluded(c)}
+                      >
+                        <LuPlus size={13} />
+                      </IconButton>
+                    </HStack>
+                  ))}
+                </SimpleGrid>
+              ) : null}
+
+              {excluded.length === 0 ? (
+                <Text color="fg.muted" fontSize="sm">
+                  No excluded skills.
+                </Text>
+              ) : (
+                <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap={2}>
+                  {excluded.map((s) => (
+                    <HStack
+                      key={s.skillId}
+                      justify="space-between"
+                      px={3}
+                      py={2}
+                      rounded="md"
+                      borderWidth="1px"
+                      borderColor="red.200"
+                      bg="red.50"
+                    >
+                      <Tag.Root size="sm" variant="subtle" colorPalette="red">
+                        <Tag.Label>{s.name}</Tag.Label>
+                      </Tag.Root>
+                      <Button size="xs" variant="ghost" onClick={() => void setState(s.skillId, "included")}>
+                        Include
+                      </Button>
+                    </HStack>
+                  ))}
+                </SimpleGrid>
+              )}
+            </Stack>
+          ) : null}
+        </Stack>
       </SettingsCard>
 
       <ConfirmDialog
@@ -366,6 +507,6 @@ export function SkillsPage() {
         onCancel={() => setConfirmBulk(null)}
         onConfirm={() => confirmBulk != null && void setAllIncluded(confirmBulk)}
       />
-    </div>
+    </Stack>
   );
 }

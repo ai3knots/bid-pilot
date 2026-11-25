@@ -1,25 +1,44 @@
-import { Text } from "@chakra-ui/react";
+import {
+  Box,
+  HStack,
+  Input,
+  SegmentGroup,
+  SimpleGrid,
+  Stack,
+  Tag,
+  Text,
+  Wrap,
+} from "@chakra-ui/react";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsNotice } from "@/components/settings/SettingsNotice";
+import { Field } from "@/components/ui/field";
+import { CardSkeleton } from "@/components/ui/loading-skeleton";
+import { UnitNumberInput } from "@/components/ui/number-input";
+import { Switch } from "@/components/ui/switch";
 import { useFilters } from "@/hooks/useFilters";
 
-const matterOpts = [
-  { value: "no", label: "Does not matter" },
-  { value: "yes", label: "Yes, verified only" },
+const RATING_OPTS = [
+  { value: "0", label: "Off" },
+  { value: "1", label: "1★" },
+  { value: "2", label: "2★" },
+  { value: "3", label: "3★" },
+  { value: "4", label: "4★" },
+  { value: "5", label: "5★" },
 ] as const;
 
-const depositOpts = [
-  { value: "no", label: "Does not matter" },
-  { value: "yes", label: "Yes, deposit made" },
+const WINDOW_OPTS = [
+  { value: "entire_history", label: "Entire history" },
+  { value: "last12months", label: "Last 12 months" },
+  { value: "last3months", label: "Last 3 months" },
 ] as const;
 
 export function ClientFiltersPage() {
   const { accountId, form, patch, loading } = useFilters("bid");
-  const [payment, setPayment] = useState("no");
-  const [email, setEmail] = useState("no");
-  const [deposit, setDeposit] = useState("no");
-  const [identity, setIdentity] = useState("no");
+  const [paymentVerified, setPaymentVerified] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [depositMade, setDepositMade] = useState(false);
+  const [identityVerified, setIdentityVerified] = useState(false);
   const [rating, setRating] = useState(0);
   const [ratingWindow, setRatingWindow] = useState<"entire_history" | "last12months" | "last3months">("entire_history");
   const [projects, setProjects] = useState(0);
@@ -29,18 +48,18 @@ export function ClientFiltersPage() {
 
   useEffect(() => {
     if (!form) return;
-    setPayment(form.requirePaymentVerified ? "yes" : "no");
-    setEmail(form.requireEmailVerified ? "yes" : "no");
-    setDeposit(form.requireDepositMade ? "yes" : "no");
-    setIdentity(form.requireIdentityVerified ? "yes" : "no");
+    setPaymentVerified(Boolean(form.requirePaymentVerified));
+    setEmailVerified(Boolean(form.requireEmailVerified));
+    setDepositMade(Boolean(form.requireDepositMade));
+    setIdentityVerified(Boolean(form.requireIdentityVerified));
     setRating(form.minRating == null || form.minRating <= 0 ? 0 : Math.round(form.minRating));
     setRatingWindow(form.ratingWindow ?? "entire_history");
     setProjects(form.minClientReviews ?? 0);
     setUsernames([...(form.blockedClientUsernames ?? [])]);
   }, [form]);
 
-  if (accountId == null) return <Text>Select an account.</Text>;
-  if (!form) return <Text>Loading…</Text>;
+  if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  if (!form) return <CardSkeleton count={1} />;
 
   const addUsername = () => {
     const parts = draft
@@ -62,10 +81,10 @@ export function ClientFiltersPage() {
   const submit = () => {
     setSaving(true);
     void patch({
-      requirePaymentVerified: payment === "yes",
-      requireEmailVerified: email === "yes",
-      requireDepositMade: deposit === "yes",
-      requireIdentityVerified: identity === "yes",
+      requirePaymentVerified: paymentVerified,
+      requireEmailVerified: emailVerified,
+      requireDepositMade: depositMade,
+      requireIdentityVerified: identityVerified,
       minRating: rating <= 0 ? null : rating,
       ratingWindow,
       allowUnratedClients: rating <= 0,
@@ -74,123 +93,161 @@ export function ClientFiltersPage() {
     }).finally(() => setSaving(false));
   };
 
+  const verificationFlags = [
+    { id: "payment_verified", label: "Payment verified", sub: "Require Freelancer payment verification", checked: paymentVerified, onChange: setPaymentVerified },
+    { id: "email_verified", label: "Email verified", sub: "Require verified client email", checked: emailVerified, onChange: setEmailVerified },
+    { id: "deposit_made", label: "Deposit made", sub: "Require prior Freelancer deposit", checked: depositMade, onChange: setDepositMade },
+    { id: "identity_verified", label: "Identity verified", sub: "Require KYC / ID verification", checked: identityVerified, onChange: setIdentityVerified },
+  ];
+
   return (
     <SettingsCard title="Client Filters" onSubmit={submit} submitting={saving || loading}>
-      <SettingsNotice>
-        You will see projects on the search page regardless of these filters, however those projects will always be
-        ignored when auto bidding is enabled.
-      </SettingsNotice>
+      <Stack gap={5}>
+        <SettingsNotice>
+          You will see projects on the search page regardless of these filters, however those projects will always be
+          ignored when auto bidding is enabled.
+        </SettingsNotice>
 
-      <div className="bp-settings-form-grid">
-        <div className="bp-settings-field">
-          <label htmlFor="payment_verified">Payment verified</label>
-          <select id="payment_verified" aria-label="Payment verified" value={payment} onChange={(e) => setPayment(e.target.value)}>
-            {matterOpts.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="bp-settings-field">
-          <label htmlFor="email_verified">Email verified</label>
-          <select id="email_verified" aria-label="Email verified" value={email} onChange={(e) => setEmail(e.target.value)}>
-            {matterOpts.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="bp-settings-field">
-          <label htmlFor="deposit_made">Deposit made</label>
-          <select id="deposit_made" aria-label="Deposit made" value={deposit} onChange={(e) => setDeposit(e.target.value)}>
-            {depositOpts.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="bp-settings-field">
-          <label htmlFor="identity_verified">Identity verified</label>
-          <select id="identity_verified" aria-label="Identity verified" value={identity} onChange={(e) => setIdentity(e.target.value)}>
-            {matterOpts.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+        <SimpleGrid columns={{ base: 1, sm: 2 }} gap={3}>
+          {verificationFlags.map((flag) => (
+            <HStack
+              key={flag.id}
+              justify="space-between"
+              gap={3}
+              px={3.5}
+              py={3}
+              rounded="md"
+              borderWidth="1px"
+              borderColor={flag.checked ? "brand.300" : "border.muted"}
+              bg={flag.checked ? "brand.subtle" : "bg.panel"}
+            >
+              <Stack gap={0.5} minW="0">
+                <Text fontSize="sm" fontWeight="medium" color="fg">
+                  {flag.label}
+                </Text>
+                <Text fontSize="xs" color="fg.muted">
+                  {flag.sub}
+                </Text>
+              </Stack>
+              <Switch
+                id={flag.id}
+                checked={flag.checked}
+                onCheckedChange={flag.onChange}
+                aria-label={flag.label}
+              />
+            </HStack>
+          ))}
+        </SimpleGrid>
 
-      <div className="bp-settings-form-grid bp-settings-form-grid--2">
-        <div className="bp-settings-field">
-          <label htmlFor="rating">Minimum rating</label>
-          <select id="rating" aria-label="Minimum rating" value={rating} onChange={(e) => setRating(Number(e.target.value))}>
-            <option value={0}>Does not matter</option>
-            {[1, 2, 3, 4, 5].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="bp-settings-field">
-          <label htmlFor="rating_window">Rating window</label>
-          <select
-            id="rating_window"
-            aria-label="Rating window"
-            value={ratingWindow}
-            onChange={(e) => setRatingWindow(e.target.value as typeof ratingWindow)}
-          >
-            <option value="entire_history">Entire history</option>
-            <option value="last12months">Last 12 months</option>
-            <option value="last3months">Last 3 months</option>
-          </select>
-        </div>
-        <div className="bp-settings-field">
-          <label htmlFor="projects">Minimum reviews (when reported)</label>
-          <input
+        <SimpleGrid columns={{ base: 1, md: 2 }} gap={4}>
+          <Field label="Minimum rating">
+            <SegmentGroup.Root
+              size="sm"
+              value={String(rating)}
+              onValueChange={(d) => {
+                if (d.value != null) setRating(Number(d.value));
+              }}
+              w="fit-content"
+            >
+              <SegmentGroup.Indicator />
+              {RATING_OPTS.map((opt) => (
+                <SegmentGroup.Item key={opt.value} value={opt.value}>
+                  <SegmentGroup.ItemText>{opt.label}</SegmentGroup.ItemText>
+                  <SegmentGroup.ItemHiddenInput />
+                </SegmentGroup.Item>
+              ))}
+            </SegmentGroup.Root>
+          </Field>
+
+          <Field label="Rating window">
+            <SegmentGroup.Root
+              size="sm"
+              value={ratingWindow}
+              onValueChange={(d) => {
+                if (d.value === "entire_history" || d.value === "last12months" || d.value === "last3months") {
+                  setRatingWindow(d.value);
+                }
+              }}
+              w="fit-content"
+            >
+              <SegmentGroup.Indicator />
+              {WINDOW_OPTS.map((opt) => (
+                <SegmentGroup.Item key={opt.value} value={opt.value}>
+                  <SegmentGroup.ItemText>{opt.label}</SegmentGroup.ItemText>
+                  <SegmentGroup.ItemHiddenInput />
+                </SegmentGroup.Item>
+              ))}
+            </SegmentGroup.Root>
+          </Field>
+        </SimpleGrid>
+
+        <Field
+          label="Minimum reviews (when reported)"
+          helperText="Applies when Freelancer includes client review counts; omitted counts pass through."
+          maxW="260px"
+        >
+          <UnitNumberInput
             id="projects"
             aria-label="Minimum projects"
-            type="number"
             min={0}
+            unit="reviews"
             value={projects}
-            onChange={(e) => setProjects(Number(e.target.value))}
+            onValueChange={(v) => setProjects(v ?? 0)}
           />
-          <Text fontSize="xs" color="fg.muted" mt={1}>
-            Applies when Freelancer includes client review counts; omitted counts pass through.
-          </Text>
-        </div>
-      </div>
+        </Field>
 
-      <div className="bp-settings-field">
-        <label htmlFor="blacklist">Blacklisted clients (press enter or comma to add username)</label>
-        <Text fontSize="xs" color="fg.muted" mb={1}>
-          Applies only when Freelancer includes the client&apos;s username on project details (often omitted by the project API).
-        </Text>
-        <div style={{ border: "1px solid #d1d3e2", borderRadius: "0.25rem", padding: "0.35rem", minHeight: "2.5rem" }}>
-          {usernames.map((u) => (
-            <span key={u} className="bp-tag-chip">
-              {u}
-              <button type="button" aria-label={`Remove ${u}`} onClick={() => setUsernames((prev) => prev.filter((x) => x !== u))}>
-                ×
-              </button>
-            </span>
-          ))}
-          <input
-            id="blacklist"
-            aria-label="Blacklisted clients"
-            placeholder="Enter usernames here"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={onKey}
-            onBlur={addUsername}
-            style={{ border: 0, outline: "none", minWidth: "12rem", padding: "0.25rem" }}
-          />
-        </div>
-      </div>
+        <Field
+          label="Blacklisted clients (press enter or comma to add username)"
+          helperText="Applies only when Freelancer includes the client's username on project details (often omitted by the project API)."
+        >
+          <Box
+            w="full"
+            borderWidth="1px"
+            borderColor="border"
+            rounded="md"
+            p={2.5}
+            bg="bg.panel"
+            _focusWithin={{
+              borderColor: "brand.focusRing",
+              outlineWidth: "2px",
+              outlineColor: "brand.focusRing",
+              outlineOffset: "0px",
+            }}
+          >
+            <Wrap gap={2} align="center">
+              {usernames.map((u) => (
+                <Tag.Root key={u} size="md" variant="subtle" colorPalette="red">
+                  <Tag.Label>{u}</Tag.Label>
+                  <Tag.EndElement>
+                    <Tag.CloseTrigger
+                      aria-label={`Remove ${u}`}
+                      onClick={() => setUsernames((prev) => prev.filter((x) => x !== u))}
+                    />
+                  </Tag.EndElement>
+                </Tag.Root>
+              ))}
+              <Input
+                id="blacklist"
+                aria-label="Blacklisted clients"
+                size="sm"
+                variant="flushed"
+                border="none"
+                boxShadow="none"
+                outline="none"
+                spellCheck={false}
+                placeholder="Enter usernames here…"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={onKey}
+                onBlur={addUsername}
+                flex="1"
+                minW="180px"
+                h="30px"
+              />
+            </Wrap>
+          </Box>
+        </Field>
+      </Stack>
     </SettingsCard>
   );
 }
