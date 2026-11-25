@@ -10,6 +10,18 @@ const LANGUAGE_CODES = "en es zh pt de fr af bn ca cs da el fi fil hi hu id it j
 /** The currencies the reference product lets a person exclude. */
 const CURRENCY_CODES = ["USD", "NZD", "AUD", "GBP", "HKD", "SGD", "EUR", "CAD", "INR"];
 
+/**
+ * Bidman activity tiers for the Excluded Countries tabs. Codes not listed fall into `least`.
+ * Source: reference-frontend countries_php.html (Most / Moderately / Least active).
+ */
+const MOST_ACTIVE = "pk us in gb au ca de sa ae nl fr eg es id it my ng sg ph tr br za se ru mx".split(" ");
+const MODERATELY_ACTIVE =
+  "al am ar at az ba bd be bg bh ch cl cm cn co cr cy cz dk do dz ec ee et fi ge gh gr hk hr hu ie il iq jm jo jp ke kh kr kw kz lb lk lt lu lv ma mk no np nz om pa pe pl ps pt qa ro rs si sk so th tn tw tz ua ug uz ve vn".split(
+    " ",
+  );
+
+export type CountryActivity = "most" | "moderate" | "least";
+
 const names = (type: "region" | "language" | "currency", codes: readonly string[]) => {
   const display = new Intl.DisplayNames(["en"], { type });
   const out = codes.map((code) => {
@@ -26,23 +38,40 @@ export interface Catalogs {
     syntax: string;
     items: { key: string; label: string; token: string; basic: boolean; ai: boolean }[];
   };
-  countries: { code: string; name: string }[];
+  countries: { code: string; name: string; activity: CountryActivity }[];
   languages: { code: string; name: string }[];
   currencies: { code: string; name: string }[];
 }
 
 let cached: Catalogs | undefined;
 
-/** Built once: none of it changes while the process runs. */
-export function catalogs(): Catalogs {
-  cached ??= {
+const MOST_SET = new Set(MOST_ACTIVE);
+const MODERATE_SET = new Set(MODERATELY_ACTIVE);
+
+function activityOf(code: string): CountryActivity {
+  const c = code.toLowerCase();
+  if (MOST_SET.has(c)) return "most";
+  if (MODERATE_SET.has(c)) return "moderate";
+  return "least";
+}
+
+function buildCatalogs(): Catalogs {
+  return {
     wildcards: {
       syntax: "{{Project Title}} or {{project_title}}: the label or the key, in double braces. Case does not matter.",
       items: WILDCARD_KEYS.map((key) => ({ key, label: WILDCARD_LABELS[key], token: `{{${WILDCARD_LABELS[key]}}}`, basic: BASIC_WILDCARDS.includes(key), ai: AI_WILDCARDS.includes(key) })),
     },
-    countries: names("region", COUNTRY_CODES),
+    countries: names("region", COUNTRY_CODES).map((c) => ({ ...c, activity: activityOf(c.code) })),
     languages: names("language", LANGUAGE_CODES),
     currencies: names("currency", CURRENCY_CODES),
   };
+}
+
+/** Built once per process. Hot-reload must not keep a pre-activity cache. */
+export function catalogs(): Catalogs {
+  if (cached && !cached.countries.some((c) => c.activity === "most" || c.activity === "moderate")) {
+    cached = undefined;
+  }
+  cached ??= buildCatalogs();
   return cached;
 }
