@@ -27,6 +27,13 @@ export class FakeFreelancer {
   /** Raw details by Freelancer project id. A project with no entry is simply not returned. */
   readonly details = new Map<number, unknown>();
   readonly bidInfo = new Map<number, unknown>();
+  /** The account's own bids as the list call returns them, and the projects they are on (keyed by id). */
+  myBids: unknown[] = [];
+  myBidProjects: Record<string, unknown> = {};
+  /** The skills Freelancer's list holds, for the jobs search. */
+  catalogJobs: { id: number; name: string }[] = [];
+  /** Answer the jobs search with this error instead (null for normal behaviour). */
+  catalogFailure: Error | null = null;
   /** Number of upcoming details calls to fail with a 500 (a transient upstream error). */
   failDetailsTimes = 0;
 
@@ -67,6 +74,12 @@ export class FakeFreelancer {
           }
           const ids = (p?.["projects"] as number[] | undefined) ?? [];
           return ok({ status: "success", result: { projects: ids.flatMap((id) => (this.details.has(id) ? [this.details.get(id)] : [])) } });
+        }
+        if (path === "/api/projects/0.1/bids/") return ok({ status: "success", result: { bids: this.myBids, projects: this.myBidProjects } });
+        if (path === "/api/projects/0.1/jobs/search/") {
+          if (this.catalogFailure) return Promise.reject(this.catalogFailure);
+          const names = ((p?.["job_names"] as string[] | undefined) ?? []).map((n) => n.toLowerCase());
+          return ok({ status: "success", result: this.catalogJobs.filter((j) => names.some((n) => j.name.toLowerCase().includes(n))).map((j) => ({ ...j, seo_url: "x", category: { id: 1, name: "Cat" } })) });
         }
         const bid = /\/projects\/0\.1\/projects\/(\d+)\/bidinfo\/$/.exec(path);
         if (bid) {

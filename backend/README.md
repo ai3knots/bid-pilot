@@ -2,9 +2,15 @@
 
 TypeScript (strict), Express 5, PostgreSQL + Drizzle, Redis. Architecture and phases: `Docs/BidPilot – Technical Architecture.md` and the approved plan. `ingestor/` and `spikes/` are the earlier dry-run code, kept as reference and excluded from this package's build, lint and tests.
 
-**Status: Phase 3 (ingestion and the bid pipeline).** On top of Phase 2 (login, token vault, accounts and all configuration modules) the backend now polls Freelancer, matches projects per account, serves the project feed, previews bids, and runs a delayed-job bid pipeline with limits, locks, retries and a kill switch.
+**Status: the API for the front end.** Beyond ingestion, matching and the bid pipeline, the backend now has what the screens need: a feed with suggested prices and filters, bid history with detail, stats and a spreadsheet export, an activity log, autobid schedules, a skill catalog, import of bids placed by hand on freelancer.com, remember-me and two-factor sign-in. Everything is described, with its errors, at `/api/v1/docs`.
 
 **No real bid can be placed unless `BIDS_LIVE` is exactly `true`.** By default the bid gateway only records what it would have sent (status `simulated`). No Compose file sets it to true, and the live gateway has never been run against Freelancer. Reads from Freelancer are always real: the poller makes read-only calls with the stored token.
+
+## API documentation (Swagger)
+
+With the stack running, open **http://localhost:3000/api/v1/docs**. The raw OpenAPI 3.1 document is at `/api/v1/docs/openapi.json` (import it into Postman or a client generator). To try a call: open `POST /auth/login`, press **Try it out**, enter your admin email and password and Execute; the browser then keeps the session cookie and every other operation works. Placing a bid there is recorded as `simulated` unless `BIDS_LIVE` is true (the page says which).
+
+It is generated from the running routers and their Zod validation schemas, so paths, methods, parameters and request bodies cannot drift from the code. The wording lives in `src/docs/catalog.ts`; `test/unit/openapi.test.ts` fails if a route has no entry or an entry has no route, so a new endpoint must be described. Responses are described in words, not schemas, because the services return plain objects. It is on in development and off in production unless `API_DOCS=true`. The page is served from this process (`swagger-ui-dist`), with the default Content-Security-Policy unchanged. If you set `CORS_ORIGIN` to another origin, "Try it out" POSTs from this page are refused by the origin check; use curl or the front end instead.
 
 ## AI proposals (off by default)
 
@@ -32,7 +38,7 @@ After adding a dependency, refresh the development `node_modules` volume: `docke
 3. Put `FLN_TOKEN` in `backend/.env` (never given to a container).
 4. `npm run cli -- create-admin`, then `npm run cli -- seed-account`.
 
-CLI commands print ids, labels, counts and dates only, never secrets: `create-admin`, `reset-admin-password`, `seed-account`, `list-accounts`.
+CLI commands print ids, labels, counts and dates only, never secrets: `create-admin`, `reset-admin-password`, `reset-2fa` (turns two-factor sign-in off for someone who lost their phone), `seed-account`, `list-accounts`.
 
 ## Commands (run in `backend/`)
 
@@ -50,6 +56,15 @@ Production: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up 
 ## API (all under `/api/v1`, JSON, session cookie)
 
 `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password`; `GET|POST /accounts`, `GET|PATCH /accounts/:id`, `PUT /accounts/:id/token`; and under `/accounts/:accountId/`: `skills` (+ `/sync`, `/priority`), `skill-sets`, `template-categories` (+ `/defaults`, `/:id/move`), `templates`, `ai-templates`, `autobid`, `filters/:kind` (`bid` or `ai`), `pricing` (+ `/price-rules`, `/period-rules`), `projects` (the feed, newest first, cursor-paged; `POST /:projectId/preview-bid` generates a draft and sends nothing; `POST /:projectId/bids` places a bid: `{}` is Place Bid, `{ skillId }` a skill link, `{ text, amount, periodDays }` Customize; send an `Idempotency-Key` header to make a repeated request harmless), `bids` (history, `/allowance`). `GET /events` is a server-sent event stream (`project.matched`, `bid.result`; `?accountId=` filters). Manual bids are recorded, not sent, while `BIDS_LIVE` is off. Previews and bids take an optional `mode` (`auto`, `ai` or `basic`); `POST /ai-templates/wizard` turns the setup answers into an AI template draft. Administrators also have `GET|PUT|DELETE /admin/kill-switch` (global, or `accountId` for one account). Success is `{ data, meta }`, failure is `{ error: { code, message, details?, requestId } }`. Another user's account answers 404.
+
+## What the screens can call (summary; the exact shapes are in Swagger)
+
+- **Feed** `GET /accounts/:id/projects`: link, language, listing flags, client city, `myBid`, `suggested` price (an estimate worked out without calling Freelancer) and `aiEligible`; filters `projectType`, `listing`, `aiMismatch`. `GET /projects/lookup?link=` answers "why was this project not picked?" from stored projects.
+- **Bids** `GET /bids` (date range, time zone, total), `GET /bids/:id` (the proposal and every attempt), `GET /bids/stats` (per day; also the AI log), `GET /bids/export` (.xlsx, at most 31 days and 5000 rows). Bids placed directly on freelancer.com are read back every five minutes and shown as "Custom Bid"; they never count toward the allowance.
+- **Settings** bulk `PATCH /skills`, `GET /skills/catalog?q=`, partial `PATCH /filters/:kind` (also excluded languages, currencies and keywords, and AI filters that inherit from the account's), `GET /pricing/budget-tiers`, prices in a project's own currency, `GET /setup-checks`, `POST /templates/preview`, `GET /meta/catalogs`.
+- **Autobid schedules** `GET|POST /autobid/schedules`, `PUT|DELETE /autobid/schedules/:id`: a weekly start time in a time zone, with its own time and bid limits. The ops worker starts due schedules once a day (a 30-minute catch-up window) and never takes over autobidding that is already running.
+- **Activity** `GET /accounts/:id/activity?month=`: what happened, worded for people, Important or Other.
+- **Sign-in** `rememberMe` at login (`SESSION_REMEMBER_TTL_SECONDS`, 30 days). Two-factor: `POST /auth/2fa/setup`, `/enable`, `/disable`; a sign-in then answers `{ twoFactorRequired, challengeId }` and finishes with `POST /auth/2fa/verify`. Codes are standard TOTP (RFC 6238, checked against its published test vectors); a code and each recovery code work once.
 
 ## Rules worth knowing
 - Never `drizzle-kit push`. Migrations are generated, reviewed, committed and applied by `src/entrypoints/migrate.ts`.

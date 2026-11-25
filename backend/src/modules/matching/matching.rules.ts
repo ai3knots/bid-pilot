@@ -3,6 +3,7 @@
 //
 // Two stages, because the search result carries no client data and under-reports Preferred-only projects:
 //   stage 1 uses the project alone and is free; stage 2 needs the details call (client and authoritative upgrade flags).
+import type { ExcludedKeyword } from "../filters/index.js";
 import type { ClientFacts, ProjectFacts } from "../projects/index.js";
 import { REASON, type MatchProfile, type Reason, type Stage1Result, type Stage2Result } from "./matching.types.js";
 
@@ -27,6 +28,19 @@ export function budgetUsd(project: Pick<ProjectFacts, "budgetMin" | "budgetMax" 
   const top = project.budgetMax ?? project.budgetMin;
   if (top === null || project.exchangeRate === null || project.exchangeRate <= 0) return null;
   return top * project.exchangeRate;
+}
+
+/** The first excluded keyword found in the part of the project its rule looks at (case-insensitive), or null. */
+export function firstExcludedKeyword(project: Pick<ProjectFacts, "title" | "description">, rules: readonly ExcludedKeyword[]): ExcludedKeyword | null {
+  if (!rules.length) return null;
+  const title = project.title.toLowerCase();
+  const description = project.description.toLowerCase();
+  for (const rule of rules) {
+    const word = rule.keyword.trim().toLowerCase();
+    if (!word) continue;
+    if ((rule.scope !== "description" && title.includes(word)) || (rule.scope !== "title" && description.includes(word))) return rule;
+  }
+  return null;
 }
 
 /** Stage 1: decided from the search result alone. */
@@ -58,6 +72,12 @@ export function evaluateStage1(project: ProjectFacts, profile: MatchProfile, now
     reasons.push(reason(REASON.LOW_SKILL_RATIO, `${matched.length} of ${project.skills.length} skills match, ${Math.round(f.minMatchRatio * 100)}% needed`));
   }
   if (excluded.length) reasons.push(reason(REASON.EXCLUDED_SKILL, `excluded skill: ${excluded.map((s) => s.name).join(", ")}`));
+
+  // The project's own details: its language, the currency it is priced in, and words the account does not want to see.
+  if (project.language !== null && f.excludeLanguages.includes(project.language.toLowerCase())) reasons.push(reason(REASON.LANGUAGE_EXCLUDED, `the project's language (${project.language}) is excluded`));
+  if (f.excludeCurrencies.includes(project.currencyCode.toUpperCase())) reasons.push(reason(REASON.CURRENCY_EXCLUDED, `the project is priced in an excluded currency (${project.currencyCode})`));
+  const hit = firstExcludedKeyword(project, f.excludedKeywords);
+  if (hit) reasons.push(reason(REASON.KEYWORD_EXCLUDED, `the ${hit.scope === "both" ? "title or description" : hit.scope} contains an excluded keyword: "${hit.keyword}"`));
 
   const usd = budgetUsd(project);
   const threshold = project.type === "hourly" ? f.minHourlyUsd : f.minFixedUsd;

@@ -14,13 +14,21 @@ export interface Validated<P = unknown, Q = unknown, B = unknown> {
   body: B;
 }
 
+/** The schemas each `validate()` middleware enforces, so the API documentation is generated from them and cannot drift. */
+const enforced = new WeakMap<RequestHandler, ValidationSchemas<unknown, unknown, unknown>>();
+
+/** The schemas a `validate()` middleware enforces, or undefined for any other handler. */
+export function schemasOf(handler: unknown): ValidationSchemas<unknown, unknown, unknown> | undefined {
+  return typeof handler === "function" ? enforced.get(handler as RequestHandler) : undefined;
+}
+
 /**
  * Parses params, query and body with Zod. Parsed (typed, coerced, stripped) values are stored on
  * `res.locals.valid`: in Express 5 `req.query` is a read-only getter, so it cannot be replaced in place.
  * Details contain the field path and message only, never the submitted value.
  */
 export function validate<P = unknown, Q = unknown, B = unknown>(schemas: ValidationSchemas<P, Q, B>): RequestHandler {
-  return (req, res, next) => {
+  const middleware: RequestHandler = (req, res, next) => {
     const problems: { in: string; path: string; message: string }[] = [];
     const out: Validated = { params: req.params, query: req.query, body: req.body };
 
@@ -41,6 +49,8 @@ export function validate<P = unknown, Q = unknown, B = unknown>(schemas: Validat
     res.locals["valid"] = out;
     next();
   };
+  enforced.set(middleware, schemas);
+  return middleware;
 }
 
 export function getValid<P = unknown, Q = unknown, B = unknown>(res: Response): Validated<P, Q, B> {

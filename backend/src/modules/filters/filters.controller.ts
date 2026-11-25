@@ -14,6 +14,11 @@ export class FiltersController {
     sendData(res, await this.service.get(getAccount(res).id, params.kind));
   };
 
+  patch = async (_req: Request, res: Response): Promise<void> => {
+    const { params, body } = getValid<{ kind: FilterKind }, unknown, Partial<FilterSettings>>(res);
+    sendData(res, await this.service.patch(getAuth(res).userId, getAccount(res).id, params.kind, body));
+  };
+
   replace = async (_req: Request, res: Response): Promise<void> => {
     const { params, body } = getValid<{ kind: FilterKind }, unknown, FilterSettings>(res);
     sendData(res, await this.service.replace(getAuth(res).userId, getAccount(res).id, params.kind, body));

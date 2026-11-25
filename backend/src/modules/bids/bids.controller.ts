@@ -4,10 +4,12 @@ import { getAuth } from "../../shared/http/authContext.js";
 import { sendData } from "../../shared/http/envelope.js";
 import { getValid } from "../../shared/http/validate.js";
 import { getAccount } from "../accounts/index.js";
+import { XLSX_MEDIA_TYPE } from "../../infra/files/xlsx.js";
 import { idempotencyKey } from "./bids.dto.js";
 import type { ManualBidInput, ManualBidService } from "./bids.manual.js";
 import type { ProposalMode } from "./bids.planner.js";
 import type { BidsService, Preview } from "./bids.service.js";
+import type { DateRange } from "./bids.types.js";
 
 function presentPreview(p: Preview) {
   const { project, client, evaluation, plan } = p;
@@ -49,6 +51,14 @@ function presentPreview(p: Preview) {
   };
 }
 
+interface RangeQuery {
+  from?: string;
+  to?: string;
+  tz: string;
+}
+/** The range the person asked for, or undefined when they asked for none (the validator guarantees from and to come together). */
+const rangeOf = (q: RangeQuery): DateRange | undefined => (q.from !== undefined && q.to !== undefined ? { from: q.from, to: q.to, tz: q.tz } : undefined);
+
 export class BidsController {
   constructor(
     private readonly service: BidsService,
@@ -56,9 +66,29 @@ export class BidsController {
   ) {}
 
   history = async (_req: Request, res: Response): Promise<void> => {
-    const { query } = getValid<unknown, { limit: number; cursor?: string }>(res);
-    const page = await this.service.history(getAccount(res).id, query);
-    sendData(res, page.items, { nextCursor: page.nextCursor });
+    const { query } = getValid<unknown, RangeQuery & { limit: number; cursor?: string }>(res);
+    const page = await this.service.history(getAccount(res).id, { limit: query.limit, cursor: query.cursor, range: rangeOf(query) });
+    sendData(res, page.items, { nextCursor: page.nextCursor, total: page.total });
+  };
+
+  /** The bids of a range as an .xlsx file. The file name is built from the validated dates only. */
+  export = async (_req: Request, res: Response): Promise<void> => {
+    const { query } = getValid<unknown, { from: string; to: string; tz: string }>(res);
+    const { bytes } = await this.service.exportSpreadsheet(getAccount(res).id, { from: query.from, to: query.to, tz: query.tz });
+    res.setHeader("Content-Type", XLSX_MEDIA_TYPE);
+    res.setHeader("Content-Disposition", `attachment; filename="bids-${query.from}-to-${query.to}.xlsx"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).send(bytes);
+  };
+
+  stats = async (_req: Request, res: Response): Promise<void> => {
+    const { query } = getValid<unknown, RangeQuery>(res);
+    sendData(res, await this.service.stats(getAccount(res).id, { range: rangeOf(query), tz: query.tz }));
+  };
+
+  detail = async (_req: Request, res: Response): Promise<void> => {
+    const { params } = getValid<{ id: number }>(res);
+    sendData(res, await this.service.detail(getAccount(res).id, params.id));
   };
 
   allowance = async (_req: Request, res: Response): Promise<void> => {

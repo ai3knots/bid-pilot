@@ -1,6 +1,7 @@
 // Operator commands. Secrets come from the environment only and are never printed:
 //   npm run cli -- create-admin           needs ADMIN_EMAIL and ADMIN_PASSWORD
 //   npm run cli -- reset-admin-password   needs ADMIN_EMAIL and ADMIN_PASSWORD
+//   npm run cli -- reset-2fa              needs ADMIN_EMAIL (turns two-factor sign-in off for a person who lost their phone)
 //   npm run cli -- seed-account           needs FLN_TOKEN and ADMIN_EMAIL (optional ACCOUNT_LABEL)
 //   npm run cli -- list-accounts          needs ADMIN_EMAIL
 // Output is limited to ids, labels, counts and dates.
@@ -9,7 +10,7 @@ import { createContainer, type Container } from "../../container.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { AppError } from "../../shared/errors/appError.js";
 
-const COMMANDS = ["create-admin", "reset-admin-password", "seed-account", "list-accounts"] as const;
+const COMMANDS = ["create-admin", "reset-admin-password", "reset-2fa", "seed-account", "list-accounts"] as const;
 type Command = (typeof COMMANDS)[number];
 
 function required(name: string): string {
@@ -44,6 +45,12 @@ async function run(command: Command, c: Container): Promise<void> {
       const user = await adminUser(c);
       await c.services.users.setPassword(user.id, required("ADMIN_PASSWORD"));
       out(`Password updated for user #${user.id}. Existing sessions stay valid until they expire.`);
+      return;
+    }
+    case "reset-2fa": {
+      const user = await adminUser(c);
+      await c.services.users.clearTotp(user.id);
+      out(`Two-factor sign-in is now off for user #${user.id}. They can sign in with their password and set it up again.`);
       return;
     }
     case "seed-account": {

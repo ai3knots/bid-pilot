@@ -42,6 +42,24 @@ export class UsersService {
     }
   }
 
+  // ---- two-factor sign-in (the rules are in the auth module; this is only the storage) -------------------------------
+
+  setPendingTotp(userId: number, sealedSecret: string): Promise<void> {
+    return this.repo.setPendingTotp(this.db, userId, sealedSecret);
+  }
+  enableTotp(userId: number, lastStep: number, recoveryCodesHash: string[]): Promise<boolean> {
+    return this.repo.enableTotp(this.db, userId, lastStep, recoveryCodesHash);
+  }
+  advanceTotpStep(userId: number, step: number): Promise<boolean> {
+    return this.repo.advanceTotpStep(this.db, userId, step);
+  }
+  consumeRecoveryCode(userId: number, hash: string): Promise<boolean> {
+    return this.repo.consumeRecoveryCode(this.db, userId, hash);
+  }
+  clearTotp(userId: number): Promise<void> {
+    return this.repo.clearTotp(this.db, userId);
+  }
+
   async setPassword(userId: number, password: string): Promise<void> {
     assertPasswordPolicy(password, "newPassword");
     await this.repo.setPasswordHash(this.db, userId, await hashPassword(password));

@@ -7,7 +7,7 @@ import { RateLimitedError } from "../../src/shared/errors/appError.js";
 const matched = (accountId: number, title = "A project"): NotificationEvent => ({
   type: "project.matched",
   accountId,
-  project: { id: 1, freelancerProjectId: 10, title, description: "", type: "fixed", currency: "USD", budget: { min: 1, max: 2 }, skills: [], postedAt: "2026-11-24T12:00:00.000Z", clientCountry: "US" },
+  project: { id: 1, freelancerProjectId: 10, title, description: "", type: "fixed", currency: "USD", budget: { min: 1, max: 2 }, skills: [], postedAt: "2026-11-24T12:00:00.000Z", clientCountry: "US", clientCountryName: "United States", clientCity: null, link: null, language: "en", listing: { featured: false, sealed: false, nda: false, urgent: false, recruiter: false, ip: false, preferredOnly: false } },
 });
 
 /** A response with just enough behaviour to watch what the hub writes and when. */

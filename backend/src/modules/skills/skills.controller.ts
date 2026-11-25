@@ -26,6 +26,16 @@ export class SkillsController {
     sendData(res, await this.service.update(getAccount(res).id, params.skillId, body));
   };
 
+  catalog = async (_req: Request, res: Response): Promise<void> => {
+    const { query } = getValid<unknown, { q: string }>(res);
+    sendData(res, await this.service.searchCatalog(getAuth(res).userId, getAccount(res).id, query.q));
+  };
+
+  bulkUpdate = async (_req: Request, res: Response): Promise<void> => {
+    const { body } = getValid<unknown, unknown, { skillIds: number[] | "all"; enabled?: boolean; state?: "included" | "excluded" }>(res);
+    sendData(res, await this.service.bulkUpdate(getAuth(res).userId, getAccount(res).id, body));
+  };
+
   remove = async (_req: Request, res: Response): Promise<void> => {
     const { params } = getValid<{ skillId: number }>(res);
     await this.service.remove(getAccount(res).id, params.skillId);

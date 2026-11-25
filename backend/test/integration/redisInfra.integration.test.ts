@@ -9,7 +9,7 @@ import { startInfra, type TestInfra } from "../helpers/containers.js";
 let infra: TestInfra;
 let redis: Redis;
 
-const limits = (search: WindowLimit[]) => ({ search_details: search, bids: [{ windowSeconds: 3600, max: 3 }], list_bids: [{ windowSeconds: 60, max: 5 }], self: [{ windowSeconds: 3600, max: 5 }] });
+const limits = (search: WindowLimit[]) => ({ search_details: search, bids: [{ windowSeconds: 3600, max: 3 }], list_bids: [{ windowSeconds: 60, max: 5 }], self: [{ windowSeconds: 3600, max: 5 }], catalog: [{ windowSeconds: 60, max: 5 }] });
 
 beforeAll(async () => {
   infra = await startInfra();

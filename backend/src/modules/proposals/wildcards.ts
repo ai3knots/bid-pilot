@@ -55,7 +55,12 @@ export interface ResolveResult {
   unresolved: string[];
 }
 
-const PATTERN = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+// A key is written either as {{project_title}} or as its label {{Project Title}}, the way the wildcard chips show it
+// (a template copied from another tool uses the label form). Case and the gaps between words do not matter.
+const PATTERN = /\{\{\s*([A-Za-z0-9_]+(?:[ \t]+[A-Za-z0-9_]+)*)\s*\}\}/g;
+
+/** "Project  Title" and "project_title" are the same key. */
+const keyOf = (raw: string): string => raw.trim().toLowerCase().replace(/[ \t]+/g, "_");
 
 function valueFor(key: WildcardKey, ctx: WildcardContext): string | undefined {
   switch (key) {
@@ -84,7 +89,7 @@ export function resolveWildcards(template: string, ctx: WildcardContext, options
   const allowed = new Set<string>(options.allowed ?? BASIC_WILDCARDS);
   const unresolved: string[] = [];
   const text = template.replace(PATTERN, (whole, rawKey: string) => {
-    const key = rawKey.toLowerCase();
+    const key = keyOf(rawKey);
     if (!allowed.has(key)) {
       unresolved.push(whole);
       return whole;
@@ -101,5 +106,5 @@ export function resolveWildcards(template: string, ctx: WildcardContext, options
 
 /** Wildcard keys used by a template, for validation when it is saved. Unknown keys are returned too. */
 export function findWildcards(template: string): string[] {
-  return [...template.matchAll(PATTERN)].map((m) => (m[1] ?? "").toLowerCase());
+  return [...template.matchAll(PATTERN)].map((m) => keyOf(m[1] ?? ""));
 }

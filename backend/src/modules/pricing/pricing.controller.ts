@@ -4,7 +4,7 @@ import { sendData } from "../../shared/http/envelope.js";
 import { getValid } from "../../shared/http/validate.js";
 import { getAccount } from "../accounts/index.js";
 import type { PricingService } from "./pricing.service.js";
-import type { PeriodRuleView, PriceRuleView, PricingSettingsView } from "./pricing.types.js";
+import { BUDGET_TIERS, type CurrencyPriceRuleView, type PeriodRuleView, type PriceRuleView, type PricingSettingsView } from "./pricing.types.js";
 
 export class PricingController {
   constructor(private readonly service: PricingService) {}
@@ -23,6 +23,18 @@ export class PricingController {
   replacePriceRules = async (_req: Request, res: Response): Promise<void> => {
     const { body } = getValid<unknown, unknown, { rules: PriceRuleView[] }>(res);
     sendData(res, await this.service.replacePriceRules(getAuth(res).userId, getAccount(res).id, body.rules));
+  };
+
+  listCurrencyPriceRules = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.listCurrencyPriceRules(getAccount(res).id));
+  };
+  replaceCurrencyPriceRules = async (_req: Request, res: Response): Promise<void> => {
+    const { body } = getValid<unknown, unknown, { rules: CurrencyPriceRuleView[] }>(res);
+    sendData(res, await this.service.replaceCurrencyPriceRules(getAuth(res).userId, getAccount(res).id, body.rules));
+  };
+
+  budgetTiers = (_req: Request, res: Response): void => {
+    sendData(res, BUDGET_TIERS);
   };
 
   listPeriodRules = async (_req: Request, res: Response): Promise<void> => {

@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, integer, numeric, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, integer, jsonb, numeric, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 import { freelancerAccounts } from "../accounts/accounts.schema.js";
+import type { ExcludedKeyword } from "./filters.types.js";
 
 /**
  * Project and client filters. Two sets per account (PRD FR-120): `bid` decides whether a project is eligible for
@@ -33,6 +34,14 @@ export const filterSets = pgTable(
     minHourlyUsd: numeric("min_hourly_usd", { precision: 12, scale: 2 }).notNull().default("10"),
     minMatchingSkills: integer("min_matching_skills").notNull().default(1),
     minMatchRatio: numeric("min_match_ratio", { precision: 3, scale: 2 }).notNull().default("0"),
+    /** Projects in these languages (lower-case codes) are skipped. */
+    excludeLanguages: text("exclude_languages").array().notNull().default(sql`'{}'::text[]`),
+    /** Projects priced in these currencies (upper-case codes) are skipped. */
+    excludeCurrencies: text("exclude_currencies").array().notNull().default(sql`'{}'::text[]`),
+    /** Projects whose title or description contain one of these are skipped. */
+    excludedKeywords: jsonb("excluded_keywords").$type<ExcludedKeyword[]>().notNull().default(sql`'[]'::jsonb`),
+    /** `ai` sets only: the setting groups taken from the `bid` set ("Use account settings"). */
+    inheritFields: text("inherit_fields").array().notNull().default(sql`'{}'::text[]`),
     ...timestamps,
   },
   (t) => [

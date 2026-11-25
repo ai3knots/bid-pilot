@@ -242,10 +242,16 @@ describe("a new matching project reaches the open page (PRD FR-132)", () => {
         budget: { min: 250, max: 750 },
         skills: [{ id: 3, name: "PHP" }, { id: 9, name: "MySQL" }],
         clientCountry: "US",
+        clientCountryName: "United States",
+        clientCity: "Somewhere",
+        link: "https://www.freelancer.com/projects/category/slug",
+        language: "en",
+        listing: { featured: false, sealed: false, nda: false, urgent: false, recruiter: false, ip: false, preferredOnly: false },
       });
       expect(body.project["title"]).toBe("Evil [31m title with control chars");
       expect(String(body.project["description"]).length).toBeLessThanOrEqual(600);
-      expect(JSON.stringify(body)).not.toMatch(/TOKEN|owner_info|username|city/i);
+      // The client's city is sent on purpose (beside the flag); no name, no username, no raw payload.
+      expect(JSON.stringify(body)).not.toMatch(/TOKEN|owner_info|username|display_name/i);
     } finally {
       s.close();
     }

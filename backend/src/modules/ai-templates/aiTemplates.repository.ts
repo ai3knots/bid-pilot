@@ -7,6 +7,16 @@ import type { AiTemplateSort, AiTemplateView } from "./aiTemplates.types.js";
 type Row = typeof aiTemplates.$inferSelect;
 
 export class AiTemplatesRepository {
+  /** The ids of every skill that at least one live AI template of the account is written for. */
+  async skillIdsWithTemplates(exec: Executor, accountId: number): Promise<number[]> {
+    const rows = await exec
+      .selectDistinct({ skillId: aiTemplateSkills.skillId })
+      .from(aiTemplateSkills)
+      .innerJoin(aiTemplates, eq(aiTemplates.id, aiTemplateSkills.aiTemplateId))
+      .where(and(eq(aiTemplates.accountId, accountId), isNull(aiTemplates.deletedAt)));
+    return rows.map((r) => r.skillId);
+  }
+
   async list(
     exec: Executor,
     accountId: number,

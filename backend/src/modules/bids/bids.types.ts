@@ -1,10 +1,34 @@
+import { sanitizeText } from "../../shared/domain/sanitize.js";
+import type { ClientFacts, ProjectFacts } from "../projects/index.js";
 import type { bids } from "./bids.schema.js";
+import type { DateRange } from "../../infra/db/dateRange.js";
 
 export type BidRecord = typeof bids.$inferSelect;
 export type BidSource = BidRecord["source"];
 export type BidStatus = BidRecord["status"];
 
-export interface NewBid {
+export type { DateRange } from "../../infra/db/dateRange.js";
+
+/** The project and client as they were when we bid, kept on the bid because the project row is purged after a few days. */
+export interface BidSnapshot {
+  projectType: string | null;
+  projectSummary: string | null;
+  projectSkills: { id: number; name: string }[] | null;
+  clientCountry: string | null;
+  clientRating: number | null;
+}
+
+export const snapshotOf = (project: ProjectFacts, client: ClientFacts | null): BidSnapshot => ({
+  projectType: project.type,
+  projectSummary: sanitizeText(project.description, 240) || null,
+  projectSkills: project.skills,
+  clientCountry: client?.countryCode ?? null,
+  clientRating: client?.rating.entireHistory ?? null,
+});
+
+export interface NewBid extends BidSnapshot {
+  /** Only ever true for a bid read back from Freelancer (an imported one). */
+  sealed?: boolean | undefined;
   accountId: number;
   projectId: number | null;
   freelancerProjectId: number;
@@ -56,6 +80,31 @@ export interface BidView {
   budget: { min: number | null; max: number | null };
   avgBidAtBid: number | null;
   bidCountAtBid: number | null;
+  /** The project as it was when we bid; all null for bids made before these were captured. */
+  projectType: string | null;
+  summary: string | null;
+  skills: { id: number; name: string }[] | null;
+  client: { country: string | null; rating: number | null } | null;
+  /** A sealed bid (the amount is hidden from other bidders). Only known for bids read back from Freelancer. */
+  sealed: boolean;
+  /** The model that wrote the proposal, for an AI bid. */
+  aiModel: string | null;
+}
+
+/** One bid in full: the proposal text and every try at sending it. */
+export interface BidDetail extends BidView {
+  text: string;
+  templateIds: number[];
+  ai: { templateId: number | null; model: string | null; inputTokens: number | null; outputTokens: number | null } | null;
+  attempts: { attemptNo: number; startedAt: string; durationMs: number; httpStatus: number | null; errorCode: string | null; retryable: boolean; outcome: string }[];
+}
+
+export interface BidStats {
+  range: DateRange;
+  daily: { date: string; count: number; ai: number; basic: number; external: number }[];
+  totals: { count: number; ai: number; basic: number; external: number; placed: number; simulated: number };
+  tokens: { input: number; output: number };
+  byModel: { model: string; count: number; inputTokens: number; outputTokens: number }[];
 }
 
 /** Announces what happened to a bid, so the user's open pages can show it at once. Implemented by notifications. */
@@ -88,7 +137,7 @@ export interface BidPlan {
   ai?: AiUsage;
   /** Present when AI was tried and the bid fell back to templates (PRD FR-060): why, in words and as a code. */
   fallback?: { reason: string; detail: string };
-  priceSource: "fixed_rule" | "formula";
+  priceSource: "currency_rule" | "fixed_rule" | "formula";
   periodSource: "rule" | "default";
   clamped: boolean;
   allowedRange: { minimum: number; maximum: number };

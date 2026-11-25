@@ -25,6 +25,22 @@ export const priceRulesBody = z.object({
     .max(200),
 });
 
+export const currencyPriceRulesBody = z.object({
+  rules: z
+    .array(
+      z
+        .object({
+          projectType: z.enum(["fixed", "hourly"]),
+          currencyCode: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "must be a 3-letter currency code such as INR"),
+          budgetMin: z.number().min(0).max(1_000_000_000).multipleOf(0.01),
+          budgetMax: z.number().min(0).max(1_000_000_000).multipleOf(0.01),
+          price: z.number().positive().max(1_000_000_000).multipleOf(0.01),
+        })
+        .refine((r) => r.budgetMin <= r.budgetMax, { path: ["budgetMax"], message: "must be at least the minimum" }),
+    )
+    .max(400),
+});
+
 export const periodRulesBody = z.object({
   rules: z
     .array(

@@ -1,10 +1,26 @@
 import type { Db } from "../../infra/db/client.js";
-import { PreconditionFailedError } from "../../shared/errors/appError.js";
+import { NotFoundError, PreconditionFailedError } from "../../shared/errors/appError.js";
 import type { AccountRecord } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
-import type { AutobidPatch, AutobidRepository } from "./autobid.repository.js";
+import type { AutobidPatch, AutobidRepository, ScheduleRecord } from "./autobid.repository.js";
+import { describeSchedule, isDue } from "./autobid.schedules.js";
 import { autobidSummary } from "./autobid.summary.js";
-import type { AutobidRecord, AutobidUpdate, AutobidView } from "./autobid.types.js";
+import type { AutobidRecord, AutobidUpdate, AutobidView, ScheduleInput, ScheduleRunSummary, ScheduleView } from "./autobid.types.js";
+
+/** No account needs more than a handful; the cap only stops a runaway client. */
+const MAX_SCHEDULES_PER_ACCOUNT = 50;
+
+const toScheduleView = (s: ScheduleRecord): ScheduleView => ({
+  id: s.id,
+  days: s.days,
+  startTime: s.startTime,
+  timezone: s.timezone,
+  stopAfterHours: s.stopAfterHours,
+  stopAfterBids: s.stopAfterBids,
+  enabled: s.enabled,
+  lastFiredOn: s.lastFiredOn,
+  description: describeSchedule(s),
+});
 
 export class AutobidService {
   private readonly now: () => Date;
@@ -61,8 +77,77 @@ export class AutobidService {
     }
 
     const updated = await this.repo.update(this.db, account.id, patch);
-    await this.audit.record({ actorUserId, accountId: account.id, action: "autobid.updated", details: { fields: Object.keys(input).filter((k) => input[k as keyof AutobidUpdate] !== undefined), enabled: updated.enabled } });
+    await this.audit.record({ actorUserId, accountId: account.id, action: "autobid.updated", details: { fields: Object.keys(input).filter((k) => input[k as keyof AutobidUpdate] !== undefined), enabled: updated.enabled, change: updated.enabled && !current.enabled ? "turned_on" : !updated.enabled && current.enabled ? "turned_off" : "settings" } });
     return this.view(updated);
+  }
+
+  // ---- schedules (a weekly time to start autobidding by itself) -----------------------------------------------
+
+  async listSchedules(accountId: number): Promise<ScheduleView[]> {
+    return (await this.repo.listSchedules(this.db, accountId)).map(toScheduleView);
+  }
+
+  async createSchedule(actorUserId: number, accountId: number, input: ScheduleInput): Promise<ScheduleView> {
+    if ((await this.repo.countSchedules(this.db, accountId)) >= MAX_SCHEDULES_PER_ACCOUNT) {
+      throw new PreconditionFailedError(`An account can have at most ${MAX_SCHEDULES_PER_ACCOUNT} schedules.`, { code: "TOO_MANY_SCHEDULES" });
+    }
+    const row = await this.repo.insertSchedule(this.db, accountId, input);
+    await this.audit.record({ actorUserId, accountId, action: "autobid_schedule.created", details: { id: row.id } });
+    return toScheduleView(row);
+  }
+
+  async updateSchedule(actorUserId: number, accountId: number, id: number, input: ScheduleInput): Promise<ScheduleView> {
+    const row = await this.repo.updateSchedule(this.db, accountId, id, input);
+    if (!row) throw new NotFoundError("Schedule not found");
+    await this.audit.record({ actorUserId, accountId, action: "autobid_schedule.updated", details: { id } });
+    return toScheduleView(row);
+  }
+
+  async deleteSchedule(actorUserId: number, accountId: number, id: number): Promise<void> {
+    if (!(await this.repo.deleteSchedule(this.db, accountId, id))) throw new NotFoundError("Schedule not found");
+    await this.audit.record({ actorUserId, accountId, action: "autobid_schedule.deleted", details: { id } });
+  }
+
+  /**
+   * One pass over every schedule (the ops worker runs it each minute). A schedule that is due starts autobidding with its own
+   * limits, once a day: the start is claimed with one statement, so two passes or two workers cannot both start it. It never
+   * takes over a session that is already running, and an account that cannot bid right now (paused, token expired) is left
+   * unclaimed, so a later pass inside the catch-up window can still start it. The kill switch is not consulted here: it is
+   * checked again for every bid, as always.
+   */
+  async runDueSchedules(usable: ReadonlyMap<number, AccountRecord>): Promise<ScheduleRunSummary> {
+    const now = this.now();
+    const summary: ScheduleRunSummary = { started: 0, skipped: 0, waiting: 0, startedElsewhere: 0 };
+    for (const schedule of await this.repo.listEnabledSchedules(this.db)) {
+      const decision = isDue(schedule, now);
+      if (!decision.due) continue;
+      if (!usable.has(schedule.accountId)) {
+        summary.waiting++;
+        continue;
+      }
+      if (!(await this.repo.claimSchedule(this.db, schedule.id, decision.localDate))) {
+        summary.startedElsewhere++;
+        continue;
+      }
+      const current = await this.repo.getOrCreate(this.db, schedule.accountId);
+      if (current.enabled) {
+        await this.audit.record({ accountId: schedule.accountId, action: "autobid.scheduled_skipped", details: { scheduleId: schedule.id, reason: "autobidding was already on" } });
+        summary.skipped++;
+        continue;
+      }
+      const hours = schedule.stopAfterHours;
+      await this.repo.update(this.db, schedule.accountId, {
+        enabled: true,
+        stoppedReason: null,
+        timeLimitMinutes: hours === null ? null : hours * 60,
+        timeLimitUntil: hours === null ? null : new Date(now.getTime() + hours * 3_600_000),
+        bidsLimit: schedule.stopAfterBids,
+        bidsPlaced: 0,
+      });
+      await this.audit.record({ accountId: schedule.accountId, action: "autobid.scheduled_started", details: { scheduleId: schedule.id, stopAfterHours: hours, stopAfterBids: schedule.stopAfterBids } });
+      summary.started++;
+    }
+    return summary;
   }
 
   // ---- used by the orchestrator (the system acting, not a logged-in user) ---------------------------------------

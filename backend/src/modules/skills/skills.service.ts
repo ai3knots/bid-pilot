@@ -1,11 +1,30 @@
 import type { Db } from "../../infra/db/client.js";
 import { withTransaction } from "../../infra/db/client.js";
+import { LocalRateLimitError } from "../../infra/freelancer/rateLimited.js";
 import { FlnError } from "../../infra/freelancer/reader.js";
-import { ConflictError, NotFoundError, UpstreamError, ValidationError } from "../../shared/errors/appError.js";
+import type { AttemptLimiter } from "../../infra/redis/attemptLimiter.js";
+import type { JsonCache } from "../../infra/redis/jsonCache.js";
+import { ConflictError, NotFoundError, RateLimitedError, UpstreamError, ValidationError } from "../../shared/errors/appError.js";
 import type { AccountsService, ProfileSkill } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
 import type { SkillsRepository } from "./skills.repository.js";
-import { toSkillView, type SkillView, type SyncSummary } from "./skills.types.js";
+import { toSkillView, type CatalogSkill, type SkillView, type SyncSummary } from "./skills.types.js";
+
+/** What searching Freelancer's skill list needs: a cache (one hour) and a per-person throttle. */
+export interface SkillCatalogDeps {
+  cache: JsonCache;
+  limiter: AttemptLimiter;
+}
+
+const CATALOG_TTL_SECONDS = 3600;
+const CATALOG_MAX_RESULTS = 20;
+
+/** Freelancer answers with a list, or an object keyed by id; anything without a numeric id and a text name is dropped. */
+function parseJobs(body: unknown): { id: number; name: string }[] {
+  const result = (body as { result?: unknown } | null | undefined)?.result;
+  const list = Array.isArray(result) ? result : result && typeof result === "object" ? Object.values(result) : [];
+  return (list as { id?: unknown; name?: unknown }[]).filter((j): j is { id: number; name: string } => typeof j?.id === "number" && typeof j?.name === "string").map((j) => ({ id: j.id, name: j.name }));
+}
 
 export class SkillsService {
   constructor(
@@ -13,6 +32,7 @@ export class SkillsService {
     private readonly repo: SkillsRepository,
     private readonly accounts: AccountsService,
     private readonly audit: AuditService,
+    private readonly catalog?: SkillCatalogDeps,
   ) {}
 
   async list(accountId: number): Promise<SkillView[]> {
@@ -66,6 +86,37 @@ export class SkillsService {
     return summary;
   }
 
+  /**
+   * Searches Freelancer's list of skills by name, for the "add an excluded skill" type-ahead. Answers are cached for an hour
+   * and each person is limited to 30 searches a minute; the call itself has its own small budget, apart from the poller's.
+   * The skills the account already has are marked, so the page can grey them out.
+   */
+  async searchCatalog(userId: number, accountId: number, query: string): Promise<CatalogSkill[]> {
+    if (!this.catalog) throw new Error("the skill catalog is not configured");
+    const term = query.trim().replace(/\s+/g, " ").toLowerCase();
+    const throttle = await this.catalog.limiter.hit("skill-catalog", String(userId), 30, 60);
+    if (!throttle.allowed) throw new RateLimitedError("Too many skill searches. Try again shortly.", throttle.retryAfterSeconds);
+
+    let found = await this.catalog.cache.get<{ id: number; name: string }[]>(`skills:${term}`);
+    if (!found) {
+      const reader = await this.accounts.readerFor(accountId);
+      try {
+        found = parseJobs((await reader.get("/api/projects/0.1/jobs/search/", { job_names: [term] })).body);
+      } catch (err) {
+        if (err instanceof LocalRateLimitError) throw new RateLimitedError("BidPilot is close to Freelancer's rate limit. Try again shortly.", Math.ceil(err.retryAfterMs / 1000));
+        if (err instanceof FlnError) throw new UpstreamError("Could not search Freelancer's skills", { status: err.status, retryable: err.retryable });
+        throw err;
+      }
+      await this.catalog.cache.set(`skills:${term}`, found, CATALOG_TTL_SECONDS);
+    }
+
+    const mine = new Map((await this.repo.list(this.db, accountId)).map((s) => [s.skillId, s.state]));
+    return found
+      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(term)) - Number(!b.name.toLowerCase().startsWith(term)) || a.name.localeCompare(b.name))
+      .slice(0, CATALOG_MAX_RESULTS)
+      .map((s) => ({ skillId: s.id, name: s.name, inAccount: mine.get(s.id) ?? null }));
+  }
+
   /** Adds a skill by hand. Excluded skills are always manual (FR-011). */
   async add(accountId: number, input: { skillId: number; name: string; state: "included" | "excluded" }): Promise<SkillView> {
     const existing = await this.repo.find(this.db, accountId, input.skillId);
@@ -88,6 +139,24 @@ export class SkillsService {
     });
     if (!updated) throw new NotFoundError("Skill not found");
     return toSkillView(updated);
+  }
+
+  /**
+   * Switches many skills on or off, or includes or excludes them, in one request (the "select all" and "deselect all"
+   * buttons). `"all"` means every skill of the account. Excluding a skill drops its priority, as for a single skill.
+   */
+  async bulkUpdate(actorUserId: number, accountId: number, input: { skillIds: number[] | "all"; enabled?: boolean | undefined; state?: "included" | "excluded" | undefined }): Promise<SkillView[]> {
+    const known = new Set((await this.repo.list(this.db, accountId)).map((s) => s.skillId));
+    const ids = input.skillIds === "all" ? [...known] : [...new Set(input.skillIds)];
+    const unknown = ids.filter((id) => !known.has(id));
+    if (unknown.length) throw new ValidationError([{ path: "skillIds", message: `not skills of this account: ${unknown.join(", ")}` }]);
+    const becomesExcluded = input.state === "excluded";
+    await withTransaction(this.db, async (tx) => {
+      await this.repo.updateMany(tx, accountId, ids, { enabled: input.enabled, state: input.state, ...(becomesExcluded ? { priority: null } : {}) });
+      if (becomesExcluded) await this.repo.compactPriorities(tx, accountId);
+    });
+    await this.audit.record({ actorUserId, accountId, action: "skills.bulk_updated", details: { count: ids.length, ...(input.enabled !== undefined ? { enabled: input.enabled } : {}), ...(input.state !== undefined ? { state: input.state } : {}) } });
+    return this.list(accountId);
   }
 
   /** Removes a skill added by hand. Profile skills cannot be deleted; switch them off or exclude them. */

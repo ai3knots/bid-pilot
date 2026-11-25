@@ -20,6 +20,13 @@ export const toSkillView = (s: SkillRecord): SkillView => ({
   priority: s.priority,
 });
 
+/** A skill found in Freelancer's list, and whether the account already has it. */
+export interface CatalogSkill {
+  skillId: number;
+  name: string;
+  inAccount: "included" | "excluded" | null;
+}
+
 export interface SyncSummary {
   added: number;
   removed: number;

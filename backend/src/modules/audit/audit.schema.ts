@@ -15,5 +15,9 @@ export const auditLog = pgTable(
     details: jsonb("details").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("audit_log_account_created_idx").on(t.accountId, t.createdAt.desc())],
+  (t) => [
+    index("audit_log_account_created_idx").on(t.accountId, t.createdAt.desc()),
+    // Events that belong to a person rather than an account (login, logout) are found by who did them.
+    index("audit_log_actor_created_idx").on(t.actorUserId, t.createdAt.desc()),
+  ],
 );

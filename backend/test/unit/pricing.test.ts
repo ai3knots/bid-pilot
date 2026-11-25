@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PricingError, computeBidPrice, resolvePeriod, type FixedPriceRule, type ProjectBudget } from "../../src/modules/pricing/index.js";
+import { PricingError, computeBidPrice, resolvePeriod, type CurrencyPriceRule, type FixedPriceRule, type ProjectBudget } from "../../src/modules/pricing/index.js";
 import { seededRng } from "../../src/shared/domain/random.js";
 
 const usd = (min: number, max: number, type: "fixed" | "hourly" = "fixed"): ProjectBudget => ({ type, min, max, exchangeRate: 1 });
@@ -139,5 +139,49 @@ describe("resolvePeriod", () => {
   it("uses the default period when the price matches no range (PRD acceptance)", () => {
     expect(resolvePeriod(5000, rules, 5)).toEqual({ days: 5, source: "default" });
     expect(resolvePeriod(10, [], 9)).toEqual({ days: 9, source: "default" });
+  });
+});
+
+describe("computeBidPrice: prices written in the project's own currency", () => {
+  const inr = (min: number, max: number, type: "fixed" | "hourly" = "fixed"): ProjectBudget => ({ type, min, max, exchangeRate: 0.012, currencyCode: "INR" });
+  const s = { lowerPct: 100, higherPct: 100 };
+  const rule = (over: Partial<CurrencyPriceRule> = {}): CurrencyPriceRule => ({ projectType: "fixed", currencyCode: "INR", budgetMin: 12_500, budgetMax: 37_500, price: 20_000, ...over });
+
+  it("uses the price as written, with no conversion, when a rule's range holds the budget", () => {
+    const r = computeBidPrice(inr(12_500, 37_500), s, [], { minimum: 0, maximum: 1_000_000 }, zero, [rule()]);
+    expect(r).toMatchObject({ amount: 20_000, source: "currency_rule", clamped: false });
+    expect(r.amountUsd).toBeCloseTo(240, 2); // 20,000 rupees at 0.012
+  });
+
+  it("beats a USD rule and the formula", () => {
+    const usdRule: FixedPriceRule = { projectType: "fixed", budgetMinUsd: 0, budgetMaxUsd: 100_000, priceUsd: 999 };
+    expect(computeBidPrice(inr(12_500, 37_500), s, [usdRule], { minimum: 0, maximum: 1_000_000 }, zero, [rule()]).source).toBe("currency_rule");
+  });
+
+  it("falls back to the USD rules, then the formula, when no currency rule applies", () => {
+    const usdRule: FixedPriceRule = { projectType: "fixed", budgetMinUsd: 0, budgetMaxUsd: 100_000, priceUsd: 300 };
+    expect(computeBidPrice(inr(12_500, 37_500), s, [usdRule], { minimum: 0, maximum: 1_000_000 }, zero, [rule({ budgetMin: 100_000, budgetMax: 200_000 })]).source).toBe("fixed_rule");
+    expect(computeBidPrice(inr(12_500, 37_500), s, [], { minimum: 0, maximum: 1_000_000 }, zero, [rule({ currencyCode: "GBP" })]).source).toBe("formula");
+    expect(computeBidPrice(inr(12_500, 37_500), s, [], { minimum: 0, maximum: 1_000_000 }, zero, []).source).toBe("formula");
+  });
+
+  it("applies only to the same currency and the same project type, and ignores case", () => {
+    const b = { minimum: 0, maximum: 1_000_000 };
+    expect(computeBidPrice(inr(12_500, 37_500), s, [], b, zero, [rule({ projectType: "hourly" })]).source).toBe("formula");
+    expect(computeBidPrice({ ...inr(12_500, 37_500), currencyCode: "inr" }, s, [], b, zero, [rule()]).source).toBe("currency_rule");
+    expect(computeBidPrice({ type: "fixed", min: 12_500, max: 37_500, exchangeRate: 0.012 }, s, [], b, zero, [rule()]).source).toBe("formula"); // the project's currency is unknown
+  });
+
+  it("needs the whole budget range inside the rule's range, and takes the narrowest rule", () => {
+    const b = { minimum: 0, maximum: 1_000_000 };
+    expect(computeBidPrice(inr(12_500, 80_000), s, [], b, zero, [rule()]).source).toBe("formula"); // sticks out above
+    const wide = rule({ budgetMin: 0, budgetMax: 100_000, price: 50_000 });
+    expect(computeBidPrice(inr(12_500, 37_500), s, [], b, zero, [wide, rule()]).amount).toBe(20_000); // narrower wins
+    expect(computeBidPrice(inr(12_500, 37_500), s, [], b, zero, [rule(), wide]).amount).toBe(20_000); // whatever the order
+  });
+
+  it("is still held inside the range Freelancer allows", () => {
+    const r = computeBidPrice(inr(12_500, 37_500), s, [], { minimum: 25_000, maximum: 30_000 }, zero, [rule()]);
+    expect(r).toMatchObject({ amount: 25_000, clamped: true, source: "currency_rule" });
   });
 });

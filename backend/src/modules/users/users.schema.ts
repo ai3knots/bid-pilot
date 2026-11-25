@@ -11,6 +11,16 @@ export const users = pgTable(
     passwordHash: text("password_hash").notNull(),
     role: text("role", { enum: ["admin", "operator"] }).notNull().default("operator"),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    /**
+     * The authenticator-app secret, encrypted (a sealed JSON string, bound to this user). While `totpEnabledAt` is null it is a
+     * pending setup that signing in does not yet ask for.
+     */
+    totpSecret: text("totp_secret"),
+    totpEnabledAt: timestamp("totp_enabled_at", { withTimezone: true }),
+    /** The last time step a code was accepted for, so a code cannot be used twice. */
+    totpLastStep: bigint("totp_last_step", { mode: "number" }),
+    /** Hashes of the recovery codes not used yet. A code is removed when it is used. */
+    recoveryCodesHash: text("recovery_codes_hash").array().notNull().default(sql`'{}'::text[]`),
     ...timestamps,
   },
   (t) => [

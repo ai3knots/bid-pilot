@@ -1,11 +1,45 @@
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { compact } from "../../shared/domain/object.js";
 import { numberToNumeric } from "../../shared/domain/money.js";
 import { bidAttempts, bids } from "./bids.schema.js";
-import type { BidRecord, BidStatus, NewBid } from "./bids.types.js";
+import { withinRange } from "../../infra/db/dateRange.js";
+import type { BidRecord, BidStatus, DateRange, NewBid } from "./bids.types.js";
 
 const num = (v: number | null): string | null => (v === null ? null : numberToNumeric(v));
+
+/** The bids created on those calendar dates in that time zone. */
+const within = (r: DateRange): SQL => withinRange(bids.createdAt, r);
+
+/** A bid read back from Freelancer that BidPilot did not place. */
+export interface ExternalBidRow {
+  accountId: number;
+  freelancerProjectId: number;
+  freelancerBidId: number;
+  projectTitle: string;
+  projectPostedAt: Date;
+  currencyCode: string;
+  budgetMin: number | null;
+  budgetMax: number | null;
+  projectType: string;
+  sealed: boolean;
+  amount: number;
+  periodDays: number;
+  description: string;
+  placedAt: Date;
+}
+
+/** One day of the stats: counts of bids BidPilot or the person made (placed or simulated), split by how they were made. */
+export interface DayStats {
+  day: string;
+  ai: number;
+  basic: number;
+  external: number;
+  placed: number;
+  simulated: number;
+  inputTokens: number;
+  outputTokens: number;
+}
 
 export class BidsRepository {
   /**
@@ -23,6 +57,12 @@ export class BidsRepository {
       currencyCode: b.currencyCode,
       budgetMin: num(b.budgetMin),
       budgetMax: num(b.budgetMax),
+      projectType: b.projectType,
+      projectSummary: b.projectSummary,
+      projectSkills: b.projectSkills,
+      clientCountry: b.clientCountry,
+      clientRating: num(b.clientRating),
+      sealed: b.sealed ?? false,
       avgBidAtBid: num(b.avgBidAtBid),
       bidCountAtBid: b.bidCountAtBid,
       source: b.source,
@@ -87,23 +127,118 @@ export class BidsRepository {
     return rows.map((r) => r.description);
   }
 
+  /**
+   * Stores a bid that was placed directly on freelancer.com. It never replaces a bid BidPilot already has for the project
+   * (the unique key decides), so what BidPilot recorded about its own bid is never overwritten by a copy read back.
+   * Returns whether a row was added.
+   */
+  async insertExternal(exec: Executor, b: ExternalBidRow): Promise<boolean> {
+    const rows = await exec
+      .insert(bids)
+      .values({
+        accountId: b.accountId,
+        projectId: null,
+        freelancerProjectId: b.freelancerProjectId,
+        projectTitle: b.projectTitle,
+        projectPostedAt: b.projectPostedAt,
+        currencyCode: b.currencyCode,
+        budgetMin: num(b.budgetMin),
+        budgetMax: num(b.budgetMax),
+        projectType: b.projectType,
+        sealed: b.sealed,
+        source: "external",
+        kind: "basic",
+        amount: numberToNumeric(b.amount),
+        periodDays: b.periodDays,
+        description: b.description,
+        status: "placed",
+        freelancerBidId: b.freelancerBidId,
+        placedAt: b.placedAt,
+        createdAt: b.placedAt,
+      })
+      .onConflictDoNothing({ target: [bids.accountId, bids.freelancerProjectId] })
+      .returning({ id: bids.id });
+    return rows.length > 0;
+  }
+
   /** Bids really placed since a moment, for the monthly allowance. Simulated bids never count: they used nothing. */
   async countPlacedSince(exec: Executor, accountId: number, since: Date): Promise<number> {
     const [row] = await exec
       .select({ n: sql<number>`count(*)::int` })
       .from(bids)
-      .where(and(eq(bids.accountId, accountId), eq(bids.status, "placed"), gte(bids.placedAt, since)));
+      // A bid placed by hand on freelancer.com is not "what BidPilot has placed": the allowance counts BidPilot's own.
+      .where(and(eq(bids.accountId, accountId), eq(bids.status, "placed"), sql`${bids.source} <> 'external'`, gte(bids.placedAt, since)));
     return row?.n ?? 0;
   }
 
-  /** Newest first, keyset-paginated on (created_at, id). */
-  async list(exec: Executor, accountId: number, limit: number, after?: { createdAt: Date; id: number }): Promise<BidRecord[]> {
+  /** Newest first, keyset-paginated on (created_at, id), optionally only the bids made on some calendar dates. */
+  async list(exec: Executor, accountId: number, limit: number, after?: { createdAt: Date; id: number }, range?: DateRange): Promise<BidRecord[]> {
     return exec
       .select()
       .from(bids)
-      .where(and(eq(bids.accountId, accountId), after ? sql`(${bids.createdAt}, ${bids.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined))
+      .where(and(eq(bids.accountId, accountId), range ? within(range) : undefined, after ? sql`(${bids.createdAt}, ${bids.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined))
       .orderBy(desc(bids.createdAt), desc(bids.id))
       .limit(limit + 1);
+  }
+
+  /** How many rows the history has for the account (every status, as the list does), optionally only those made on some calendar dates. */
+  async count(exec: Executor, accountId: number, range?: DateRange): Promise<number> {
+    const [row] = await exec
+      .select({ n: sql<number>`count(*)::int` })
+      .from(bids)
+      .where(and(eq(bids.accountId, accountId), range ? within(range) : undefined));
+    return row?.n ?? 0;
+  }
+
+  /** Per calendar day (in the range's time zone): bids by kind and source, and AI tokens. Days with no bids are absent. */
+  async dailyStats(exec: Executor, accountId: number, range: DateRange): Promise<DayStats[]> {
+    // Grouped by position: the zone is a query parameter, so the same expression written twice would not be recognised as equal.
+    return exec
+      .select({
+        day: sql<string>`to_char((${bids.createdAt} AT TIME ZONE ${range.tz})::date, 'YYYY-MM-DD')`,
+        ai: sql<number>`(count(*) filter (where ${bids.source} <> 'external' and ${bids.kind} = 'ai'))::int`,
+        basic: sql<number>`(count(*) filter (where ${bids.source} <> 'external' and ${bids.kind} = 'basic'))::int`,
+        external: sql<number>`(count(*) filter (where ${bids.source} = 'external'))::int`,
+        placed: sql<number>`(count(*) filter (where ${bids.status} = 'placed'))::int`,
+        simulated: sql<number>`(count(*) filter (where ${bids.status} = 'simulated'))::int`,
+        inputTokens: sql<number>`coalesce(sum(${bids.aiInputTokens}), 0)::int`,
+        outputTokens: sql<number>`coalesce(sum(${bids.aiOutputTokens}), 0)::int`,
+      })
+      .from(bids)
+      .where(and(eq(bids.accountId, accountId), sql`${bids.status} in ('placed', 'simulated')`, within(range)))
+      .groupBy(sql`1`)
+      .orderBy(sql`1`);
+  }
+
+  /** AI bids in the range by the model that wrote them. */
+  async modelStats(exec: Executor, accountId: number, range: DateRange): Promise<{ model: string; count: number; inputTokens: number; outputTokens: number }[]> {
+    const rows = await exec
+      .select({
+        model: bids.aiModel,
+        count: sql<number>`count(*)::int`,
+        inputTokens: sql<number>`coalesce(sum(${bids.aiInputTokens}), 0)::int`,
+        outputTokens: sql<number>`coalesce(sum(${bids.aiOutputTokens}), 0)::int`,
+      })
+      .from(bids)
+      .where(and(eq(bids.accountId, accountId), eq(bids.kind, "ai"), sql`${bids.status} in ('placed', 'simulated')`, within(range)))
+      .groupBy(bids.aiModel)
+      .orderBy(desc(sql`count(*)`), bids.aiModel);
+    return rows.map((r) => ({ ...r, model: r.model ?? "unknown" }));
+  }
+
+  /** The bids made on some calendar dates (placed or simulated), newest first, for the spreadsheet. Fetches one more than `limit` so a caller can tell it was too many. */
+  async listForExport(exec: Executor, accountId: number, range: DateRange, limit: number): Promise<BidRecord[]> {
+    return exec
+      .select()
+      .from(bids)
+      .where(and(eq(bids.accountId, accountId), sql`${bids.status} in ('placed', 'simulated')`, within(range)))
+      .orderBy(desc(bids.createdAt), desc(bids.id))
+      .limit(limit + 1);
+  }
+
+  /** Every try at sending one bid, oldest first. */
+  async attemptsOf(exec: Executor, bidId: number): Promise<(typeof bidAttempts.$inferSelect)[]> {
+    return exec.select().from(bidAttempts).where(eq(bidAttempts.bidId, bidId)).orderBy(bidAttempts.attemptNo);
   }
 
   /** Reservations left `pending` for too long: the process died between reserving and recording the outcome. */

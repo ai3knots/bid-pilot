@@ -248,7 +248,7 @@ export class AccountsService {
   }
 
   private async view(a: AccountRecord): Promise<AccountView> {
-    const token = await this.deps.repo.activeToken(this.deps.db, a.id);
+    const [token, autobidEnabled] = await Promise.all([this.deps.repo.activeToken(this.deps.db, a.id), this.deps.repo.autobidEnabled(this.deps.db, a.id)]);
     return {
       id: a.id,
       label: a.label,
@@ -259,6 +259,7 @@ export class AccountsService {
       allowanceResetDay: a.allowanceResetDay,
       pausedReason: a.pausedReason,
       showExcludedSkillsInSearch: a.showExcludedSkillsInSearch,
+      autobidEnabled,
       token: token ? this.statusOf(token) : null,
       createdAt: a.createdAt.toISOString(),
     };

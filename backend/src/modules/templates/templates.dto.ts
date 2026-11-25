@@ -21,6 +21,8 @@ export const templateBody = z.object({
     .refine((ids) => new Set(ids).size === ids.length, "must not contain duplicates"),
 });
 
+export const templatePreviewBody = z.object({ skillId: z.number().int().positive() });
+
 export const templateListQuery = pageQuery.extend({
   sort: z.enum(["createdAt", "category"]).default("createdAt"),
   categoryId: z.coerce.number().int().positive().optional(),

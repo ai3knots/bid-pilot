@@ -25,6 +25,8 @@ export interface AccountView {
   allowanceResetDay: number;
   pausedReason: string | null;
   showExcludedSkillsInSearch: boolean;
+  /** Whether autobidding is switched on right now (read from the autobid settings, so the account switcher needs no second call). */
+  autobidEnabled: boolean;
   token: TokenStatus | null;
   createdAt: string;
 }

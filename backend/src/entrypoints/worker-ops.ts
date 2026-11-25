@@ -7,6 +7,8 @@ import { createShutdown } from "../infra/http/shutdown.js";
 import { LeaderLock } from "../infra/redis/leaderLock.js";
 
 const EVERY_MS = 60_000;
+/** Bids placed by hand on freelancer.com are read back this often (one list call per account). */
+const IMPORT_EVERY_MS = 5 * 60_000;
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -18,13 +20,22 @@ async function main(): Promise<void> {
   const controller = new AbortController();
   const loop = (async () => {
     let held = false;
+    let lastImport = 0;
     try {
       while (!controller.signal.aborted) {
         if (await lock.acquireOrRenew()) {
           held = true;
           try {
+            // Schedules first, so an account a schedule has just switched on has its waiting projects picked up in the same pass.
+            const schedules = await bidding.orchestrator.runSchedules();
+            if (schedules.started || schedules.skipped || schedules.startedElsewhere) logger.info(schedules, "schedules run");
             const result = await bidding.orchestrator.reconcile();
             if (result.enqueued || result.abandoned || result.expiredLimits) logger.info(result, "reconciled");
+            if (Date.now() - lastImport >= IMPORT_EVERY_MS) {
+              lastImport = Date.now();
+              const imported = await container.services.externalBids.importAll();
+              if (imported.imported || imported.failed) logger.info(imported, "external bids imported");
+            }
           } catch (err) {
             logger.error({ err }, "reconcile failed");
           }

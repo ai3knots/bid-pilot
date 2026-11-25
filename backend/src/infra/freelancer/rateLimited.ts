@@ -16,6 +16,7 @@ export class LocalRateLimitError extends FlnError {
 /** Which of Freelancer's rate-limit buckets a request path counts against (measured, see config/limits.ts). */
 export function bucketForPath(path: string): RateBucket {
   if (/\/users\/0\.1\/self\/?$/.test(path)) return "self";
+  if (/\/projects\/0\.1\/jobs\/search\/?$/.test(path)) return "catalog";
   if (/\/bidinfo\/?$/.test(path)) return "bids";
   if (/\/projects\/0\.1\/bids\/?$/.test(path)) return "list_bids";
   return "search_details"; // search, project details, and anything unknown: the strictest shared bucket

@@ -6,6 +6,8 @@ export { ManualBidService, type ManualBidInput, type ManualBidResult } from "./b
 export { BidsController } from "./bids.controller.js";
 export { bidsRoutes, projectBidRoutes } from "./bids.routes.js";
 export { allowanceStatus, allowanceWindowStart } from "./bids.allowance.js";
-export { sourceLabel } from "./bids.types.js";
+export { snapshotOf, sourceLabel } from "./bids.types.js";
+export { BidFeedEnricher, aiEligible } from "./bids.feed.js";
+export { ExternalBidImporter, type ImportSummary } from "./bids.import.js";
 export type { AllowanceStatus } from "./bids.allowance.js";
-export type { BidEvents, BidPlan, BidPlanRefusal, BidRecord, BidResultEvent, BidSource, BidView, NewBid } from "./bids.types.js";
+export type { BidDetail, BidEvents, BidPlan, BidPlanRefusal, BidRecord, BidResultEvent, BidSource, BidStats, BidView, DateRange, NewBid } from "./bids.types.js";

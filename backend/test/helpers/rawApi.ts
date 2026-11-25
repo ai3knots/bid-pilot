@@ -16,6 +16,7 @@ export interface RawProjectOptions {
   hireme?: boolean;
   is_seller_kyc_required?: boolean;
   status?: string;
+  language?: string;
 }
 
 export function rawProject(o: RawProjectOptions): Record<string, unknown> {
@@ -37,6 +38,7 @@ export function rawProject(o: RawProjectOptions): Record<string, unknown> {
     hireme: o.hireme ?? false,
     is_seller_kyc_required: o.is_seller_kyc_required ?? false,
     seo_url: "category/slug",
+    language: o.language ?? "en",
   };
 }
 

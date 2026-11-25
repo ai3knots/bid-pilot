@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 import { freelancerAccounts } from "../accounts/accounts.schema.js";
 import { aiTemplates } from "../ai-templates/aiTemplates.schema.js";
@@ -29,6 +29,18 @@ export const bids = pgTable(
     /** Average bid and bid count at the moment we bid (Freelancer does not keep these for us). */
     avgBidAtBid: numeric("avg_bid_at_bid", { precision: 14, scale: 2 }),
     bidCountAtBid: integer("bid_count_at_bid"),
+    /**
+     * More of the project as it was when we bid, copied here because project rows are purged after a few days and My
+     * Projects must keep showing them. All null for bids made before these were captured.
+     */
+    projectType: text("project_type"),
+    /** The start of the project's description (cleaned, 240 characters), for the history row. */
+    projectSummary: text("project_summary"),
+    projectSkills: jsonb("project_skills").$type<{ id: number; name: string }[]>(),
+    clientCountry: text("client_country"),
+    clientRating: numeric("client_rating", { precision: 4, scale: 2 }),
+    /** A sealed bid (Freelancer hides its amount from other bidders). Read from Freelancer for imported bids; never set by us. */
+    sealed: boolean("sealed").notNull().default(false),
     /** The bid's origin. Freelancer's own bid object has no such field, so we record it (PRD FR-152). */
     source: text("source", { enum: ["autobid", "quick", "custom_ui", "external"] }).notNull(),
     kind: text("kind", { enum: ["ai", "basic"] }).notNull(),

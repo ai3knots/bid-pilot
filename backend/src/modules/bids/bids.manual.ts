@@ -13,7 +13,7 @@ import { checkProposalQuality } from "../proposals/index.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidSender } from "./bids.sender.js";
 import type { BidsService } from "./bids.service.js";
-import type { AiUsage, BidEvents, BidSource, BidView } from "./bids.types.js";
+import { snapshotOf, type AiUsage, type BidEvents, type BidSource, type BidView } from "./bids.types.js";
 
 const LOCK_TTL_MS = 120_000;
 const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
@@ -163,6 +163,7 @@ export class ManualBidService {
       budgetMax: project.budgetMax,
       avgBidAtBid: project.bidAvg,
       bidCountAtBid: project.bidCount,
+      ...snapshotOf(project, client),
       source,
       kind,
       amount,

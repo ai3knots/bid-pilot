@@ -1,0 +1,115 @@
+// How a recorded action reads on the Activity page: its message, whether it is "Important", and which icon it takes.
+// Pure: an action and its details in, words out. The audit log stays a record of facts; this is only how they are shown.
+
+/** The icon names the reference product's activity page uses. */
+export type ActivityKind = "bidding" | "expiring" | "fingerprint" | "login-fail" | "login" | "logout" | "renewal" | "setting" | "template" | "thumbsup";
+export type Importance = "important" | "other";
+
+export interface ActivityDescription {
+  importance: Importance;
+  kind: ActivityKind;
+  message: string;
+}
+
+type Details = Record<string, unknown>;
+interface Rule {
+  importance: Importance | ((d: Details) => Importance);
+  kind: ActivityKind;
+  message: (d: Details) => string;
+}
+
+const text = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : undefined);
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const kindLabel = (d: Details): string => (d["kind"] === "ai" ? "AI" : "Bid");
+const withReason = (base: string, d: Details): string => (text(d["reason"]) ? `${base}: ${text(d["reason"])}` : base);
+
+/** The three actions a thing can have done to it: added, changed, deleted. */
+const crud = (key: string, noun: string, kind: ActivityKind = "template"): Record<string, Rule> => ({
+  [`${key}.created`]: { importance: "other", kind, message: () => `${noun} added` },
+  [`${key}.updated`]: { importance: "other", kind, message: () => `${noun} changed` },
+  [`${key}.deleted`]: { importance: "other", kind, message: () => `${noun} deleted` },
+});
+
+const RULES: Record<string, Rule> = {
+  // Signing in and out (not tied to one account, so they show on every account's page of the person who did them).
+  "auth.login": {
+    importance: "other",
+    kind: "login",
+    message: (d) => (d["secondFactor"] === "recovery" ? "Logged in using password and a recovery code" : d["secondFactor"] === "totp" ? "Logged in using password and an authenticator code" : "Logged in using password"),
+  },
+  "auth.2fa_enabled": { importance: "important", kind: "fingerprint", message: () => "Two-factor sign-in turned on" },
+  "auth.2fa_disabled": { importance: "important", kind: "fingerprint", message: () => "Two-factor sign-in turned off" },
+  "auth.2fa_failed": { importance: "important", kind: "login-fail", message: () => "A wrong two-factor code was entered" },
+  "auth.recovery_code_used": { importance: "important", kind: "fingerprint", message: (d) => (num(d["remaining"]) !== undefined ? `A recovery code was used (${plural(num(d["remaining"]) ?? 0, "code")} left)` : "A recovery code was used") },
+  "auth.logout": { importance: "other", kind: "logout", message: () => "Logged out" },
+  "auth.password_changed": { importance: "important", kind: "fingerprint", message: (d) => (num(d["otherSessionsRevoked"]) ? `Password changed, ${plural(num(d["otherSessionsRevoked"]) ?? 0, "other session")} signed out` : "Password changed") },
+
+  // Autobidding
+  "autobid.updated": {
+    importance: (d) => (d["change"] === "turned_on" || d["change"] === "turned_off" ? "important" : "other"),
+    kind: "bidding",
+    message: (d) => (d["change"] === "turned_on" ? "Auto bidding turned on" : d["change"] === "turned_off" ? "Auto bidding turned off" : "Auto bidding settings changed"),
+  },
+  "autobid.stopped": { importance: "important", kind: "bidding", message: (d) => withReason("Auto bidding stopped", d) },
+  "autobid.scheduled_started": {
+    importance: "important",
+    kind: "bidding",
+    message: (d) => {
+      const hours = num(d["stopAfterHours"]);
+      const bids = num(d["stopAfterBids"]);
+      const limits = [hours !== undefined ? plural(hours, "hour") : null, bids !== undefined ? plural(bids, "bid") : null].filter(Boolean);
+      return `Scheduled auto bidding turned on${limits.length ? `. Stops after ${limits.join(" or ")}, whichever happens first` : ""}`;
+    },
+  },
+  "autobid.scheduled_skipped": { importance: "important", kind: "bidding", message: (d) => withReason("Scheduled auto bidding did not start", d) },
+  ...crud("autobid_schedule", "Autobid schedule", "bidding"),
+  "killswitch.activated": { importance: "important", kind: "bidding", message: (d) => withReason(`Kill switch turned on${d["scope"] === "global" ? " for every account" : ""}`, d) },
+  "killswitch.cleared": { importance: "important", kind: "bidding", message: (d) => `Kill switch turned off${d["scope"] === "global" ? " for every account" : ""}` },
+
+  // The Freelancer account and its token
+  "account.connected": { importance: "other", kind: "thumbsup", message: () => "Freelancer account connected" },
+  "account.updated": { importance: "other", kind: "setting", message: () => "Account settings changed" },
+  "account.restricted": { importance: "important", kind: "login-fail", message: (d) => withReason("Account stopped after a Freelancer restriction", d) },
+  "token.replaced": { importance: "important", kind: "renewal", message: () => "Freelancer token replaced" },
+  "token.expired": { importance: "important", kind: "expiring", message: () => "Freelancer token expired" },
+
+  // Settings
+  "filters.updated": { importance: "other", kind: "setting", message: (d) => `${kindLabel(d)} filters changed` },
+  "pricing.updated": { importance: "other", kind: "setting", message: () => "Pricing settings changed" },
+  "price_rules.replaced": { importance: "other", kind: "setting", message: () => "Price rules changed" },
+  "currency_price_rules.replaced": { importance: "other", kind: "setting", message: () => "Prices in other currencies changed" },
+  "period_rules.replaced": { importance: "other", kind: "setting", message: () => "Project period rules changed" },
+  "skills.synced": { importance: "other", kind: "setting", message: (d) => `Skills synced from Freelancer${num(d["added"]) || num(d["removed"]) ? ` (${num(d["added"]) ?? 0} added, ${num(d["removed"]) ?? 0} removed)` : ""}` },
+  "skills.bulk_updated": { importance: "other", kind: "setting", message: (d) => `${plural(num(d["count"]) ?? 0, "skill")} ${d["state"] === "excluded" ? "excluded" : d["state"] === "included" ? "included" : d["enabled"] === false ? "switched off" : "switched on"}` },
+  "skill.created": { importance: "other", kind: "setting", message: () => "Skill added" },
+  "skill.updated": { importance: "other", kind: "setting", message: () => "Skill changed" },
+  "skill.deleted": { importance: "other", kind: "setting", message: () => "Skill removed" },
+  "skill.priority_changed": { importance: "other", kind: "setting", message: () => "Skill priority changed" },
+  "skill.priority_reset": { importance: "other", kind: "setting", message: () => "Skill priority reset" },
+  ...crud("skill_set", "Skill set", "setting"),
+  ...crud("template", "Template"),
+  ...crud("template_category", "Template category"),
+  "template_category.moved": { importance: "other", kind: "template", message: () => "Template category moved" },
+  "template_category.defaults_created": { importance: "other", kind: "template", message: () => "Default template categories added" },
+  ...crud("ai_template", "AI template"),
+};
+
+const IMPORTANT_ALWAYS = Object.entries(RULES)
+  .filter(([, r]) => r.importance === "important")
+  .map(([action]) => action);
+
+/** Every action whose entries are important whatever their details say (the SQL for the Important tab uses it). */
+export const IMPORTANT_ACTIONS: readonly string[] = IMPORTANT_ALWAYS;
+
+/** An unknown action is shown as plain words rather than hidden or breaking the page: "some.thing_done" becomes "Some thing done". */
+const humanise = (action: string): string => {
+  const words = action.replace(/[._]+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Something happened";
+};
+
+export function describeAction(action: string, details: Details = {}): ActivityDescription {
+  const rule = RULES[action];
+  if (!rule) return { importance: "other", kind: "setting", message: humanise(action) };
+  return { importance: typeof rule.importance === "function" ? rule.importance(details) : rule.importance, kind: rule.kind, message: rule.message(details) };
+}

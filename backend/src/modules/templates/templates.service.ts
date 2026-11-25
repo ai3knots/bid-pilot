@@ -1,8 +1,9 @@
 import type { Db } from "../../infra/db/client.js";
 import { withTransaction } from "../../infra/db/client.js";
 import { isUniqueViolation } from "../../infra/db/errors.js";
-import { ConflictError, NotFoundError, ValidationError } from "../../shared/errors/appError.js";
-import { BASIC_WILDCARDS, findWildcards } from "../proposals/index.js";
+import type { Rng } from "../../shared/domain/random.js";
+import { ConflictError, NotFoundError, PreconditionFailedError, ValidationError } from "../../shared/errors/appError.js";
+import { BASIC_WILDCARDS, assembleProposal, findWildcards } from "../proposals/index.js";
 import type { SkillsService } from "../skills/index.js";
 import type { TemplatesRepository } from "./templates.repository.js";
 import { DEFAULT_CATEGORIES, toCategoryView, type CategoryView, type TemplateSort, type TemplateView } from "./templates.types.js";
@@ -81,6 +82,34 @@ export class TemplatesService {
       if (!(await this.repo.deleteCategory(tx, accountId, id))) throw new NotFoundError("Category not found");
       await this.repo.setCategoryOrder(tx, accountId, (await this.repo.listCategories(tx, accountId)).map((c) => c.id));
     });
+  }
+
+  /**
+   * What a bid would read like for one skill, from the account's templates, with no project: the Preview on the templates
+   * page. The project is a made-up sample (its title and country are returned so nobody takes the text for a real bid),
+   * the client's name has no source so the owner wildcards read "there", and nothing is stored. Each call may pick other
+   * templates, like Generate Random Bid.
+   */
+  async preview(accountId: number, skillId: number, rng: Rng = Math.random) {
+    const [skill] = await this.skills.requireIncluded(accountId, [skillId], "skillId");
+    const [assembly, accountSkills] = await Promise.all([this.assemblyData(accountId), this.skills.list(accountId)]);
+    const sample = { projectTitle: "Sample project", country: "United States" };
+    const result = assembleProposal({
+      categories: assembly.categories,
+      templates: assembly.templates,
+      projectSkills: [{ id: skillId, name: skill?.name ?? "" }],
+      accountSkills: accountSkills.map((s) => ({ id: s.skillId, name: s.name, state: s.state, enabled: s.enabled, priority: s.priority })),
+      context: sample,
+      rng,
+      skillId,
+    });
+    if (!result.ok) throw new PreconditionFailedError(`No template is written for this skill: ${result.detail}`, { code: "NO_MATCHING_TEMPLATE" });
+    return { text: result.text, skill: { id: result.skill.id, name: result.skill.name }, templateIds: result.paragraphs.map((p) => p.templateId), unresolved: result.unresolved, sample };
+  }
+
+  /** Which skills have at least one live template, for the "fix your templates" check. */
+  skillIdsWithTemplates(accountId: number): Promise<number[]> {
+    return this.repo.skillIdsWithTemplates(this.db, accountId);
   }
 
   /** Everything the proposal assembler needs: the account's categories and all live templates with their skills. */

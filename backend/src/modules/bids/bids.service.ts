@@ -1,15 +1,21 @@
 import type { Db } from "../../infra/db/client.js";
 import { numericToNumber } from "../../shared/domain/money.js";
 import type { Rng } from "../../shared/domain/random.js";
-import { NotFoundError } from "../../shared/errors/appError.js";
+import { toXlsx } from "../../infra/files/xlsx.js";
+import { addDays, dateIn, datesBetween } from "../../shared/domain/timezone.js";
+import { NotFoundError, PreconditionFailedError } from "../../shared/errors/appError.js";
 import { decodeKeyset, encodeKeyset } from "../../shared/http/cursor.js";
 import type { AccountRecord } from "../accounts/index.js";
 import type { EvaluationRow, MatchingService } from "../matching/index.js";
 import type { ClientFacts, ProjectFacts, ProjectsService } from "../projects/index.js";
 import { allowanceStatus, allowanceWindowStart, type AllowanceStatus } from "./bids.allowance.js";
+import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
-import type { BidsRepository } from "./bids.repository.js";
-import { sourceLabel, type BidPlan, type BidPlanRefusal, type BidRecord, type BidView, type NewBid } from "./bids.types.js";
+import type { BidsRepository, DayStats } from "./bids.repository.js";
+import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidStats, type BidView, type DateRange, type NewBid } from "./bids.types.js";
+
+/** The most bids one spreadsheet holds. */
+export const EXPORT_MAX_ROWS = 5000;
 
 const toView = (b: BidRecord): BidView => {
   const at = b.placedAt ?? b.createdAt;
@@ -33,6 +39,12 @@ const toView = (b: BidRecord): BidView => {
     budget: { min: numericToNumber(b.budgetMin), max: numericToNumber(b.budgetMax) },
     avgBidAtBid: numericToNumber(b.avgBidAtBid),
     bidCountAtBid: b.bidCountAtBid,
+    projectType: b.projectType,
+    summary: b.projectSummary,
+    skills: b.projectSkills,
+    client: b.clientCountry === null && b.clientRating === null ? null : { country: b.clientCountry, rating: numericToNumber(b.clientRating) },
+    sealed: b.sealed,
+    aiModel: b.aiModel,
   };
 };
 
@@ -74,12 +86,53 @@ export class BidsService {
     return { project, client, evaluation, sent: false, plan, alreadyBid: existing !== null && existing.status !== "failed" };
   }
 
-  async history(accountId: number, opts: { limit: number; cursor?: string | undefined }): Promise<{ items: BidView[]; nextCursor: string | null }> {
+  /** The bid history, newest first. `total` counts every bid in the range (not just this page). */
+  async history(accountId: number, opts: { limit: number; cursor?: string | undefined; range?: DateRange | undefined }): Promise<{ items: BidView[]; nextCursor: string | null; total: number }> {
     const after = opts.cursor ? decodeKeyset(opts.cursor) : undefined;
-    const rows = await this.repo.list(this.db, accountId, opts.limit, after ? { createdAt: after.at, id: after.id } : undefined);
+    const [rows, total] = await Promise.all([this.repo.list(this.db, accountId, opts.limit, after ? { createdAt: after.at, id: after.id } : undefined, opts.range), this.repo.count(this.db, accountId, opts.range)]);
     const page = rows.slice(0, opts.limit);
     const last = page.at(-1);
-    return { items: page.map(toView), nextCursor: rows.length > opts.limit && last ? encodeKeyset(last.createdAt, last.id) : null };
+    return { items: page.map(toView), nextCursor: rows.length > opts.limit && last ? encodeKeyset(last.createdAt, last.id) : null, total };
+  }
+
+  /**
+   * The bids made on some calendar dates (placed or simulated; never failed or pending ones) as a spreadsheet. Times are in
+   * the person's time zone. A range with more bids than a sheet should hold is refused rather than cut short.
+   */
+  async exportSpreadsheet(accountId: number, range: DateRange): Promise<{ bytes: Buffer; rows: number }> {
+    const rows = await this.repo.listForExport(this.db, accountId, range, EXPORT_MAX_ROWS);
+    if (rows.length > EXPORT_MAX_ROWS) {
+      throw new PreconditionFailedError(`That range has more than ${EXPORT_MAX_ROWS} bids. Choose a shorter range.`, { code: "TOO_MANY_ROWS", limit: EXPORT_MAX_ROWS });
+    }
+    return { bytes: await toXlsx(EXPORT_HEADERS, exportRows(rows, range.tz), EXPORT_WIDTHS), rows: rows.length };
+  }
+
+  /** One of the account's bids in full. Another account's bid answers 404, like a bid that does not exist. */
+  async detail(accountId: number, id: number): Promise<BidDetail> {
+    const bid = await this.repo.findById(this.db, id);
+    if (!bid || bid.accountId !== accountId) throw new NotFoundError("Bid not found");
+    const attempts = await this.repo.attemptsOf(this.db, bid.id);
+    return {
+      ...toView(bid),
+      text: bid.description,
+      templateIds: bid.templateIds,
+      ai: bid.kind === "ai" ? { templateId: bid.aiTemplateId, model: bid.aiModel, inputTokens: bid.aiInputTokens, outputTokens: bid.aiOutputTokens } : null,
+      attempts: attempts.map((a) => ({ attemptNo: a.attemptNo, startedAt: a.startedAt.toISOString(), durationMs: a.durationMs, httpStatus: a.httpStatus, errorCode: a.errorCode, retryable: a.retryable, outcome: a.outcome })),
+    };
+  }
+
+  /** Bids per day for a range of calendar dates (the last 7 days by default), with the AI split and token use. Empty days are listed as zero. */
+  async stats(accountId: number, input: { range?: DateRange | undefined; tz: string }): Promise<BidStats> {
+    const range = input.range ?? { from: addDays(dateIn(input.tz, this.now()), -6), to: dateIn(input.tz, this.now()), tz: input.tz };
+    const [days, byModel] = await Promise.all([this.repo.dailyStats(this.db, accountId, range), this.repo.modelStats(this.db, accountId, range)]);
+    const byDay = new Map(days.map((d) => [d.day, d]));
+    const daily = datesBetween(range.from, range.to).map((date) => {
+      const d = byDay.get(date);
+      return { date, count: d ? d.ai + d.basic + d.external : 0, ai: d?.ai ?? 0, basic: d?.basic ?? 0, external: d?.external ?? 0 };
+    });
+    const sum = (pick: (d: DayStats) => number) => days.reduce((n, d) => n + pick(d), 0);
+    const totals = { count: daily.reduce((n, d) => n + d.count, 0), ai: sum((d) => d.ai), basic: sum((d) => d.basic), external: sum((d) => d.external), placed: sum((d) => d.placed), simulated: sum((d) => d.simulated) };
+    return { range, daily, totals, tokens: { input: sum((d) => d.inputTokens), output: sum((d) => d.outputTokens) }, byModel };
   }
 
   /** The monthly allowance of the account's plan: what BidPilot has really placed in the current window (PRD FR-081). */

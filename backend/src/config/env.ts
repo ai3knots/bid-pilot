@@ -68,8 +68,12 @@ const schema = z.object({
 
   /** Idle lifetime of a login session (sliding). */
   SESSION_TTL_SECONDS: z.coerce.number().int().min(60).max(30 * 86_400).default(12 * 3600),
+  /** Idle lifetime of a session when "remember me" is ticked at login. */
+  SESSION_REMEMBER_TTL_SECONDS: z.coerce.number().int().min(3600).max(90 * 86_400).default(30 * 86_400),
   /** Set to "true" only behind a reverse proxy you control, so client IPs come from X-Forwarded-For. */
   TRUST_PROXY: bool,
+  /** Serve Swagger UI at /api/v1/docs. Unset means on in development and test, off in production. */
+  API_DOCS: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).transform((v) => v === "true").optional()),
 });
 
 export type Env = z.infer<typeof schema>;

@@ -1,7 +1,8 @@
 // Anti-corruption layer for Freelancer's project endpoints. The raw JSON (shapes verified against the live API on
 // 2026-11-23/24, see Docs/BidPilot – API Findings.md) is validated here once; everything else in BidPilot works with
 // the plain types below and never sees raw API fields. Fields BidPilot does not use are dropped on purpose: client
-// names, cities, ratings per category and the like are never read (PRD NFR-08, data minimisation).
+// names, ratings per category and the like are never read (PRD NFR-08, data minimisation). The client's city is the one
+// location detail kept, because the project card shows it beside the country flag.
 import { z } from "zod";
 import { FlnError, type FreelancerReader } from "./reader.js";
 
@@ -22,12 +23,17 @@ export interface FlnProject {
   isLocal: boolean;
   isHireMe: boolean;
   sellerKycRequired: boolean;
+  /** The path after /projects/ on freelancer.com; with it a project link can be built and a pasted link looked up. */
+  seoUrl: string | null;
+  /** Lower-case language code as Freelancer reports it, for example "en". */
+  language: string | null;
   /** Search results report `pf_only` as false even when it is true; only the details call is authoritative. */
   upgrades: Record<string, boolean>;
 }
 
 export interface FlnClientInfo {
   country: { code: string; name: string } | null;
+  city: string | null;
   paymentVerified: boolean;
   emailVerified: boolean;
   depositMade: boolean;
@@ -72,11 +78,14 @@ const rawProject = z.object({
   local: z.boolean().optional(),
   hireme: z.boolean().optional(),
   is_seller_kyc_required: z.boolean().optional(),
+  seo_url: z.string().optional(),
+  language: z.string().optional(),
   upgrades: upgradesSchema.optional(),
 });
 
 const rating = z.object({ overall: num.nullable().optional() }).optional();
 const rawOwner = z.object({
+  city: z.string().nullish(),
   country: z.object({ code: z.string().optional(), name: z.string().optional() }).optional(),
   reputation: z.object({ entire_history: rating, last12months: rating, last3months: rating }).optional(),
   status: z
@@ -104,6 +113,11 @@ const envelope = z.object({ result: z.unknown() });
 /** A client with no reviews comes back as overall 0. That means unrated, not "rated zero". */
 const ratingOf = (r: { overall?: number | null | undefined } | undefined): number | null => (typeof r?.overall === "number" && r.overall > 0 ? Number(r.overall.toFixed(2)) : null);
 
+/** "/software-development/Fix-Bug/" becomes "software-development/Fix-Bug". */
+export function trimSlashes(path: string): string {
+  return path.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+}
+
 function toProject(raw: z.infer<typeof rawProject>): FlnProject | null {
   const submitted = raw.time_submitted ?? raw.submitdate;
   if (submitted === undefined) return null; // without a posting time the project cannot be aged or measured
@@ -122,6 +136,8 @@ function toProject(raw: z.infer<typeof rawProject>): FlnProject | null {
     isLocal: raw.local ?? false,
     isHireMe: raw.hireme ?? false,
     sellerKycRequired: raw.is_seller_kyc_required ?? false,
+    seoUrl: raw.seo_url ? trimSlashes(raw.seo_url) || null : null,
+    language: raw.language ? raw.language.trim().toLowerCase().slice(0, 12) || null : null,
     upgrades: raw.upgrades ?? {},
   };
 }
@@ -130,6 +146,7 @@ function toClient(raw: z.infer<typeof rawOwner>): FlnClientInfo {
   const s = raw.status ?? {};
   return {
     country: raw.country?.code ? { code: raw.country.code.toUpperCase(), name: raw.country.name ?? raw.country.code.toUpperCase() } : null,
+    city: raw.city?.trim() ? raw.city.trim().slice(0, 100) : null,
     paymentVerified: s.payment_verified === true,
     emailVerified: s.email_verified === true,
     depositMade: s.deposit_made === true,
@@ -217,4 +234,93 @@ export async function fetchBidInfo(reader: FreelancerReader, freelancerProjectId
     defaultAmount: default_bid?.amount ?? null,
     defaultPeriodDays: default_bid?.period ?? null,
   };
+}
+
+// ---- the account's own bids ----------------------------------------------------------------------------------------
+
+/** One bid the account made, whoever made it (BidPilot or a person on freelancer.com), with the project it is on. */
+export interface FlnMyBid {
+  bidId: number;
+  freelancerProjectId: number;
+  amount: number;
+  periodDays: number;
+  description: string;
+  submittedAt: Date;
+  sealed: boolean;
+  project: { title: string; type: string; currencyCode: string; budget: { min: number | null; max: number | null }; postedAt: Date | null } | null;
+}
+
+const rawMyBid = z.object({
+  id: z.number().int().positive(),
+  project_id: z.number().int().positive(),
+  retracted: z.boolean().optional(),
+  amount: num,
+  period: num.optional(),
+  description: z.string().nullish(),
+  time_submitted: num.optional(),
+  submitdate: num.optional(),
+  sealed: z.boolean().optional(),
+});
+
+const rawBidProject = z.object({
+  title: z.string(),
+  type: z.string().optional(),
+  currency: z.object({ code: z.string() }).optional(),
+  budget: z.object({ minimum: num.nullable().optional(), maximum: num.nullable().optional() }).optional(),
+  time_submitted: num.optional(),
+});
+
+export interface MyBidsResult {
+  bids: FlnMyBid[];
+  /** Entries that failed validation and were skipped. Logged by the caller. */
+  malformed: number;
+}
+
+/**
+ * The newest bids an account has made, with their projects (`project_details`). The call is the one checked live on
+ * 2026-11-24 (`bidders[]`, `project_details`, `limit`); it counts against the "list_bids" budget. A bid the bidder withdrew is
+ * left out. A bid whose project the response does not describe is still returned, with `project: null`.
+ */
+export async function fetchMyBids(reader: FreelancerReader, query: { bidderId: number; limit: number }): Promise<MyBidsResult> {
+  const res = await reader.get("/api/projects/0.1/bids/", { bidders: [query.bidderId], project_details: true, limit: query.limit });
+  const rawBids = listOf(res.body, "bids");
+  // The projects come as an object keyed by id (or, in some projections, a list that carries the id).
+  const rawProjects = (envelope.safeParse(res.body).data?.result as { projects?: unknown } | null | undefined)?.projects;
+  const entries: [number, unknown][] = Array.isArray(rawProjects)
+    ? rawProjects.map((p) => [Number((p as { id?: unknown } | null)?.id), p])
+    : rawProjects && typeof rawProjects === "object"
+      ? Object.entries(rawProjects).map(([id, p]) => [Number(id), p])
+      : [];
+  const byId = new Map<number, z.infer<typeof rawBidProject>>();
+  for (const [id, raw] of entries) {
+    const parsed = rawBidProject.safeParse(raw);
+    if (parsed.success && Number.isInteger(id)) byId.set(id, parsed.data);
+  }
+
+  const bids: FlnMyBid[] = [];
+  let malformed = 0;
+  for (const raw of rawBids) {
+    const parsed = rawMyBid.safeParse(raw);
+    const when = parsed.success ? (parsed.data.time_submitted ?? parsed.data.submitdate) : undefined;
+    if (!parsed.success || when === undefined) {
+      malformed++;
+      continue;
+    }
+    const b = parsed.data;
+    if (b.retracted === true) continue;
+    const p = byId.get(b.project_id);
+    bids.push({
+      bidId: b.id,
+      freelancerProjectId: b.project_id,
+      amount: b.amount,
+      periodDays: Math.max(1, Math.round(b.period ?? 1)),
+      description: b.description ?? "",
+      submittedAt: new Date(when * 1000),
+      sealed: b.sealed === true,
+      project: p
+        ? { title: p.title, type: p.type ?? "fixed", currencyCode: p.currency?.code ?? "USD", budget: { min: p.budget?.minimum ?? null, max: p.budget?.maximum ?? null }, postedAt: p.time_submitted === undefined ? null : new Date(p.time_submitted * 1000) }
+        : null,
+    });
+  }
+  return { bids, malformed };
 }

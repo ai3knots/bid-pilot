@@ -95,6 +95,9 @@ services:
       TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
+      SESSION_REMEMBER_TTL_SECONDS: ${SESSION_REMEMBER_TTL_SECONDS:-2592000}
+      # Swagger UI at /api/v1/docs: off in production unless the operator sets API_DOCS=true.
+      API_DOCS: ${API_DOCS:-false}
       # AI proposals: off unless a provider is set. Only the processes that build proposals (api, worker-bid) get these.
       LLM_PROVIDER: ${LLM_PROVIDER:-none}
       LLM_API_KEY: ${LLM_API_KEY:-}

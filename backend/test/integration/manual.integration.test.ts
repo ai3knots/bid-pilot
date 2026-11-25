@@ -129,6 +129,20 @@ describe("Place Bid (one click)", () => {
     expect(await count("SELECT count(*) n FROM audit_log WHERE action = 'bid.simulated' AND (details->>'manual')::boolean AND actor_user_id = $1", [userId])).toBe(1);
   });
 
+  it("copies the project and client onto the bid, so history survives the project being purged", async () => {
+    const m = await match({ project: { title: "Snapshot me" } });
+    expect((await place(m.projectId)).status).toBe(201);
+    const row = await one<{ project_type: string; project_skills: { id: number; name: string }[]; client_country: string; client_rating: string | null; sealed: boolean }>(
+      "SELECT project_type, project_skills, client_country, client_rating, sealed FROM bids WHERE freelancer_project_id = $1",
+      [m.freelancerId],
+    );
+    expect(row).toMatchObject({ project_type: "fixed", client_country: "US", sealed: false });
+    expect(row.project_skills.map((x) => x.name)).toEqual(["PHP", "MySQL"]);
+    // The copy is independent of the project row.
+    await pool.query("DELETE FROM projects WHERE freelancer_project_id = $1", [m.freelancerId]);
+    expect(await one<{ project_type: string }>("SELECT project_type FROM bids WHERE freelancer_project_id = $1", [m.freelancerId])).toMatchObject({ project_type: "fixed" });
+  });
+
   it("says so when the project already has a bid (PRD FR-140)", async () => {
     const m = await match();
     expect((await place(m.projectId)).status).toBe(201);
@@ -314,12 +328,12 @@ describe("what is refused before anything is sent", () => {
   it("an account whose plan allowance is used up (PRD FR-081)", async () => {
     await container.services.accounts.update(userId, accountId, { bidAllowancePerMonth: 1 });
     const filler = await match();
-    await pool.query("INSERT INTO bids (account_id, freelancer_project_id, project_title, project_posted_at, currency_code, source, kind, amount, period_days, description, status, placed_at) VALUES ($1, $2, 't', $3, 'USD', 'external', 'basic', 10, 3, 'x', 'placed', $3)", [accountId, 999_001, new Date(clock.ms)]);
+    await pool.query("INSERT INTO bids (account_id, freelancer_project_id, project_title, project_posted_at, currency_code, source, kind, amount, period_days, description, status, placed_at) VALUES ($1, $2, 't', $3, 'USD', 'quick', 'basic', 10, 3, 'x', 'placed', $3)", [accountId, 999_001, new Date(clock.ms)]);
     const res = await place(filler.projectId);
     expect(res.status).toBe(412);
     expect(res.body.error.details).toMatchObject({ code: "ALLOWANCE_USED" });
     await container.services.accounts.update(userId, accountId, { bidAllowancePerMonth: null });
-    await pool.query("DELETE FROM bids WHERE source = 'external'");
+    await pool.query("DELETE FROM bids WHERE freelancer_project_id = 999001");
   });
 
   it("an account with an expired token, or one stopped after a restriction", async () => {

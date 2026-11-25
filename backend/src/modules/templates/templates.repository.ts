@@ -6,6 +6,16 @@ import { templateCategories, templateSkills, templates } from "./templates.schem
 import type { CategoryRecord, TemplateSort, TemplateView } from "./templates.types.js";
 
 export class TemplatesRepository {
+  /** The ids of every skill that at least one live template of the account is written for. */
+  async skillIdsWithTemplates(exec: Executor, accountId: number): Promise<number[]> {
+    const rows = await exec
+      .selectDistinct({ skillId: templateSkills.skillId })
+      .from(templateSkills)
+      .innerJoin(templates, eq(templates.id, templateSkills.templateId))
+      .where(and(eq(templates.accountId, accountId), isNull(templates.deletedAt)));
+    return rows.map((r) => r.skillId);
+  }
+
   // ---- categories --------------------------------------------------------------------------------------------
 
   async listCategories(exec: Executor, accountId: number): Promise<CategoryRecord[]> {

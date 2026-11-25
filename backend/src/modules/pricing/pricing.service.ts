@@ -3,7 +3,7 @@ import { withTransaction } from "../../infra/db/client.js";
 import { ValidationError } from "../../shared/errors/appError.js";
 import type { AuditService } from "../audit/index.js";
 import type { PricingRepository } from "./pricing.repository.js";
-import type { PeriodRuleView, PriceRuleView, PricingSettingsView } from "./pricing.types.js";
+import type { CurrencyPriceRuleView, PeriodRuleView, PriceRuleView, PricingSettingsView } from "./pricing.types.js";
 
 export class PricingService {
   constructor(
@@ -37,6 +37,23 @@ export class PricingService {
     await withTransaction(this.db, (tx) => this.repo.replacePriceRules(tx, accountId, rules));
     await this.audit.record({ actorUserId, accountId, action: "price_rules.replaced", details: { count: rules.length } });
     return this.listPriceRules(accountId);
+  }
+
+  listCurrencyPriceRules(accountId: number): Promise<CurrencyPriceRuleView[]> {
+    return this.repo.listCurrencyPriceRules(this.db, accountId);
+  }
+
+  /** Replaces the whole list of prices written in a project's own currency. The same range twice for one currency is ambiguous, so it is rejected. */
+  async replaceCurrencyPriceRules(actorUserId: number, accountId: number, rules: CurrencyPriceRuleView[]): Promise<CurrencyPriceRuleView[]> {
+    const seen = new Set<string>();
+    rules.forEach((r, i) => {
+      const key = `${r.projectType}:${r.currencyCode}:${r.budgetMin}:${r.budgetMax}`;
+      if (seen.has(key)) throw new ValidationError([{ path: `rules.${i}`, message: "duplicate range for this project type and currency" }]);
+      seen.add(key);
+    });
+    await withTransaction(this.db, (tx) => this.repo.replaceCurrencyPriceRules(tx, accountId, rules));
+    await this.audit.record({ actorUserId, accountId, action: "currency_price_rules.replaced", details: { count: rules.length } });
+    return this.listCurrencyPriceRules(accountId);
   }
 
   listPeriodRules(accountId: number): Promise<PeriodRuleView[]> {

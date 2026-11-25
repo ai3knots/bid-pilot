@@ -34,3 +34,4 @@ Thumbs.db
 # Docs/ includes Docs/_backup/ (dated copies taken before document edits).
 /Docs/
 /Freelancer API Docs/
+/frontend/reference-frontend/

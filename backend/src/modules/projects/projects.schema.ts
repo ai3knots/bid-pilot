@@ -31,6 +31,10 @@ export const projects = pgTable(
     isHireMe: boolean("is_hire_me").notNull().default(false),
     sellerKycRequired: boolean("seller_kyc_required").notNull().default(false),
     upgrades: jsonb("upgrades").$type<Record<string, boolean>>().notNull().default({}),
+    /** The path after /projects/ on freelancer.com ("category/Project-Title"): the link, and how a missed project is looked up. Null for rows stored before it was captured. */
+    seoUrl: text("seo_url"),
+    /** The project's language as Freelancer reports it (lower-case code such as "en"). Null for older rows. */
+    language: text("language"),
     /** Already older than the age limit when first seen (a cold start), so it is stored but never evaluated. */
     stale: boolean("stale").notNull().default(false),
     /** Seconds from posting to our first sight of it. Only set for projects posted while we were watching. */
@@ -42,6 +46,7 @@ export const projects = pgTable(
     index("projects_posted_idx").on(t.postedAt.desc(), t.id.desc()),
     index("projects_skill_ids_gin").using("gin", t.skillIds),
     index("projects_first_seen_idx").on(t.firstSeenAt),
+    index("projects_seo_url_idx").on(t.seoUrl),
   ],
 );
 
@@ -52,6 +57,8 @@ export const projectClientInfo = pgTable("project_client_info", {
     .references(() => projects.id, { onDelete: "cascade" }),
   countryCode: text("country_code"),
   countryName: text("country_name"),
+  /** The client's city, shown beside the country flag. Location only, never a name. */
+  city: text("city"),
   paymentVerified: boolean("payment_verified").notNull().default(false),
   emailVerified: boolean("email_verified").notNull().default(false),
   depositMade: boolean("deposit_made").notNull().default(false),

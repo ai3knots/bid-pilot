@@ -1,9 +1,10 @@
 import type { Db } from "../../infra/db/client.js";
 import type { FlnClientInfo, FlnProject } from "../../infra/freelancer/projectsApi.js";
-import { NotFoundError } from "../../shared/errors/appError.js";
+import { NotFoundError, ValidationError } from "../../shared/errors/appError.js";
 import { decodeKeyset, encodeKeyset } from "../../shared/http/cursor.js";
 import type { ProjectsRepository } from "./projects.repository.js";
-import type { ClientFacts, FeedDecision, FeedPage, NewProject, ProjectFacts } from "./projects.types.js";
+import { seoPathFromLink } from "./projects.present.js";
+import type { ClientFacts, FeedDecision, FeedEnricher, FeedPage, ListingType, LookupResult, NewProject, ProjectFacts } from "./projects.types.js";
 
 export const encodeCursor = (p: { postedAt: Date; id: number }): string => encodeKeyset(p.postedAt, p.id);
 
@@ -24,6 +25,8 @@ export interface RecordContext {
 }
 
 export class ProjectsService {
+  private enricher: FeedEnricher | null = null;
+
   constructor(
     private readonly db: Db,
     private readonly repo: ProjectsRepository,
@@ -52,6 +55,8 @@ export class ProjectsService {
         isLocal: p.isLocal,
         isHireMe: p.isHireMe,
         sellerKycRequired: p.sellerKycRequired,
+        seoUrl: p.seoUrl,
+        language: p.language,
         upgrades: p.upgrades,
         stale,
         detectionLagSeconds: !stale && observed ? ageSeconds : null,
@@ -78,6 +83,7 @@ export class ProjectsService {
     const facts: ClientFacts = {
       countryCode: client?.country?.code ?? null,
       countryName: client?.country?.name ?? null,
+      city: client?.city ?? null,
       paymentVerified: client?.paymentVerified ?? false,
       emailVerified: client?.emailVerified ?? false,
       depositMade: client?.depositMade ?? false,
@@ -89,13 +95,58 @@ export class ProjectsService {
     return facts;
   }
 
-  /** The project feed for one account, newest first, in keyset pages. */
-  async feed(accountId: number, opts: { limit: number; cursor?: string | undefined; decision?: FeedDecision | undefined; hideExcluded: boolean }): Promise<FeedPage> {
+  /**
+   * "Why did BidPilot not pick this project?": looks up a project by its freelancer.com link and says what this account's
+   * rules decided about it. Only stored projects can be answered (BidPilot keeps a few days of them); nothing is fetched from
+   * Freelancer, so this costs none of the call budget.
+   */
+  async lookup(accountId: number, link: string): Promise<LookupResult> {
+    const seo = seoPathFromLink(link);
+    if (!seo) {
+      throw new ValidationError([{ path: "link", message: "must be a link to a project on freelancer.com, like https://www.freelancer.com/projects/category/Project-Title" }]);
+    }
+    const found = await this.repo.findBySeoUrl(this.db, accountId, seo);
+    if (!found) {
+      return {
+        found: false,
+        item: null,
+        hint: "BidPilot has not seen this project. It may have been posted before BidPilot started watching, be older than the few days BidPilot keeps projects, or carry none of the skills BidPilot searches for.",
+      };
+    }
+    const [extra] = this.enricher ? await this.enricher.enrich(accountId, [found]) : [];
+    const item = { ...found, suggested: extra?.suggested ?? null, aiEligible: extra?.aiEligible ?? null };
+    const hint = item.evaluation
+      ? null
+      : item.project.stale
+        ? "BidPilot saw this project, but it was already older than the age limit when it first appeared, so it was never evaluated."
+        : "BidPilot saw this project but did not evaluate it for this account (the account was paused or had no skills switched on at the time, or was added afterwards).";
+    return { found: true, item, hint };
+  }
+
+  /** Binds what the feed needs from other modules (suggested price, AI eligibility). Done once, by the container. */
+  bindEnricher(enricher: FeedEnricher): void {
+    this.enricher = enricher;
+  }
+
+  /**
+   * The project feed for one account, newest first, in keyset pages. `aiMismatch` keeps only the projects on this page that the
+   * account's AI filters would not give an AI bid, so a page can come back shorter than `limit` while `nextCursor` is still set.
+   */
+  async feed(
+    accountId: number,
+    opts: { limit: number; cursor?: string | undefined; decision?: FeedDecision | undefined; hideExcluded: boolean; projectType?: "fixed" | "hourly" | undefined; listing?: readonly ListingType[] | undefined; aiMismatch?: boolean | undefined },
+  ): Promise<FeedPage> {
     const after = opts.cursor ? decodeCursor(opts.cursor) : undefined;
-    const rows = await this.repo.feed(this.db, { accountId, limit: opts.limit, decision: opts.decision, hideExcluded: opts.hideExcluded, after });
-    const items = rows.slice(0, opts.limit);
+    const rows = await this.repo.feed(this.db, { accountId, limit: opts.limit, decision: opts.decision, hideExcluded: opts.hideExcluded, projectType: opts.projectType, listing: opts.listing, after });
+    let items = rows.slice(0, opts.limit);
     const last = items.at(-1);
-    return { items, nextCursor: rows.length > opts.limit && last ? encodeCursor(last.project) : null };
+    const nextCursor = rows.length > opts.limit && last ? encodeCursor(last.project) : null;
+    if (this.enricher && items.length) {
+      const extra = await this.enricher.enrich(accountId, items);
+      items = items.map((item, i) => ({ ...item, suggested: extra[i]?.suggested ?? null, aiEligible: extra[i]?.aiEligible ?? null }));
+    }
+    if (opts.aiMismatch) items = items.filter((item) => item.aiEligible === false);
+    return { items, nextCursor };
   }
 
   /** Deletes projects first seen before the retention window; evaluations and client info go with them. */

@@ -69,6 +69,14 @@ describe("loadEnv", () => {
     }
   });
 
+  it("leaves API_DOCS unset by default (the app decides from NODE_ENV), and accepts true, false or an empty value", () => {
+    expect(loadEnv(valid).API_DOCS).toBeUndefined();
+    expect(loadEnv({ ...valid, API_DOCS: "" }).API_DOCS).toBeUndefined();
+    expect(loadEnv({ ...valid, API_DOCS: "true" }).API_DOCS).toBe(true);
+    expect(loadEnv({ ...valid, API_DOCS: "false" }).API_DOCS).toBe(false);
+    expect(() => loadEnv({ ...valid, API_DOCS: "yes" })).toThrow(/API_DOCS/);
+  });
+
   it("never echoes a rejected value (connection strings carry passwords)", () => {
     try {
       loadEnv({ ...valid, DATABASE_URL: "mysql://user:hunter2-secret@host/db" });

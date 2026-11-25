@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { compact } from "../../shared/domain/object.js";
+import { autobidSettings } from "../autobid/autobid.schema.js";
 import { accountTokens } from "./accountTokens.schema.js";
 import { freelancerAccounts } from "./accounts.schema.js";
 import type { AccountRecord, TokenRecord } from "./accounts.types.js";
@@ -16,6 +17,12 @@ export interface AccountPatch {
 }
 
 export class AccountsRepository {
+  /** Whether autobidding is on for the account (false when it never opened the autobid page, so has no settings row yet). */
+  async autobidEnabled(exec: Executor, accountId: number): Promise<boolean> {
+    const [row] = await exec.select({ enabled: autobidSettings.enabled }).from(autobidSettings).where(eq(autobidSettings.accountId, accountId)).limit(1);
+    return row?.enabled ?? false;
+  }
+
   async listByUser(exec: Executor, userId: number): Promise<AccountRecord[]> {
     return exec.select().from(freelancerAccounts).where(eq(freelancerAccounts.userId, userId)).orderBy(asc(freelancerAccounts.id));
   }

@@ -50,7 +50,7 @@ export class MatchingService {
       accountId,
       includedSkillIds: included,
       excludedSkillIds: new Set(skills.filter((s) => s.state === "excluded").map((s) => s.skillId)),
-      filters: await this.filters.get(accountId, kind),
+      filters: await this.filters.effective(accountId, kind),
     };
   }
 

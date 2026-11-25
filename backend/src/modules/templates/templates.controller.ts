@@ -50,6 +50,10 @@ export class TemplatesController {
     const { rows, total } = await this.service.listTemplates(getAccount(res).id, query);
     sendData(res, rows, pageMeta(total, query.page, query.pageSize));
   };
+  previewTemplate = async (_req: Request, res: Response): Promise<void> => {
+    const { body } = getValid<unknown, unknown, { skillId: number }>(res);
+    sendData(res, await this.service.preview(getAccount(res).id, body.skillId));
+  };
   getTemplate = async (_req: Request, res: Response): Promise<void> => {
     const { params } = getValid<IdParam>(res);
     sendData(res, await this.service.getTemplate(getAccount(res).id, params.id));

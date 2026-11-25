@@ -24,3 +24,32 @@ export interface AutobidUpdate {
   timeLimitMinutes?: number | null | undefined;
   bidsLimit?: number | null | undefined;
 }
+
+/** What a person sets for a schedule. */
+export interface ScheduleInput {
+  days: number[];
+  startTime: string;
+  timezone: string;
+  stopAfterHours: number | null;
+  stopAfterBids: number | null;
+  enabled: boolean;
+}
+
+export interface ScheduleView extends ScheduleInput {
+  id: number;
+  /** The local date it last started (YYYY-MM-DD), or null if it never has. */
+  lastFiredOn: string | null;
+  /** The schedule in words, for the list. */
+  description: string;
+}
+
+/** What one pass over the schedules did. */
+export interface ScheduleRunSummary {
+  started: number;
+  /** Due, but autobidding was already running, so it was left alone. */
+  skipped: number;
+  /** Due, but the account cannot bid right now; not claimed, so a later pass inside the window may still start it. */
+  waiting: number;
+  /** Due, but another worker started it first. */
+  startedElsewhere: number;
+}

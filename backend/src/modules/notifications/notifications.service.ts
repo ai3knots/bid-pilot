@@ -4,7 +4,7 @@ import { sanitizeText } from "../../shared/domain/sanitize.js";
 import type { AccountsService } from "../accounts/index.js";
 import type { BidEvents, BidResultEvent } from "../bids/index.js";
 import type { DecisionListener, WouldBidEvent } from "../ingest/index.js";
-import type { ProjectsService } from "../projects/index.js";
+import { listingOf, projectLink, type ListingType, type ProjectsService } from "../projects/index.js";
 
 /** The events the front end receives (PRD FR-132). Kept small and explicit: it is a public contract. */
 export type NotificationEvent =
@@ -23,6 +23,12 @@ export type NotificationEvent =
         skills: { id: number; name: string }[];
         postedAt: string;
         clientCountry: string | null;
+        clientCountryName: string | null;
+        clientCity: string | null;
+        /** The project's page on freelancer.com, when we have its path. */
+        link: string | null;
+        language: string | null;
+        listing: Record<ListingType, boolean> & { preferredOnly: boolean };
       };
     }
   | ({ type: "bid.result"; accountId: number } & BidResultEvent);
@@ -65,6 +71,11 @@ export class NotificationService implements DecisionListener, BidEvents {
             skills: project.skills,
             postedAt: project.postedAt.toISOString(),
             clientCountry: client?.countryCode ?? null,
+            clientCountryName: client?.countryName ?? null,
+            clientCity: client?.city ?? null,
+            link: projectLink(project.seoUrl),
+            language: project.language,
+            listing: listingOf(project, client),
           },
         });
       } catch (err) {

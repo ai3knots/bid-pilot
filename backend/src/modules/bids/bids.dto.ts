@@ -1,9 +1,43 @@
 import { z } from "zod";
+import { daysBetween, isRealDate, isValidTimeZone } from "../../shared/domain/timezone.js";
 
-export const historyQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(25),
-  cursor: z.string().min(1).max(200).optional(),
-});
+const isoDate = z.string().refine(isRealDate, "must be a date written YYYY-MM-DD");
+const timeZone = z.string().max(64).refine(isValidTimeZone, "must be an IANA time zone, for example Asia/Karachi");
+
+/** The longest range a history or stats request may cover. */
+export const MAX_RANGE_DAYS = 92;
+
+/** `from` and `to` are calendar dates in `tz` (inclusive). Both or neither. */
+const dateRange = z.object({ from: isoDate.optional(), to: isoDate.optional(), tz: timeZone.default("UTC") });
+const rangeRules = (v: { from?: string | undefined; to?: string | undefined }, ctx: z.RefinementCtx): void => {
+  if ((v.from === undefined) !== (v.to === undefined)) ctx.addIssue({ code: "custom", path: [v.from === undefined ? "from" : "to"], message: "from and to go together" });
+  else if (v.from !== undefined && v.to !== undefined) {
+    if (v.from > v.to) ctx.addIssue({ code: "custom", path: ["to"], message: "must be on or after from" });
+    else if (daysBetween(v.from, v.to) + 1 > MAX_RANGE_DAYS) ctx.addIssue({ code: "custom", path: ["to"], message: `a range may cover at most ${MAX_RANGE_DAYS} days` });
+  }
+};
+
+export const historyQuery = dateRange
+  .extend({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: z.string().min(1).max(200).optional(),
+  })
+  .superRefine(rangeRules);
+
+/** Without a range, the last 7 days up to today in `tz`. */
+export const statsQuery = dateRange.superRefine(rangeRules);
+/** The longest range a spreadsheet may cover. */
+export const EXPORT_MAX_DAYS = 31;
+
+/** A spreadsheet needs a whole range (there is no "everything"), and a shorter one than the history allows. */
+export const exportQuery = z
+  .object({ from: isoDate, to: isoDate, tz: timeZone.default("UTC") })
+  .superRefine((v, ctx) => {
+    if (v.from > v.to) ctx.addIssue({ code: "custom", path: ["to"], message: "must be on or after from" });
+    else if (daysBetween(v.from, v.to) + 1 > EXPORT_MAX_DAYS) ctx.addIssue({ code: "custom", path: ["to"], message: `a spreadsheet may cover at most ${EXPORT_MAX_DAYS} days` });
+  });
+
+export const bidIdParam = z.object({ id: z.coerce.number().int().positive() });
 
 export const projectParams = z.object({ projectId: z.coerce.number().int().positive() });
 

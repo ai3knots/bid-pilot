@@ -110,8 +110,9 @@ describe("a cold start", () => {
     // Client data stored minimally; the first poll never claims a detection latency.
     const client = (await pool.query("SELECT * FROM project_client_info")).rows;
     expect(client).toHaveLength(1);
-    expect(client[0]).toMatchObject({ country_code: "US", country_name: "United States", payment_verified: true });
-    expect(Object.keys(client[0]).join(",")).not.toMatch(/city|name_|username|email_address/);
+    expect(client[0]).toMatchObject({ country_code: "US", country_name: "United States", city: "Somewhere", payment_verified: true });
+    // The city is kept on purpose (shown beside the flag); a name, username or address never is.
+    expect(Object.keys(client[0]).join(",")).not.toMatch(/name_|username|email_address|display/);
     expect((await pool.query("SELECT detection_lag_seconds FROM projects WHERE freelancer_project_id = $1", [p1])).rows[0].detection_lag_seconds).toBeNull();
 
     const run = await lastRun();

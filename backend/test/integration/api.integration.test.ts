@@ -83,7 +83,7 @@ describe("authentication", () => {
   it("logs in with a hardened cookie, serves /me and logs out for good", async () => {
     const res = await request(app).post("/api/v1/auth/login").send({ email: "Admin@Example.com", password: PASSWORD });
     expect(res.status).toBe(200);
-    expect(body(res).data.user).toEqual({ id: expect.any(Number), email: "admin@example.com", role: "admin" });
+    expect(body(res).data.user).toEqual({ id: expect.any(Number), email: "admin@example.com", role: "admin", twoFactorEnabled: false });
     expect(JSON.stringify(res.body)).not.toMatch(/hash|argon/i);
     const cookie = (res.headers["set-cookie"] as unknown as string[])[0] ?? "";
     expect(cookie).toMatch(/^bp_sid=[A-Za-z0-9_-]{43};/);

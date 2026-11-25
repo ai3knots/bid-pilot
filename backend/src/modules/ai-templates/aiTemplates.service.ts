@@ -18,6 +18,11 @@ export class AiTemplatesService {
     return this.repo.list(this.db, accountId, opts);
   }
 
+  /** Which skills have at least one live AI template, for the "fix your AI templates" check. */
+  skillIdsWithTemplates(accountId: number): Promise<number[]> {
+    return this.repo.skillIdsWithTemplates(this.db, accountId);
+  }
+
   /** Every live AI template written for this skill (PRD section 3.7: pick an AI template matching the chosen skill). */
   async forSkill(accountId: number, skillId: number): Promise<AiTemplateView[]> {
     const { rows } = await this.repo.list(this.db, accountId, { skillId, sort: "createdAt", order: "asc", page: 1, pageSize: 100 });

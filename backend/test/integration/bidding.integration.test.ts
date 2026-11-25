@@ -338,7 +338,7 @@ describe("limits", () => {
     await container.services.accounts.update(userId, accountId, { bidAllowancePerMonth: 2 });
     const stored = async (freelancerId: number) => {
       await pool.query(
-        "INSERT INTO bids (account_id, freelancer_project_id, project_title, project_posted_at, currency_code, source, kind, amount, period_days, description, status, placed_at) VALUES ($1, $2, 't', $3, 'USD', 'external', 'basic', 10, 3, 'x', 'placed', $3)",
+        "INSERT INTO bids (account_id, freelancer_project_id, project_title, project_posted_at, currency_code, source, kind, amount, period_days, description, status, placed_at) VALUES ($1, $2, 't', $3, 'USD', 'quick', 'basic', 10, 3, 'x', 'placed', $3)",
         [accountId, freelancerId, new Date(clock.ms)],
       );
     };
@@ -354,7 +354,7 @@ describe("limits", () => {
     expect(gateway.recorded).toHaveLength(before);
     expect(await autobidRow()).toMatchObject({ enabled: false, stopped_reason: "monthly bid allowance used up" });
     await container.services.accounts.update(userId, accountId, { bidAllowancePerMonth: null });
-    await pool.query("DELETE FROM bids WHERE source = 'external'");
+    await pool.query("DELETE FROM bids WHERE freelancer_project_id IN (1, 2)");
     await enableAutobid();
   });
 });

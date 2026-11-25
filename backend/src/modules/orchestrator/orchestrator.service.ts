@@ -8,8 +8,8 @@ import type { Rng } from "../../shared/domain/random.js";
 import { PreconditionFailedError, UpstreamError } from "../../shared/errors/appError.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
-import type { AutobidService } from "../autobid/index.js";
-import type { BidEvents, BidSender, BidsService, SendResult } from "../bids/index.js";
+import type { AutobidService, ScheduleRunSummary } from "../autobid/index.js";
+import { snapshotOf, type BidEvents, type BidSender, type BidsService, type SendResult } from "../bids/index.js";
 import type { DecisionListener, WouldBidEvent } from "../ingest/index.js";
 import { REASON, type MatchingService, type Reason } from "../matching/index.js";
 import type { ClientFacts, ProjectFacts, ProjectsService } from "../projects/index.js";
@@ -157,6 +157,7 @@ export class Orchestrator implements DecisionListener {
       budgetMax: project.budgetMax,
       avgBidAtBid: project.bidAvg,
       bidCountAtBid: project.bidCount,
+      ...snapshotOf(project, client),
       source: "autobid",
       kind: plan.kind,
       amount: plan.amount,
@@ -288,6 +289,12 @@ export class Orchestrator implements DecisionListener {
    * reservation abandoned mid-send is closed, and autobid time limits that passed are switched off (PRD FR-074).
    * PostgreSQL is the truth; this makes the queue match it.
    */
+  /** Starts the schedules that are due, for the accounts that can bid right now. Run by the ops worker just before `reconcile`. */
+  async runSchedules(): Promise<ScheduleRunSummary> {
+    const usable = new Map((await this.d.accounts.listActive()).map((a) => [a.id, a]));
+    return this.d.autobid.runDueSchedules(usable);
+  }
+
   async reconcile(): Promise<{ enqueued: number; abandoned: number; expiredLimits: number }> {
     const now = this.now();
     const since = new Date(now.getTime() - this.d.maxProjectAgeSeconds * 2000);

@@ -36,6 +36,8 @@ describe("searchActiveProjects", () => {
       isLocal: false,
       isHireMe: false,
       sellerKycRequired: false,
+      seoUrl: "category/slug",
+      language: "en",
     });
     expect(projects[0]?.postedAt).toEqual(new Date(1_795_520_610 * 1000));
     expect(projects[0]?.upgrades["pf_only"]).toBe(false);
@@ -67,7 +69,15 @@ describe("searchActiveProjects", () => {
   it("keeps only the fields BidPilot uses (no client names, no raw payload)", async () => {
     const raw = { ...rawProject({ id: 1 }), owner_name: "Secret Person", seo_url: "x/y", pool_ids: [1] };
     const { projects } = await searchActiveProjects(readerReturning({ result: { projects: [raw] } }), { skillIds: [3], limit: 50 });
-    expect(JSON.stringify(projects)).not.toMatch(/Secret Person|seo_url|pool_ids/);
+    expect(JSON.stringify(projects)).not.toMatch(/Secret Person|pool_ids/);
+    expect(projects[0]?.seoUrl).toBe("x/y"); // the link path is kept on purpose
+  });
+
+  it("normalises the link path and the language, and treats blanks as missing", async () => {
+    const raw = (extra: Record<string, unknown>) => ({ ...rawProject({ id: 1 }), ...extra });
+    const { projects } = await searchActiveProjects(readerReturning({ result: { projects: [raw({ seo_url: "/web/Title-Here/", language: " EN " }), { ...raw({ id: 2, seo_url: "  ", language: "" }), id: 2 }] } }), { skillIds: [3], limit: 50 });
+    expect(projects[0]).toMatchObject({ seoUrl: "web/Title-Here", language: "en" });
+    expect(projects[1]).toMatchObject({ seoUrl: null, language: null });
   });
 });
 
@@ -90,6 +100,7 @@ describe("fetchProjectDetails", () => {
     const d = (await fetchProjectDetails(readerReturning(body), [10])).get(10);
     expect(d?.client).toEqual({
       country: { code: "CN", name: "China" },
+      city: "Somewhere",
       paymentVerified: true,
       emailVerified: true,
       depositMade: false,
@@ -105,11 +116,18 @@ describe("fetchProjectDetails", () => {
     expect(out.get(2)?.client).toBeNull();
   });
 
-  it("does not keep the client's name, city or per-category ratings", async () => {
+  it("keeps the client's city but not the name, username or per-category ratings", async () => {
     const base = rawDetails(1, {}) as { owner_info: Record<string, unknown> };
-    const body = { result: { projects: [{ ...base, owner_info: { ...base.owner_info, city: "Guangzhou", username: "person" } }] } };
+    const body = { result: { projects: [{ ...base, owner_info: { ...base.owner_info, city: "Guangzhou", username: "person", display_name: "Real Name" } }] } };
     const out = await fetchProjectDetails(readerReturning(body), [1]);
-    expect(JSON.stringify([...out.values()])).not.toMatch(/Guangzhou|person|category_ratings/);
+    expect(out.get(1)?.client?.city).toBe("Guangzhou");
+    expect(JSON.stringify([...out.values()])).not.toMatch(/person|Real Name|category_ratings/);
+  });
+
+  it("reports no city when the details call has none", async () => {
+    const base = rawDetails(1, {}) as { owner_info: Record<string, unknown> };
+    const body = { result: { projects: [{ ...base, owner_info: { ...base.owner_info, city: null } }] } };
+    expect((await fetchProjectDetails(readerReturning(body), [1])).get(1)?.client?.city).toBeNull();
   });
 });
 

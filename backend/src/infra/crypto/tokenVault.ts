@@ -26,10 +26,22 @@ export class TokenVault {
   }
 
   seal(plaintext: string, accountId: number): SealedToken {
+    return this.sealIn(plaintext, `account:${accountId}`);
+  }
+
+  open(sealed: SealedToken, accountId: number): string {
+    return this.openIn(sealed, `account:${accountId}`);
+  }
+
+  /**
+   * The same encryption for any other secret, bound to a named context such as "totp:user:7". A ciphertext sealed for one
+   * context fails to open in another, so a user's secret cannot be copied onto another user's row or onto an account.
+   */
+  sealIn(plaintext: string, context: string): SealedToken {
     if (!plaintext) throw new Error("cannot seal an empty token");
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.#key, iv);
-    cipher.setAAD(this.#aad(accountId, this.keyId));
+    cipher.setAAD(this.#aad(context, this.keyId));
     const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
     return {
       ciphertext: ciphertext.toString("base64"),
@@ -39,11 +51,11 @@ export class TokenVault {
     };
   }
 
-  open(sealed: SealedToken, accountId: number): string {
+  openIn(sealed: SealedToken, context: string): string {
     if (sealed.keyId !== this.keyId) throw new Error(`token was sealed with key "${sealed.keyId}", which is not the configured key`);
     try {
       const decipher = createDecipheriv("aes-256-gcm", this.#key, Buffer.from(sealed.iv, "base64"));
-      decipher.setAAD(this.#aad(accountId, sealed.keyId));
+      decipher.setAAD(this.#aad(context, sealed.keyId));
       decipher.setAuthTag(Buffer.from(sealed.authTag, "base64"));
       return Buffer.concat([decipher.update(Buffer.from(sealed.ciphertext, "base64")), decipher.final()]).toString("utf8");
     } catch {
@@ -52,7 +64,7 @@ export class TokenVault {
     }
   }
 
-  #aad(accountId: number, keyId: string): Buffer {
-    return Buffer.from(`bidpilot:account:${accountId}:key:${keyId}`, "utf8");
+  #aad(context: string, keyId: string): Buffer {
+    return Buffer.from(`bidpilot:${context}:key:${keyId}`, "utf8");
   }
 }

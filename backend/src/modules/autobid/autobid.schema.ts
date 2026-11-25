@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, date, index, integer, pgTable, smallint, text, time, timestamp } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 import { freelancerAccounts } from "../accounts/accounts.schema.js";
 
@@ -34,5 +34,37 @@ export const autobidSettings = pgTable(
     check("autobid_time_limit_chk", sql`${t.timeLimitMinutes} is null or ${t.timeLimitMinutes} >= 1`),
     check("autobid_bids_limit_chk", sql`${t.bidsLimit} is null or ${t.bidsLimit} >= 1`),
     check("autobid_bids_placed_chk", sql`${t.bidsPlaced} >= 0`),
+  ],
+);
+
+/**
+ * A weekly time to start autobidding by itself ("every Friday at 07:00 in New York, stop after 9 hours or 50 bids").
+ * The start time is wall-clock time in `timezone`, so it follows daylight saving. `lastFiredOn` is the local date it
+ * last started, which is what makes it start once a day however many workers or ticks notice it.
+ */
+export const autobidSchedules = pgTable(
+  "autobid_schedules",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    accountId: bigint("account_id", { mode: "number" })
+      .notNull()
+      .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
+    /** 0 is Sunday, 6 is Saturday. At least one. */
+    days: smallint("days").array().notNull(),
+    startTime: time("start_time").notNull(),
+    timezone: text("timezone").notNull(),
+    /** Stop this long after it starts; null means no time limit. */
+    stopAfterHours: integer("stop_after_hours"),
+    /** Stop after this many autobid bids; null means no bids limit. */
+    stopAfterBids: integer("stop_after_bids"),
+    enabled: boolean("enabled").notNull().default(true),
+    lastFiredOn: date("last_fired_on", { mode: "string" }),
+    ...timestamps,
+  },
+  (t) => [
+    index("autobid_schedules_account_idx").on(t.accountId),
+    check("autobid_schedules_days_chk", sql`cardinality(${t.days}) between 1 and 7 and ${t.days} <@ array[0,1,2,3,4,5,6]::smallint[]`),
+    check("autobid_schedules_hours_chk", sql`${t.stopAfterHours} is null or ${t.stopAfterHours} between 1 and 168`),
+    check("autobid_schedules_bids_chk", sql`${t.stopAfterBids} is null or ${t.stopAfterBids} >= 1`),
   ],
 );

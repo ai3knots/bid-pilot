@@ -4,6 +4,8 @@ import type { Redis } from "ioredis";
 export interface SessionRecord {
   userId: number;
   createdAt: number; // epoch ms
+  /** How long this session lives without use. Sessions made before "remember me" existed have none and use the default. */
+  ttlSeconds?: number;
 }
 
 /**
@@ -17,23 +19,28 @@ export class SessionStore {
     private readonly prefix = "bp:session:",
   ) {}
 
-  async create(userId: number): Promise<string> {
+  /** `ttlSeconds` is how long this session lives without use; the default is the store's, "remember me" asks for longer. */
+  async create(userId: number, ttlSeconds: number = this.ttlSeconds): Promise<string> {
     const id = randomBytes(32).toString("base64url");
-    const record: SessionRecord = { userId, createdAt: Date.now() };
-    await this.redis.set(this.key(id), JSON.stringify(record), "EX", this.ttlSeconds);
-    // Secondary index so "log out everywhere" and password changes can revoke every session of a user.
+    const record: SessionRecord = { userId, createdAt: Date.now(), ttlSeconds };
+    await this.redis.set(this.key(id), JSON.stringify(record), "EX", ttlSeconds);
+    // Secondary index so "log out everywhere" and password changes can revoke every session of a user. It only ever lives
+    // longer (GT), so a short session made later never shortens the index of a long one.
     await this.redis.sadd(this.userKey(userId), this.digest(id));
-    await this.redis.expire(this.userKey(userId), this.ttlSeconds * 2);
+    await this.redis.expire(this.userKey(userId), ttlSeconds * 2, "GT");
     return id;
   }
 
   /** Returns the session and extends its life, or null if it is unknown or expired. */
   async touch(id: string): Promise<SessionRecord | null> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(id)) return null;
-    const raw = await this.redis.getex(this.key(id), "EX", this.ttlSeconds);
+    const raw = await this.redis.get(this.key(id));
     if (!raw) return null;
     try {
-      return JSON.parse(raw) as SessionRecord;
+      const record = JSON.parse(raw) as SessionRecord;
+      // Sliding: each use pushes the end out by this session's own lifetime.
+      await this.redis.expire(this.key(id), record.ttlSeconds ?? this.ttlSeconds);
+      return record;
     } catch {
       return null;
     }

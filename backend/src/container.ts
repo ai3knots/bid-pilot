@@ -18,16 +18,18 @@ import { BidCoordinator } from "./infra/redis/bidCoordinator.js";
 import { createRedis } from "./infra/redis/connections.js";
 import { EventBus } from "./infra/redis/eventBus.js";
 import { IdempotencyStore } from "./infra/redis/idempotency.js";
+import { JsonCache } from "./infra/redis/jsonCache.js";
 import { KillSwitch } from "./infra/redis/killSwitch.js";
 import { RateBudget } from "./infra/redis/rateBudget.js";
 import { SessionStore } from "./infra/redis/sessionStore.js";
+import { TwoFactorChallenges } from "./infra/redis/twoFactorChallenges.js";
 import { AccountsRepository, AccountsService } from "./modules/accounts/index.js";
 import { AdminService } from "./modules/admin/index.js";
 import { AiTemplatesRepository, AiTemplatesService } from "./modules/ai-templates/index.js";
 import { AuditRepository, AuditService } from "./modules/audit/index.js";
 import { AuthService } from "./modules/auth/index.js";
 import { AutobidRepository, AutobidService } from "./modules/autobid/index.js";
-import { BidPlanner, BidSender, BidsRepository, BidsService, ManualBidService } from "./modules/bids/index.js";
+import { BidFeedEnricher, BidPlanner, BidSender, BidsRepository, BidsService, ExternalBidImporter, ManualBidService } from "./modules/bids/index.js";
 import { FiltersRepository, FiltersService } from "./modules/filters/index.js";
 import { HealthService } from "./modules/health/index.js";
 import { IngestRepository, IngestService, type DecisionListener, type IngestSettings } from "./modules/ingest/index.js";
@@ -36,6 +38,7 @@ import { NotificationService, SseHub } from "./modules/notifications/index.js";
 import { Orchestrator } from "./modules/orchestrator/index.js";
 import { PricingRepository, PricingService } from "./modules/pricing/index.js";
 import { ProjectsRepository, ProjectsService } from "./modules/projects/index.js";
+import { SetupChecksService } from "./modules/setup-checks/index.js";
 import { SkillSetsRepository, SkillSetsService } from "./modules/skill-sets/index.js";
 import { SkillsRepository, SkillsService } from "./modules/skills/index.js";
 import { TemplatesRepository, TemplatesService } from "./modules/templates/index.js";
@@ -60,6 +63,8 @@ export interface Services {
   ingest: IngestService;
   bids: BidsService;
   manualBids: ManualBidService;
+  setupChecks: SetupChecksService;
+  externalBids: ExternalBidImporter;
   notifications: NotificationService;
   admin: AdminService;
 }
@@ -141,9 +146,9 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     skillsPerQuery: env.INGEST_SKILLS_PER_QUERY,
   };
 
-  const audit = new AuditService(db, new AuditRepository(), logger);
+  const audit = new AuditService(db, new AuditRepository(), logger, now);
   const users = new UsersService(db, new UsersRepository());
-  const auth = new AuthService(users, new SessionStore(redis, env.SESSION_TTL_SECONDS), limiter, audit);
+  const auth = new AuthService(users, new SessionStore(redis, env.SESSION_TTL_SECONDS), limiter, audit, { rememberTtlSeconds: env.SESSION_REMEMBER_TTL_SECONDS }, { challenges: new TwoFactorChallenges(redis), vault, ...(now ? { now: () => now().getTime() } : {}) });
 
   // Accounts and skills need each other: connecting an account stores its profile skills, and syncing skills reads
   // through the account's token. The sink below is bound once skills exist.
@@ -166,7 +171,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
       },
     },
   });
-  const skills = new SkillsService(db, new SkillsRepository(), accounts, audit);
+  const skills = new SkillsService(db, new SkillsRepository(), accounts, audit, { cache: new JsonCache(redis), limiter });
   late.skills = skills;
 
   const filters = new FiltersService(db, new FiltersRepository(), audit);
@@ -188,6 +193,8 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     ...clock,
   });
   const bids = new BidsService(db, bidsRepo, planner, projects, matching, now);
+  // The feed shows a suggested price and AI eligibility; both need modules the projects module must not import.
+  projects.bindEnricher(new BidFeedEnricher(planner, matching, now ?? (() => new Date())));
 
   // The one place the "no real bid unless BIDS_LIVE=true" rule is enforced: a recorder, unless explicitly switched on.
   const gateway: BidGateway =
@@ -265,6 +272,8 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     ingest,
     bids,
     manualBids,
+    setupChecks: new SetupChecksService(skills, templates, aiTemplates),
+    externalBids: new ExternalBidImporter(db, bidsRepo, accounts, logger),
     notifications,
     admin: new AdminService(killSwitch, accounts, audit),
   };

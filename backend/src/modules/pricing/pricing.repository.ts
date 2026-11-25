@@ -1,8 +1,8 @@
 import { asc, eq } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { numberToNumeric, numericToNumber } from "../../shared/domain/money.js";
-import { periodRules, priceRules, pricingSettings } from "./pricing.schema.js";
-import type { PeriodRuleView, PriceRuleView, PricingSettingsView } from "./pricing.types.js";
+import { currencyPriceRules, periodRules, priceRules, pricingSettings } from "./pricing.schema.js";
+import type { CurrencyPriceRuleView, PeriodRuleView, PriceRuleView, PricingSettingsView } from "./pricing.types.js";
 
 export class PricingRepository {
   async getOrCreateSettings(exec: Executor, accountId: number): Promise<PricingSettingsView> {
@@ -43,6 +43,30 @@ export class PricingRepository {
           budgetMaxUsd: numberToNumeric(r.budgetMaxUsd),
           priceUsd: numberToNumeric(r.priceUsd),
         })),
+      );
+    }
+  }
+
+  async listCurrencyPriceRules(exec: Executor, accountId: number): Promise<CurrencyPriceRuleView[]> {
+    const rows = await exec
+      .select()
+      .from(currencyPriceRules)
+      .where(eq(currencyPriceRules.accountId, accountId))
+      .orderBy(asc(currencyPriceRules.projectType), asc(currencyPriceRules.currencyCode), asc(currencyPriceRules.budgetMin), asc(currencyPriceRules.budgetMax));
+    return rows.map((r) => ({
+      projectType: r.projectType,
+      currencyCode: r.currencyCode,
+      budgetMin: numericToNumber(r.budgetMin) ?? 0,
+      budgetMax: numericToNumber(r.budgetMax) ?? 0,
+      price: numericToNumber(r.price) ?? 0,
+    }));
+  }
+
+  async replaceCurrencyPriceRules(exec: Executor, accountId: number, rules: readonly CurrencyPriceRuleView[]): Promise<void> {
+    await exec.delete(currencyPriceRules).where(eq(currencyPriceRules.accountId, accountId));
+    if (rules.length) {
+      await exec.insert(currencyPriceRules).values(
+        rules.map((r) => ({ accountId, projectType: r.projectType, currencyCode: r.currencyCode, budgetMin: numberToNumeric(r.budgetMin), budgetMax: numberToNumeric(r.budgetMax), price: numberToNumeric(r.price) })),
       );
     }
   }

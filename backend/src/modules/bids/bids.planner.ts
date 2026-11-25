@@ -3,13 +3,13 @@ import { fetchBidInfo, type FlnBidInfo } from "../../infra/freelancer/projectsAp
 import { LocalRateLimitError } from "../../infra/freelancer/rateLimited.js";
 import { FlnError } from "../../infra/freelancer/reader.js";
 import { LlmError, type LlmGateway } from "../../infra/llm/gateway.js";
-import type { Rng } from "../../shared/domain/random.js";
+import { seededRng, type Rng } from "../../shared/domain/random.js";
 import { UpstreamError } from "../../shared/errors/appError.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
 import type { AiTemplatesService } from "../ai-templates/index.js";
 import type { MatchingService } from "../matching/index.js";
 import { PricingError, computeBidPrice, resolvePeriod, type PricingService } from "../pricing/index.js";
-import type { ClientFacts, ProjectFacts } from "../projects/index.js";
+import type { ClientFacts, ProjectFacts, SuggestedBid } from "../projects/index.js";
 import { assembleProposal, buildAiPrompt, checkAiProposal, checkProposalQuality, cleanModelOutput, selectSkill, type AccountSkill } from "../proposals/index.js";
 import type { SkillsService } from "../skills/index.js";
 import type { TemplatesService } from "../templates/index.js";
@@ -25,7 +25,7 @@ export interface Quote {
   amount: number;
   amountUsd: number;
   periodDays: number;
-  priceSource: "fixed_rule" | "formula";
+  priceSource: "currency_rule" | "fixed_rule" | "formula";
   periodSource: "rule" | "default";
   clamped: boolean;
 }
@@ -89,19 +89,40 @@ export class BidPlanner {
     }
   }
 
+  /**
+   * A suggested price and period for each project, from the account's rules alone. It never calls Freelancer (the real
+   * allowed range costs a call from the 400-per-hour bid budget), so the budget range stands in for the bounds and the
+   * real clamp still happens when a bid is placed. The draw is seeded by the project, so a card shows the same number
+   * every time the feed is read; the person can edit it, and the front end sends the edited amount back.
+   */
+  async estimateMany(accountId: number, list: readonly ProjectFacts[]): Promise<(SuggestedBid | null)[]> {
+    const [settings, priceRules, currencyRules, periodRules] = await Promise.all([this.pricing.getSettings(accountId), this.pricing.listPriceRules(accountId), this.pricing.listCurrencyPriceRules(accountId), this.pricing.listPeriodRules(accountId)]);
+    return list.map((project) => {
+      if (project.budgetMin === null || project.budgetMax === null || project.exchangeRate === null || (project.type !== "fixed" && project.type !== "hourly")) return null;
+      try {
+        const price = computeBidPrice({ type: project.type, min: project.budgetMin, max: project.budgetMax, exchangeRate: project.exchangeRate, currencyCode: project.currencyCode }, settings, priceRules, undefined, seededRng(project.freelancerProjectId), currencyRules);
+        return { amount: price.amount, currency: project.currencyCode, periodDays: resolvePeriod(price.amountUsd, periodRules, settings.defaultPeriodDays).days };
+      } catch (err) {
+        if (err instanceof PricingError) return null;
+        throw err;
+      }
+    });
+  }
+
   /** Price and period from the account's rules, clamped into the allowed range (PRD FR-100 to FR-112). No proposal needed. */
   async quote(account: AccountRecord, project: ProjectFacts, bidInfo: FlnBidInfo, rng: Rng = Math.random): Promise<Quote | BidPlanRefusal> {
     if (project.budgetMin === null || project.budgetMax === null || project.exchangeRate === null || (project.type !== "fixed" && project.type !== "hourly")) {
       return { ok: false, reason: "BUDGET_UNUSABLE", detail: "the project has no usable budget or exchange rate" };
     }
-    const [settings, priceRules, periodRules] = await Promise.all([this.pricing.getSettings(account.id), this.pricing.listPriceRules(account.id), this.pricing.listPeriodRules(account.id)]);
+    const [settings, priceRules, currencyRules, periodRules] = await Promise.all([this.pricing.getSettings(account.id), this.pricing.listPriceRules(account.id), this.pricing.listCurrencyPriceRules(account.id), this.pricing.listPeriodRules(account.id)]);
     try {
       const price = computeBidPrice(
-        { type: project.type, min: project.budgetMin, max: project.budgetMax, exchangeRate: project.exchangeRate },
+        { type: project.type, min: project.budgetMin, max: project.budgetMax, exchangeRate: project.exchangeRate, currencyCode: project.currencyCode },
         settings,
         priceRules,
         { minimum: bidInfo.minimum, maximum: bidInfo.maximum },
         rng,
+        currencyRules,
       );
       const period = resolvePeriod(price.amountUsd, periodRules, settings.defaultPeriodDays);
       return { amount: price.amount, amountUsd: price.amountUsd, periodDays: period.days, priceSource: price.source, periodSource: period.source, clamped: price.clamped };

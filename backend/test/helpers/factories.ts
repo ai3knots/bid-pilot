@@ -18,6 +18,10 @@ export const defaultFilters = (over: Partial<FilterSettings> = {}): FilterSettin
   minHourlyUsd: 10,
   minMatchingSkills: 1,
   minMatchRatio: 0,
+  excludeLanguages: [],
+  excludeCurrencies: [],
+  excludedKeywords: [],
+  inheritFields: [],
   ...over,
 });
 
@@ -52,6 +56,8 @@ export const project = (over: Partial<ProjectFacts> = {}): ProjectFacts => ({
   isLocal: false,
   isHireMe: false,
   sellerKycRequired: false,
+  seoUrl: "category/slug",
+  language: "en",
   upgrades: {},
   stale: false,
   detectionLagSeconds: null,
@@ -61,6 +67,7 @@ export const project = (over: Partial<ProjectFacts> = {}): ProjectFacts => ({
 export const client = (over: Partial<ClientFacts> = {}): ClientFacts => ({
   countryCode: "US",
   countryName: "United States",
+  city: "Austin",
   paymentVerified: true,
   emailVerified: true,
   depositMade: true,

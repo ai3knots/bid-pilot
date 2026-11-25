@@ -47,6 +47,13 @@ export class SkillsRepository {
     return row ?? null;
   }
 
+  /** One statement for many skills, so "select all" is a single change rather than hundreds. */
+  async updateMany(exec: Executor, accountId: number, skillIds: readonly number[], patch: { enabled?: boolean | undefined; state?: "included" | "excluded" | undefined; priority?: number | null | undefined }): Promise<void> {
+    const values = compact(patch);
+    if (!skillIds.length || !Object.keys(values).length) return;
+    await exec.update(accountSkills).set(values).where(and(eq(accountSkills.accountId, accountId), inArray(accountSkills.skillId, [...skillIds])));
+  }
+
   /** Gives the listed included skills priorities 1..n in the given order and clears every other priority. */
   async setPriorities(exec: Executor, accountId: number, orderedSkillIds: number[]): Promise<void> {
     await exec.update(accountSkills).set({ priority: null }).where(and(eq(accountSkills.accountId, accountId), isNotNull(accountSkills.priority)));

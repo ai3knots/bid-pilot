@@ -1,9 +1,10 @@
-import { and, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { numberToNumeric, numericToNumber } from "../../shared/domain/money.js";
+import { bids } from "../bids/bids.schema.js";
 import { projectEvaluations } from "../matching/matching.schema.js";
 import { projectClientInfo, projects } from "./projects.schema.js";
-import type { ClientFacts, FeedDecision, FeedItem, NewProject, ProjectFacts } from "./projects.types.js";
+import { LISTING_KEYS, type ClientFacts, type FeedDecision, type FeedItem, type ListingType, type LookupItem, type NewProject, type ProjectFacts } from "./projects.types.js";
 
 type ProjectRow = typeof projects.$inferSelect;
 type ClientRow = typeof projectClientInfo.$inferSelect;
@@ -30,6 +31,8 @@ export function toFacts(r: ProjectRow): ProjectFacts {
     isLocal: r.isLocal,
     isHireMe: r.isHireMe,
     sellerKycRequired: r.sellerKycRequired,
+    seoUrl: r.seoUrl,
+    language: r.language,
     upgrades: r.upgrades,
     stale: r.stale,
     detectionLagSeconds: r.detectionLagSeconds,
@@ -40,6 +43,7 @@ export function toClientFacts(r: ClientRow): ClientFacts {
   return {
     countryCode: r.countryCode,
     countryName: r.countryName,
+    city: r.city,
     paymentVerified: r.paymentVerified,
     emailVerified: r.emailVerified,
     depositMade: r.depositMade,
@@ -55,6 +59,9 @@ export interface FeedQuery {
   decision?: FeedDecision | undefined;
   /** Hide projects skipped only because of an excluded skill (PRD FR-012 when the account hides them). */
   hideExcluded: boolean;
+  projectType?: "fixed" | "hourly" | undefined;
+  /** Any of these listing types (a project that is featured OR urgent). */
+  listing?: readonly ListingType[] | undefined;
   after?: { postedAt: Date; id: number } | undefined;
 }
 
@@ -83,6 +90,8 @@ export class ProjectsRepository {
           isLocal: p.isLocal,
           isHireMe: p.isHireMe,
           sellerKycRequired: p.sellerKycRequired,
+          seoUrl: p.seoUrl,
+          language: p.language,
           upgrades: p.upgrades,
           stale: p.stale,
           detectionLagSeconds: p.detectionLagSeconds,
@@ -113,6 +122,7 @@ export class ProjectsRepository {
       projectId,
       countryCode: c.countryCode,
       countryName: c.countryName,
+      city: c.city,
       paymentVerified: c.paymentVerified,
       emailVerified: c.emailVerified,
       depositMade: c.depositMade,
@@ -136,18 +146,50 @@ export class ProjectsRepository {
     return rows.length;
   }
 
+  /**
+   * A stored project by the path of its freelancer.com address, with what this account decided about it (nothing, if it was never
+   * evaluated for the account). Compared without regard to case; the table only holds a few days of projects.
+   */
+  async findBySeoUrl(exec: Executor, accountId: number, seoUrl: string): Promise<LookupItem | null> {
+    const [r] = await exec
+      .select({ project: projects, client: projectClientInfo, evaluation: projectEvaluations, bid: { id: bids.id, status: bids.status, source: bids.source } })
+      .from(projects)
+      .leftJoin(projectEvaluations, and(eq(projectEvaluations.projectId, projects.id), eq(projectEvaluations.accountId, accountId)))
+      .leftJoin(projectClientInfo, eq(projectClientInfo.projectId, projects.id))
+      .leftJoin(bids, and(eq(bids.accountId, accountId), eq(bids.freelancerProjectId, projects.freelancerProjectId)))
+      .where(sql`lower(${projects.seoUrl}) = lower(${seoUrl})`)
+      .orderBy(desc(projects.id))
+      .limit(1);
+    if (!r) return null;
+    return {
+      project: toFacts(r.project),
+      client: r.client ? toClientFacts(r.client) : null,
+      evaluation: r.evaluation ? { decision: r.evaluation.decision, stage: r.evaluation.stage, reasons: r.evaluation.reasons, bidState: r.evaluation.bidState } : null,
+      myBid: r.bid ? { bidId: r.bid.id, status: r.bid.status, source: r.bid.source } : null,
+      suggested: null,
+      aiEligible: null,
+    };
+  }
+
   /** Newest first, keyset-paginated on (posted_at, id): stable while new projects keep arriving. Fetches one extra row to learn if there is a next page. */
   async feed(exec: Executor, q: FeedQuery): Promise<FeedItem[]> {
     const conditions: (SQL | undefined)[] = [eq(projectEvaluations.accountId, q.accountId)];
     if (q.decision) conditions.push(eq(projectEvaluations.decision, q.decision));
+    if (q.projectType) conditions.push(eq(projects.type, q.projectType));
+    if (q.listing?.length) {
+      // The client's flags (details call) are authoritative; the search result's are the fallback until they arrive.
+      const flags = q.listing.map((t) => sql`coalesce(${projectClientInfo.upgrades} ->> ${LISTING_KEYS[t]}, ${projects.upgrades} ->> ${LISTING_KEYS[t]}) = 'true'`);
+      conditions.push(or(...flags));
+    }
     if (q.hideExcluded) conditions.push(sql`not (${projectEvaluations.reasons} @> '[{"code":"EXCLUDED_SKILL"}]'::jsonb)`);
     if (q.after) conditions.push(sql`(${projects.postedAt}, ${projects.id}) < (${q.after.postedAt.toISOString()}::timestamptz, ${q.after.id})`);
 
     const rows = await exec
-      .select({ project: projects, client: projectClientInfo, evaluation: projectEvaluations })
+      .select({ project: projects, client: projectClientInfo, evaluation: projectEvaluations, bid: { id: bids.id, status: bids.status, source: bids.source } })
       .from(projectEvaluations)
       .innerJoin(projects, eq(projects.id, projectEvaluations.projectId))
       .leftJoin(projectClientInfo, eq(projectClientInfo.projectId, projects.id))
+      .leftJoin(bids, and(eq(bids.accountId, q.accountId), eq(bids.freelancerProjectId, projects.freelancerProjectId)))
       .where(and(...conditions))
       .orderBy(desc(projects.postedAt), desc(projects.id))
       .limit(q.limit + 1);
@@ -156,6 +198,9 @@ export class ProjectsRepository {
       project: toFacts(r.project),
       client: r.client ? toClientFacts(r.client) : null,
       evaluation: { decision: r.evaluation.decision, stage: r.evaluation.stage, reasons: r.evaluation.reasons, bidState: r.evaluation.bidState },
+      myBid: r.bid ? { bidId: r.bid.id, status: r.bid.status, source: r.bid.source } : null,
+      suggested: null,
+      aiEligible: null,
     }));
   }
 }

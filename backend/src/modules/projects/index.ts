@@ -3,4 +3,6 @@ export { ProjectsRepository } from "./projects.repository.js";
 export { ProjectsController } from "./projects.controller.js";
 export { projectsRoutes } from "./projects.routes.js";
 export { projectIdParam } from "./projects.dto.js";
-export type { ClientFacts, FeedDecision, FeedItem, FeedPage, NewProject, ProjectFacts } from "./projects.types.js";
+export { listingOf, projectLink, seoPathFromLink } from "./projects.present.js";
+export { LISTING_KEYS, LISTING_TYPES } from "./projects.types.js";
+export type { ClientFacts, FeedDecision, FeedEnricher, FeedItem, FeedPage, ListingType, LookupItem, LookupResult, MyBid, NewProject, ProjectFacts, SuggestedBid } from "./projects.types.js";

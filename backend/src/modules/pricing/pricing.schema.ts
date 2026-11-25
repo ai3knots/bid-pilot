@@ -63,3 +63,29 @@ export const periodRules = pgTable(
     check("period_rules_days_chk", sql`${t.days} between 1 and 365`),
   ],
 );
+
+/**
+ * A fixed price in the project's own currency for a budget range in that currency, for the people who think in rupees or
+ * pounds rather than dollars. It wins over a USD rule and over the formula. Amounts here are in `currencyCode`, not USD.
+ */
+export const currencyPriceRules = pgTable(
+  "currency_price_rules",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    accountId: bigint("account_id", { mode: "number" })
+      .notNull()
+      .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
+    projectType: text("project_type", { enum: ["fixed", "hourly"] }).notNull(),
+    currencyCode: text("currency_code").notNull(),
+    budgetMin: numeric("budget_min", { precision: 14, scale: 2 }).notNull(),
+    budgetMax: numeric("budget_max", { precision: 14, scale: 2 }).notNull(),
+    price: numeric("price", { precision: 14, scale: 2 }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("currency_price_rules_range_uq").on(t.accountId, t.projectType, t.currencyCode, t.budgetMin, t.budgetMax),
+    check("currency_price_rules_type_chk", sql`${t.projectType} in ('fixed', 'hourly')`),
+    check("currency_price_rules_code_chk", sql`${t.currencyCode} ~ '^[A-Z]{3}$'`),
+    check("currency_price_rules_range_chk", sql`${t.budgetMin} >= 0 and ${t.budgetMin} <= ${t.budgetMax} and ${t.price} > 0`),
+  ],
+);
