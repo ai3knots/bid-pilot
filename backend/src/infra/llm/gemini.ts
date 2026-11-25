@@ -17,13 +17,18 @@ export class GeminiGateway implements LlmGateway {
   }
 
   async generate(req: LlmRequest): Promise<LlmResult> {
+    // Gemini 2.5/3 Flash models count internal thinking tokens against maxOutputTokens, starving short 700-token proposals.
+    const disableThinking = /^gemini-(?:2\.5|3)/i.test(this.#model) && !/-pro\b/i.test(this.#model);
     const body = await postJson(
       endpoint(this.#model),
       { "x-goog-api-key": this.#key },
       {
         systemInstruction: { parts: [{ text: req.system }] },
         contents: [{ role: "user", parts: [{ text: req.user }] }],
-        generationConfig: { maxOutputTokens: req.maxOutputTokens },
+        generationConfig: {
+          maxOutputTokens: req.maxOutputTokens,
+          ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
       },
       this.#transport,
     );

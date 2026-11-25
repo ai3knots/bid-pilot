@@ -122,6 +122,21 @@ describe("GeminiGateway (fake fetch)", () => {
     });
   });
 
+  it("disables thinking tokens on Gemini 2.5/3 Flash models so maxOutputTokens is preserved for the proposal", async () => {
+    const seen: Seen[] = [];
+    const g = new GeminiGateway({
+      apiKey: KEY,
+      model: "gemini-3.5-flash",
+      timeoutMs: 5_000,
+      fetchImpl: reply(200, { candidates: [{ content: { parts: [{ text: "Proposal text." }] } }] }, seen),
+    });
+    await g.generate(REQUEST);
+    expect(JSON.parse(seen[0]?.init.body as string).generationConfig).toEqual({
+      maxOutputTokens: 321,
+      thinkingConfig: { thinkingBudget: 0 },
+    });
+  });
+
   it("treats an answer with no text as a retryable failure", async () => {
     const err = (await new GeminiGateway(opts(reply(200, { candidates: [{ content: { parts: [] } }] }))).generate(REQUEST).catch((e: unknown) => e)) as LlmError;
     expect(err).toBeInstanceOf(LlmError);
