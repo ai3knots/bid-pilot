@@ -24,7 +24,10 @@ export function useEvents(accountId: number | null, onEvent: (event: LiveEvent) 
       }
       handler.current({ type, data });
     };
+    es.onopen = () => handler.current({ type: "sse.open", data: null });
+    es.onerror = () => handler.current({ type: "sse.error", data: null });
     es.addEventListener("project.matched", forward("project.matched"));
+    es.addEventListener("project.updated", forward("project.updated"));
     es.addEventListener("bid.result", forward("bid.result"));
     es.onmessage = forward("message");
     return () => es.close();

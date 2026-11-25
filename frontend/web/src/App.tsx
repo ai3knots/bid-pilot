@@ -2,33 +2,53 @@ import { Box, Spinner } from "@chakra-ui/react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AccountProvider } from "@/account/AccountContext";
 import { useAuth } from "@/auth/AuthContext";
-import { AppShell } from "@/components/layout/AppShell";
+import { SettingsLayout } from "@/components/layout/SettingsLayout";
+import { TopbarShell } from "@/components/layout/TopbarShell";
+import { legacyRedirects } from "@/nav";
+import { DashboardPage } from "@/pages/DashboardPage";
 import { AccountPage } from "@/pages/AccountPage";
 import { ActivityPage } from "@/pages/ActivityPage";
 import { AutobidPage } from "@/pages/AutobidPage";
 import { BidsPage } from "@/pages/BidsPage";
 import { FeedPage } from "@/pages/FeedPage";
-import { FiltersPage } from "@/pages/FiltersPage";
 import { LoginPage } from "@/pages/LoginPage";
-import { PricingPage } from "@/pages/PricingPage";
 import { SkillsPage } from "@/pages/SkillsPage";
 import { TemplatesPage } from "@/pages/TemplatesPage";
+import { AiBidsSettingsPage } from "@/pages/settings/AiBidsSettingsPage";
+import { AiLogPage } from "@/pages/settings/AiLogPage";
+import { AiTemplatesPage } from "@/pages/settings/AiTemplatesPage";
+import { BidPricePage } from "@/pages/settings/BidPricePage";
+import { BudgetPage } from "@/pages/settings/BudgetPage";
+import { ClientFiltersPage } from "@/pages/settings/ClientFiltersPage";
+import { CountriesPage } from "@/pages/settings/CountriesPage";
+import { CurrenciesPage } from "@/pages/settings/CurrenciesPage";
+import { KeywordsPage } from "@/pages/settings/KeywordsPage";
+import { LanguagesPage } from "@/pages/settings/LanguagesPage";
+import { PeriodPage } from "@/pages/settings/PeriodPage";
+import { SchedulesPage } from "@/pages/settings/SchedulesPage";
+import { SkillSetsPage } from "@/pages/settings/SkillSetsPage";
+import { TemplateCategoriesPage } from "@/pages/settings/TemplateCategoriesPage";
 
 function Protected() {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <Box minH="100vh" display="grid" placeItems="center">
-        <Spinner />
+      <Box minH="100vh" display="grid" placeItems="center" bg="bg.canvas" color="fg">
+        <Spinner color="brand.solid" />
       </Box>
     );
   }
   if (!user) return <Navigate to="/login" replace />;
   return (
     <AccountProvider>
-      <AppShell />
+      <TopbarShell />
     </AccountProvider>
   );
+}
+
+function LegacyRedirect({ from }: { from: string }) {
+  const to = legacyRedirects[from] ?? "/";
+  return <Navigate to={to} replace />;
 }
 
 export default function App() {
@@ -36,15 +56,37 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<Protected />}>
-        <Route path="/" element={<FeedPage />} />
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/projects" element={<FeedPage />} />
         <Route path="/bids" element={<BidsPage />} />
-        <Route path="/skills" element={<SkillsPage />} />
-        <Route path="/templates" element={<TemplatesPage />} />
-        <Route path="/filters" element={<FiltersPage />} />
-        <Route path="/pricing" element={<PricingPage />} />
-        <Route path="/autobid" element={<AutobidPage />} />
-        <Route path="/activity" element={<ActivityPage />} />
-        <Route path="/account" element={<AccountPage />} />
+
+        <Route path="/settings" element={<SettingsLayout />}>
+          <Route index element={<Navigate to="skills" replace />} />
+          <Route path="skills" element={<SkillsPage />} />
+          <Route path="skill-sets" element={<SkillSetsPage />} />
+          <Route path="templates" element={<TemplatesPage />} />
+          <Route path="template-categories" element={<TemplateCategoriesPage />} />
+          <Route path="ai-templates" element={<AiTemplatesPage />} />
+          <Route path="ai-bids" element={<AiBidsSettingsPage />} />
+          <Route path="countries" element={<CountriesPage />} />
+          <Route path="languages" element={<LanguagesPage />} />
+          <Route path="currencies" element={<CurrenciesPage />} />
+          <Route path="keywords" element={<KeywordsPage />} />
+          <Route path="client" element={<ClientFiltersPage />} />
+          <Route path="budget" element={<BudgetPage />} />
+          <Route path="period" element={<PeriodPage />} />
+          <Route path="bid-price" element={<BidPricePage />} />
+          <Route path="autobid" element={<AutobidPage />} />
+          <Route path="schedules" element={<SchedulesPage />} />
+          <Route path="notifications" element={<ActivityPage />} />
+          <Route path="ai-log" element={<AiLogPage />} />
+          <Route path="account" element={<AccountPage />} />
+        </Route>
+
+        {/* Legacy flat routes */}
+        {Object.keys(legacyRedirects).map((from) => (
+          <Route key={from} path={from.slice(1)} element={<LegacyRedirect from={from} />} />
+        ))}
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

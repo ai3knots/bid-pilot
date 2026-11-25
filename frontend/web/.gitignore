@@ -11,6 +11,11 @@ node_modules
 dist
 dist-ssr
 *.local
+.env.e2e
+e2e/.auth/
+playwright-report/
+test-results/
+blob-report/
 
 # Editor directories and files
 .vscode/*

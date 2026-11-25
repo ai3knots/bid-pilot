@@ -15,37 +15,87 @@ export interface Account {
   token?: { expiresAt?: string | null; expired?: boolean; expiringSoon?: boolean } | null;
 }
 
+export interface FeedListing {
+  featured: boolean;
+  sealed: boolean;
+  nda: boolean;
+  urgent: boolean;
+  recruiter: boolean;
+  ip: boolean;
+  preferredOnly: boolean;
+}
+
+export interface FeedClient {
+  country: string | null;
+  countryName?: string | null;
+  city: string | null;
+  paymentVerified?: boolean;
+  emailVerified?: boolean;
+  depositMade?: boolean;
+  identityVerified?: boolean;
+  rating: { entireHistory: number | null; last12months: number | null; last3months: number | null } | null;
+  reviewCount?: { entireHistory: number | null; last12months: number | null; last3months: number | null } | null;
+}
+
 export interface FeedProject {
   id: number;
   freelancerProjectId: number;
   title: string;
-  link: string | null;
-  language: string | null;
-  currency: string;
-  budget: { min: number | null; max: number | null };
+  description: string;
+  type: string;
   projectType: string;
   postedAt: string;
+  currency: string;
+  budget: { min: number | null; max: number | null };
+  skills: { id: number; name: string }[];
+  bidCount: number;
+  bidAvg: number | null;
+  seoUrl: string | null;
+  link: string | null;
+  language: string | null;
+  listing: FeedListing;
+  sealed: boolean;
+  client: FeedClient | null;
   decision: string | null;
-  listing?: Record<string, boolean>;
-  client?: { country: string | null; city: string | null; rating: number | null };
-  myBid?: { id: number; status: string; amount: number; source: string } | null;
-  suggested?: { amount: number; periodDays: number; currency: string } | null;
-  aiEligible?: boolean | null;
-  sealed?: boolean;
+  stage: number | null;
+  reasons: { code: string; message: string }[];
+  bidState: string | null;
+  myBid: { id: number; bidId?: number; status: string; source: string } | null;
+  suggested: { amount: number; periodDays: number; currency: string } | null;
+  aiEligible: boolean | null;
 }
 
 export interface BidRow {
   id: number;
+  freelancerProjectId: number;
   title: string;
-  status: string;
+  postedAt: string;
   source: string;
   label: string;
-  kind: string;
+  kind: "ai" | "basic" | string;
   amount: number;
-  periodDays: number;
   currency: string;
+  periodDays: number;
+  status: string;
+  freelancerBidId: number | null;
+  errorCode: string | null;
   createdAt: string;
-  freelancerProjectId: number;
+  placedAt: string | null;
+  /** Seconds from project post to bid (null if unknown). */
+  secondsAfterPosting: number | null;
+  budget: { min: number | null; max: number | null };
+  avgBidAtBid: number | null;
+  bidCountAtBid: number | null;
+  projectType: string | null;
+  summary: string | null;
+  skills: { id: number; name: string }[] | null;
+  seoUrl: string | null;
+  link: string | null;
+  /** Freelancer bid period unit: days (fixed) or hours/week (hourly). */
+  periodUnit: "days" | "hr_week";
+  client: { country: string | null; city: string | null; rating: number | null; reviewCount: number | null } | null;
+  sealed: boolean;
+  aiModel: string | null;
 }
 
 export interface SetupChecks {
@@ -53,4 +103,112 @@ export interface SetupChecks {
   includedSkills: number;
   withoutTemplate: { count: number; skills: { skillId: number; name: string }[] };
   withoutAiTemplate: { count: number; skills: { skillId: number; name: string }[] };
+}
+
+export interface AccountSkill {
+  skillId: number;
+  name: string;
+  state: "included" | "excluded";
+  source?: "profile" | "manual";
+  enabled: boolean;
+  priority: number | null;
+}
+
+export interface SkillSet {
+  id: number;
+  name: string;
+  skills: { skillId: number; name: string }[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TemplateCategory {
+  id: number;
+  name: string;
+  priority: number;
+  includeInEveryBid: boolean;
+}
+
+export interface BidTemplate {
+  id: number;
+  categoryId: number;
+  content: string;
+  skillIds: number[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AiTemplate {
+  id: number;
+  wordCount: number;
+  content: string;
+  portfolioLinks: string[];
+  skillIds: number[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PricingSettings {
+  lowerPct: number;
+  higherPct: number;
+  defaultPeriodDays: number;
+}
+
+export interface PriceRule {
+  projectType: "fixed" | "hourly";
+  budgetMinUsd: number;
+  budgetMaxUsd: number;
+  priceUsd: number;
+}
+
+export interface PeriodRule {
+  lowerPriceUsd: number;
+  higherPriceUsd: number;
+  days: number;
+}
+
+export interface AutobidSettings {
+  enabled: boolean;
+  delaySeconds: number;
+  intervalSeconds: number;
+  timeLimitMinutes: number | null;
+  bidsLimit: number | null;
+  summary?: string;
+  remainingMinutes?: number | null;
+  remainingBids?: number | null;
+  bidsPlaced?: number;
+  stoppedReason?: string | null;
+}
+
+export interface AutobidSchedule {
+  id: number;
+  days: number[];
+  startTime: string;
+  timezone: string;
+  stopAfterHours: number | null;
+  stopAfterBids: number | null;
+  enabled?: boolean;
+}
+
+export interface FilterSettings {
+  kind?: "bid" | "ai";
+  includeCountries: string[];
+  excludeCountries: string[];
+  requirePaymentVerified: boolean;
+  requireEmailVerified: boolean;
+  requireDepositMade: boolean;
+  requireIdentityVerified: boolean;
+  minRating: number | null;
+  ratingWindow: "entire_history" | "last12months" | "last3months";
+  allowUnratedClients: boolean;
+  minFixedUsd: number;
+  minHourlyUsd: number;
+  minMatchingSkills: number;
+  minMatchRatio: number;
+  excludeLanguages: string[];
+  excludeCurrencies: string[];
+  excludedKeywords: { keyword: string; scope: "both" | "title" | "description" }[];
+  blockedClientUsernames: string[];
+  minClientReviews: number;
+  inheritFields: string[];
 }
