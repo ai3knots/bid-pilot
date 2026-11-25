@@ -198,3 +198,19 @@ describe("the account list says whether autobid is on", () => {
     expect((await w.api.get(`/api/v1/accounts/${w.accountId}`)).body.data.autobidEnabled).toBe(false);
   });
 });
+
+describe("retention cleanup for bids and audit entries", () => {
+  it("deletes rows older than the retention window while preserving recent rows", async () => {
+    const oldBidId = await seed({ at: "2026-06-01T10:00:00Z", title: "very old bid" });
+    await w.pool.query(
+      "INSERT INTO audit_log (account_id, action, details, created_at) VALUES ($1, 'autobid.updated', '{}'::jsonb, '2026-01-01T00:00:00Z'), ($1, 'autobid.updated', '{}'::jsonb, '2026-11-24T00:00:00Z')",
+      [w.accountId],
+    );
+    const purgedBids = await w.container.services.bids.purge(90, new Date("2026-11-25T00:00:00Z"));
+    const purgedAudit = await w.container.services.audit.purge(180, new Date("2026-11-25T00:00:00Z"));
+    expect(purgedBids).toBeGreaterThanOrEqual(1);
+    expect(purgedAudit).toBeGreaterThanOrEqual(1);
+    expect((await get(`/bids/${oldBidId}`)).status).toBe(404);
+    expect((await get("/bids?from=2026-11-20&to=2026-11-24")).body.meta.total).toBeGreaterThanOrEqual(7);
+  });
+});

@@ -47,4 +47,8 @@ export class AuditService {
       this.logger.error({ err, action: entry.action }, "failed to write audit entry");
     }
   }
+
+  purge(retentionDays: number, now: Date = this.now()): Promise<number> {
+    return this.repo.deleteCreatedBefore(this.db, new Date(now.getTime() - retentionDays * 86_400_000));
+  }
 }

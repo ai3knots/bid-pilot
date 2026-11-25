@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, notLike, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, notLike, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { withinRange, type DateRange } from "../../infra/db/dateRange.js";
 import { IMPORTANT_ACTIONS } from "./audit.catalog.js";
@@ -48,5 +48,10 @@ export class AuditRepository {
       .where(and(...conditions))
       .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
       .limit(q.limit + 1);
+  }
+
+  async deleteCreatedBefore(exec: Executor, before: Date): Promise<number> {
+    const deleted = await exec.delete(auditLog).where(lt(auditLog.createdAt, before)).returning({ id: auditLog.id });
+    return deleted.length;
   }
 }

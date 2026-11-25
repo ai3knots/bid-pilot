@@ -44,6 +44,9 @@ const schema = z.object({
   /** A project older than this when we first see it, or while it waits for details, is no longer worth a bid. */
   INGEST_MAX_PROJECT_AGE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
   INGEST_RETENTION_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  /** Minimum 35 days so the active monthly allowance window is never deleted. */
+  BIDS_RETENTION_DAYS: z.coerce.number().int().min(35).max(3650).default(90),
+  AUDIT_RETENTION_DAYS: z.coerce.number().int().min(7).max(3650).default(180),
   /** Skill ids per search call. The docs give no limit; probed live on 2026-11-24: 50, 150 and 400 ids all returned 200. */
   INGEST_SKILLS_PER_QUERY: z.coerce.number().int().min(1).max(400).default(100),
 

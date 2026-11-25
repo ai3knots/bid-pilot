@@ -9,6 +9,8 @@ import { LeaderLock } from "../infra/redis/leaderLock.js";
 const EVERY_MS = 60_000;
 /** Bids placed by hand on freelancer.com are read back this often (one list call per account). */
 const IMPORT_EVERY_MS = 5 * 60_000;
+/** Old bids and audit entries are purged hourly according to BIDS_RETENTION_DAYS / AUDIT_RETENTION_DAYS. */
+const PURGE_EVERY_MS = 60 * 60_000;
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -21,6 +23,7 @@ async function main(): Promise<void> {
   const loop = (async () => {
     let held = false;
     let lastImport = 0;
+    let lastPurge = 0;
     try {
       while (!controller.signal.aborted) {
         if (await lock.acquireOrRenew()) {
@@ -35,6 +38,14 @@ async function main(): Promise<void> {
               lastImport = Date.now();
               const imported = await container.services.externalBids.importAll();
               if (imported.imported || imported.failed) logger.info(imported, "external bids imported");
+            }
+            if (Date.now() - lastPurge >= PURGE_EVERY_MS) {
+              lastPurge = Date.now();
+              const [purgedBids, purgedAudit] = await Promise.all([
+                container.services.bids.purge(env.BIDS_RETENTION_DAYS),
+                container.services.audit.purge(env.AUDIT_RETENTION_DAYS),
+              ]);
+              if (purgedBids || purgedAudit) logger.info({ purgedBids, purgedAudit }, "retention cleanup removed old rows");
             }
           } catch (err) {
             logger.error({ err }, "reconcile failed");

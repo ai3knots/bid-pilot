@@ -58,7 +58,7 @@ describe("looking a project up by its link (why was it not picked?)", () => {
   it("answers not found, with a hint, for a project BidPilot never stored", async () => {
     const res = await lookup(link("never/Seen-This"));
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ found: false, hint: expect.stringMatching(/has not seen this project/), project: null });
+    expect(res.body.data).toEqual({ found: false, hint: expect.stringMatching(/has not seen this project/), project: null, report: null });
   });
 
   it("refuses an address that is not a freelancer.com project, with a clear message", async () => {

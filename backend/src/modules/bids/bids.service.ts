@@ -183,6 +183,10 @@ export class BidsService {
     return this.repo.stalePending(this.db, olderThan);
   }
 
+  purge(retentionDays: number, now: Date = this.now()): Promise<number> {
+    return this.repo.deleteCreatedBefore(this.db, new Date(now.getTime() - retentionDays * 86_400_000));
+  }
+
   /** The proposal, price and period for a project, without sending anything. Delegates to the planner. */
   plan(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, rng?: Rng, opts?: { skillId?: number; mode?: ProposalMode }): Promise<BidPlan | BidPlanRefusal> {
     return this.planner.plan(account, project, client, rng, opts);

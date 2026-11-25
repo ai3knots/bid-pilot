@@ -250,4 +250,10 @@ export class BidsRepository {
   async stalePending(exec: Executor, olderThan: Date): Promise<BidRecord[]> {
     return exec.select().from(bids).where(and(eq(bids.status, "pending"), lt(bids.createdAt, olderThan)));
   }
+
+  /** Retention purge for old bid rows; cascading deletes their `bid_attempts`. */
+  async deleteCreatedBefore(exec: Executor, before: Date): Promise<number> {
+    const deleted = await exec.delete(bids).where(lt(bids.createdAt, before)).returning({ id: bids.id });
+    return deleted.length;
+  }
 }
