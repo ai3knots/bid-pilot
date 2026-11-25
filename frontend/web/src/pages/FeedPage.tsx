@@ -1,54 +1,123 @@
-import { Badge, Box, Button, Heading, HStack, Stack, Text, Textarea } from "@chakra-ui/react";
+import { Button, HStack, Text } from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError, newIdempotencyKey } from "@/api/client";
 import type { FeedProject } from "@/api/types";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { ProjectReportModal } from "@/components/projects/ProjectReportModal";
+import { ProjectSearchCard, type PreviewState } from "@/components/projects/ProjectSearchCard";
 import { toaster } from "@/components/ui/toaster";
 import { useEvents } from "@/hooks/useEvents";
 
-interface PreviewOk {
-  projectId: number;
-  text: string;
-  amount: number;
-  periodDays: number;
-}
+const LISTING_OPTS = [
+  { id: "featured", label: "Featured" },
+  { id: "urgent", label: "Urgent" },
+  { id: "sealed", label: "Sealed" },
+  { id: "recruiter", label: "Recruiter" },
+  { id: "nda", label: "NDA" },
+  { id: "ip", label: "IP Agreement" },
+] as const;
 
 export function FeedPage() {
   const { accountId } = useAccount();
   const [items, setItems] = useState<FeedProject[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [preview, setPreview] = useState<PreviewOk | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [q, setQ] = useState("");
+  const [qDraft, setQDraft] = useState("");
+  const [fixedOn, setFixedOn] = useState(false);
+  const [hourlyOn, setHourlyOn] = useState(false);
+  const [decision, setDecision] = useState("");
+  const [listings, setListings] = useState<string[]>([]);
+  const [sseStatus, setSseStatus] = useState<"idle" | "open" | "error">("idle");
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportLink, setReportLink] = useState("");
 
-  const load = useCallback(async () => {
-    if (accountId == null) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const { data } = await api<FeedProject[]>(`/accounts/${accountId}/projects?limit=25`);
-      setItems(data);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Failed to load feed");
-    } finally {
-      setLoading(false);
-    }
-  }, [accountId]);
+  const projectType = fixedOn === hourlyOn ? "" : fixedOn ? "fixed" : "hourly";
+
+  const openReport = (link?: string | null) => {
+    setReportLink(link ?? "");
+    setReportOpen(true);
+  };
+
+  const load = useCallback(
+    async (opts: { cursor?: string | null; append?: boolean } = {}) => {
+      if (accountId == null) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const qs = new URLSearchParams({ limit: "25" });
+        if (opts.cursor) qs.set("cursor", opts.cursor);
+        if (decision) qs.set("decision", decision);
+        if (projectType) qs.set("projectType", projectType);
+        if (listings.length) qs.set("listing", listings.join(","));
+        if (q.trim()) qs.set("q", q.trim());
+        const res = await api<FeedProject[]>(`/accounts/${accountId}/projects?${qs}`);
+        setItems((prev) => (opts.append ? [...prev, ...res.data] : res.data));
+        setNextCursor((res.meta.nextCursor as string | null | undefined) ?? null);
+      } catch (e) {
+        setError(e instanceof ApiError ? e.message : "Failed to load feed");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [accountId, decision, projectType, listings, q],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
   useEvents(accountId, (ev) => {
+    if (ev.type === "sse.open") setSseStatus("open");
+    if (ev.type === "sse.error") setSseStatus("error");
     if (ev.type === "project.matched") {
       void load();
       toaster.create({ title: "New matching project", type: "info" });
+    }
+    if (ev.type === "project.updated") {
+      // Silent soft-reload so bid counts / status / client stay in sync with Freelancer.
+      void load();
     }
     if (ev.type === "bid.result") {
       void load();
       toaster.create({ title: "Bid result", type: "success" });
     }
   });
+
+  // Backup poll while the tab is visible — covers missed SSE and keeps facts fresh between ingest cycles.
+  useEffect(() => {
+    if (accountId == null) return;
+    const tick = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const id = window.setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [accountId, load]);
+
+  useEffect(() => {
+    if (accountId == null) setSseStatus("idle");
+  }, [accountId]);
+
+  const clearFilters = () => {
+    setQ("");
+    setQDraft("");
+    setFixedOn(false);
+    setHourlyOn(false);
+    setDecision("");
+    setListings([]);
+  };
+
+  const toggleListing = (id: string) => {
+    setListings((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   const previewBid = async (projectId: number) => {
     if (accountId == null) return;
@@ -95,64 +164,193 @@ export function FeedPage() {
   if (accountId == null) return <Text>Connect a Freelancer account to see the feed.</Text>;
 
   return (
-    <Stack gap={4}>
-      <HStack justify="space-between">
-        <Heading size="md">Project feed</Heading>
-        <Button size="sm" variant="outline" onClick={() => void load()} loading={loading}>
-          Refresh
+    <div className="bp-search">
+      <PageHeader
+        title="Search Projects"
+        description="Matched Freelancer projects for this account."
+        actions={
+          <HStack>
+            <Text fontSize="sm" data-testid="sse-status" color={sseStatus === "error" ? "red.600" : "fg.muted"}>
+              SSE: {sseStatus}
+            </Text>
+            <Button size="sm" variant="outline" onClick={() => openReport()}>
+              Project Report
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void load()} loading={loading}>
+              Refresh
+            </Button>
+          </HStack>
+        }
+      />
+
+      <form
+        className="bp-search-bar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setQ(qDraft.trim());
+        }}
+      >
+        <input
+          aria-label="Search projects"
+          className="bp-search-input"
+          placeholder="Search by title or description…"
+          value={qDraft}
+          onChange={(e) => setQDraft(e.target.value)}
+        />
+        <Button type="submit" className="bp-search-submit" colorPalette="blue">
+          Search
         </Button>
-      </HStack>
-      {error && <Text color="red.600">{error}</Text>}
-      {items.length === 0 && !loading && <Text color="fg.muted">No projects yet. Start the ingest worker to poll Freelancer.</Text>}
-      {items.map((p) => (
-        <Box key={p.id} bg="white" borderWidth="1px" rounded="md" p={4}>
-          <HStack justify="space-between" align="start" mb={2}>
-            <Box>
-              <Text fontWeight="semibold">{p.title}</Text>
-              <Text fontSize="sm" color="fg.muted">
-                {p.currency} {p.budget.min ?? "?"}–{p.budget.max ?? "?"} · {p.projectType} · {p.decision ?? "—"}
-              </Text>
-              {p.link && (
-                <a href={p.link} target="_blank" rel="noreferrer" className="text-sm text-teal-700 underline">
-                  Open on Freelancer
-                </a>
-              )}
-            </Box>
-            <HStack>
-              {p.aiEligible && <Badge colorPalette="purple">AI</Badge>}
-              {p.myBid && <Badge colorPalette="green">Bid {p.myBid.status}</Badge>}
-              {p.suggested && (
-                <Badge>
-                  ~{p.suggested.amount} / {p.suggested.periodDays}d
-                </Badge>
-              )}
-            </HStack>
-          </HStack>
-          <HStack gap={2} mt={3}>
-            <Button size="sm" variant="outline" loading={busyId === p.id} onClick={() => void previewBid(p.id)}>
-              Preview
-            </Button>
-            <Button size="sm" colorPalette="teal" disabled={!!p.myBid} loading={busyId === p.id} onClick={() => void placeBid(p.id)}>
-              Place bid
-            </Button>
-          </HStack>
-          {preview?.projectId === p.id && (
-            <Box mt={3} p={3} bg="gray.50" rounded="md">
-              <Text fontSize="sm" mb={2}>
-                {preview.amount} {p.currency} · {preview.periodDays} days
-              </Text>
-              <Textarea value={preview.text} onChange={(e) => setPreview({ ...preview, text: e.target.value })} rows={8} mb={2} />
-              <Button
-                size="sm"
-                colorPalette="teal"
-                onClick={() => void placeBid(p.id, { text: preview.text, amount: preview.amount, periodDays: preview.periodDays })}
-              >
-                Place customized bid
-              </Button>
-            </Box>
-          )}
-        </Box>
-      ))}
-    </Stack>
+      </form>
+
+      <div className="bp-filter-policies">
+        <div className="bp-filter-policies__head">
+          <span>Filter Policies</span>
+          <button type="button" className="bp-filter-clear" onClick={clearFilters}>
+            Clear
+          </button>
+        </div>
+        <div className="bp-filter-policies__grid">
+          <fieldset>
+            <legend>Project Types</legend>
+            <label>
+              <input
+                type="checkbox"
+                aria-label="Project type fixed"
+                checked={fixedOn}
+                onChange={(e) => setFixedOn(e.target.checked)}
+              />{" "}
+              Fixed Price
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                aria-label="Project type hourly"
+                checked={hourlyOn}
+                onChange={(e) => setHourlyOn(e.target.checked)}
+              />{" "}
+              Hourly
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>Match Decision</legend>
+            <label>
+              <input
+                type="radio"
+                name="decision"
+                aria-label="Decision filter any"
+                checked={decision === ""}
+                onChange={() => setDecision("")}
+              />{" "}
+              Any
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="decision"
+                aria-label="Decision filter"
+                value="would_bid"
+                checked={decision === "would_bid"}
+                onChange={() => setDecision("would_bid")}
+              />{" "}
+              Would bid
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="decision"
+                aria-label="Decision filter skip"
+                checked={decision === "skip"}
+                onChange={() => setDecision("skip")}
+              />{" "}
+              Skip
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="decision"
+                aria-label="Decision filter pending"
+                checked={decision === "pending"}
+                onChange={() => setDecision("pending")}
+              />{" "}
+              Pending
+            </label>
+          </fieldset>
+          <fieldset>
+            <legend>Listing Type</legend>
+            {LISTING_OPTS.map((opt) => (
+              <label key={opt.id}>
+                <input
+                  type="checkbox"
+                  aria-label={`Listing filter ${opt.label}`}
+                  checked={listings.includes(opt.id)}
+                  onChange={() => toggleListing(opt.id)}
+                />{" "}
+                {opt.label}
+              </label>
+            ))}
+          </fieldset>
+        </div>
+        <div className="bp-filter-policies__foot">
+          <Button
+            size="sm"
+            colorPalette="teal"
+            aria-label="Apply filters"
+            onClick={() => setQ(qDraft.trim())}
+          >
+            Apply filters
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <Text color="red.700" mb={3} role="alert">
+          {error}
+          <Button size="xs" variant="outline" ml={2} onClick={() => void load()}>
+            Retry
+          </Button>
+        </Text>
+      )}
+      {loading && items.length === 0 && (
+        <Text color="fg.muted" mb={3}>
+          Loading projects…
+        </Text>
+      )}
+      {items.length === 0 && !loading && !error && (
+        <Text color="fg.muted" mb={3}>
+          No matching projects right now. Adjust filters, or wait for the ingest worker to sync Freelancer.
+        </Text>
+      )}
+
+      <div className="bp-search-list">
+        {items.map((p) => (
+          <ProjectSearchCard
+            key={p.id}
+            project={p}
+            busy={busyId === p.id}
+            preview={preview?.projectId === p.id ? preview : null}
+            onPreview={() => void previewBid(p.id)}
+            onPlace={() => void placeBid(p.id)}
+            onPreviewChange={setPreview}
+            onPlaceCustom={() =>
+              preview &&
+              void placeBid(p.id, { text: preview.text, amount: preview.amount, periodDays: preview.periodDays })
+            }
+            onViewReport={() => openReport(p.link)}
+          />
+        ))}
+      </div>
+
+      <ProjectReportModal open={reportOpen} initialLink={reportLink} onClose={() => setReportOpen(false)} />
+
+      <div className="bp-search-pager">
+        <Button size="sm" variant="outline" disabled={!nextCursor || loading} onClick={() => void load({ cursor: nextCursor, append: true })}>
+          Next
+        </Button>
+        <Text fontSize="xs" color="fg.muted">
+          Showing {items.length}
+          {nextCursor ? "+" : ""} projects
+        </Text>
+      </div>
+    </div>
   );
 }
