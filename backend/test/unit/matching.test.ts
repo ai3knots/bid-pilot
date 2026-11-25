@@ -147,5 +147,6 @@ describe("stage 2 (client details)", () => {
       REASON.TOO_FEW_REVIEWS,
     ]);
     expect(s2(client({ reviewCount: { entireHistory: 5, last12months: null, last3months: null } }), profile({ filters: { minClientReviews: 5 } })).pass).toBe(true);
+    expect(s2(client({ reviewCount: { entireHistory: null, last12months: null, last3months: null } }), profile({ filters: { minClientReviews: 5 } })).pass).toBe(true);
   });
 });

@@ -112,7 +112,7 @@ export function AiBidsSettingsPage() {
             <Input type="number" mt={1} value={form.minHourlyUsd} onChange={(e) => setForm({ ...form, minHourlyUsd: Number(e.target.value) })} />
           </label>
           <label className="text-sm font-medium">
-            Min client reviews
+            Min client reviews (when reported)
             <Input
               type="number"
               mt={1}

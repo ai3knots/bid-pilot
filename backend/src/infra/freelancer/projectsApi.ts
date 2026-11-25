@@ -90,7 +90,8 @@ const rawProject = z.object({
 const rating = z
   .object({
     overall: num.nullable().optional(),
-    /** Present on Freelancer reputation periods; used for the "N reviews" pill on My Bids. */
+    /** Live Freelancer reputation objects return `reviews`; test fixtures also use `review_count`. */
+    reviews: z.number().int().nonnegative().nullable().optional(),
     review_count: z.number().int().nonnegative().nullable().optional(),
   })
   .optional();
@@ -127,8 +128,10 @@ const envelope = z.object({ result: z.unknown() });
 /** A client with no reviews comes back as overall 0. That means unrated, not "rated zero". */
 const ratingOf = (r: { overall?: number | null | undefined } | undefined): number | null => (typeof r?.overall === "number" && r.overall > 0 ? Number(r.overall.toFixed(2)) : null);
 
-const reviewCountOf = (r: { review_count?: number | null | undefined } | undefined): number | null =>
-  typeof r?.review_count === "number" && Number.isFinite(r.review_count) && r.review_count >= 0 ? Math.trunc(r.review_count) : null;
+const reviewCountOf = (r: { reviews?: number | null | undefined; review_count?: number | null | undefined } | undefined): number | null => {
+  const count = r?.reviews ?? r?.review_count;
+  return typeof count === "number" && Number.isFinite(count) && count >= 0 ? Math.trunc(count) : null;
+};
 
 /** "/software-development/Fix-Bug/" becomes "software-development/Fix-Bug". */
 export function trimSlashes(path: string): string {

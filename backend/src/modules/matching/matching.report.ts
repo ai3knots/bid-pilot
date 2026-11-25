@@ -131,9 +131,11 @@ export function buildProjectReport(input: ReportInputs): ProjectReport {
       });
     }
 
-    const reviews = client.reviewCount.entireHistory ?? 0;
+    const reviews = client.reviewCount.entireHistory;
     if (f.minClientReviews <= 0) {
-      clientChecks.push({ ok: true, text: `Projects: ${reviews} (Does not matter)` });
+      clientChecks.push({ ok: true, text: `Projects: ${reviews ?? "unknown"} (Does not matter)` });
+    } else if (reviews === null) {
+      clientChecks.push({ ok: true, text: `Projects: unknown (Minimum: ${f.minClientReviews}, skipped when unavailable)` });
     } else {
       clientChecks.push({
         ok: !reasonCodes.has("TOO_FEW_REVIEWS"),

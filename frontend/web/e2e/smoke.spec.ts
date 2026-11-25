@@ -19,7 +19,7 @@ test.describe("BidPilot SPA smoke", () => {
     await expect(page.getByRole("menuitem", { name: "Log out" })).toBeVisible();
 
     await gotoNav(page, "Account");
-    await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Account & Security" })).toBeVisible();
     await expect(page.getByText(/Two-factor authentication/i)).toBeVisible();
     await expect(page.getByText(/2FA (on|off)/i)).toBeVisible();
     await expect(page.getByRole("button", { name: "Connect Freelancer account" })).toBeVisible();
@@ -59,7 +59,7 @@ test.describe("BidPilot SPA smoke", () => {
         await dialog.getByRole("button", { name: "Place customized bid" }).click();
       }
     } else {
-      await expect(page.getByText(/No projects yet/i)).toBeVisible();
+      await expect(page.getByText(/No matching projects right now/i)).toBeVisible();
     }
     guards.assertClean();
   });
@@ -67,10 +67,10 @@ test.describe("BidPilot SPA smoke", () => {
   test("bids history range, stats, and view bid", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Bids");
-    await expect(page.getByRole("heading", { name: "Bid history" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Bid History" })).toBeVisible();
     await expect(page.getByLabel("Bids from date")).toBeVisible();
     await expect(page.getByLabel("Bids to date")).toBeVisible();
-    await page.getByRole("button", { name: "Apply range" }).click();
+    await page.getByRole("button", { name: "Apply" }).click();
     await expect(page.getByTestId("bids-stats")).toBeVisible();
 
     const rows = page.getByTestId("bid-row");
@@ -81,21 +81,14 @@ test.describe("BidPilot SPA smoke", () => {
     guards.assertClean();
   });
 
-  test("skills toggles and priority", async ({ page }) => {
+  test("skills view, bulk controls, and priority", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Skills");
-    await expect(page.getByRole("heading", { name: "Skills" })).toBeVisible();
-
-    await page.getByRole("button", { name: "Priority" }).click();
-    await expect(page.getByRole("dialog", { name: "Skill priority" })).toBeVisible();
-    await page.getByRole("button", { name: "Cancel" }).click();
-
-    const rows = page.getByTestId("skill-row");
-    if ((await rows.count()) > 0) {
-      const first = rows.first();
-      const toggle = first.getByText("Make excluded").or(first.getByText("Make included"));
-      if (await toggle.isVisible()) await toggle.click();
-    }
+    await expect(page.getByRole("heading", { name: "Included Skills" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Excluded Skills" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sync Skills" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reset priority" })).toBeVisible();
+    await expect(page.getByTestId("skill-row").first()).toBeVisible();
     guards.assertClean();
   });
 
@@ -104,12 +97,25 @@ test.describe("BidPilot SPA smoke", () => {
     await gotoNav(page, "Skill Sets");
     await expect(page.getByRole("heading", { name: "Skill Sets" })).toBeVisible();
 
-    await page.getByLabel("Skill set name").fill(`E2E ${Date.now()}`);
-    await page.getByRole("button", { name: "Add skill set" }).click();
-    await page.waitForTimeout(500);
-    const setRows = page.getByTestId("skill-set-row");
-    if ((await setRows.count()) > 0) {
-      await setRows.first().getByRole("button", { name: "Delete" }).click();
+    const setName = `E2E ${Date.now()}`;
+    await page.getByLabel("Skill set name").fill(setName);
+    const firstSkillRow = page.locator(".bp-skill-multi__row").first();
+    if (await firstSkillRow.isVisible().catch(() => false)) {
+      await firstSkillRow.click();
+      const createWait = page.waitForResponse(
+        (r) => r.url().includes("/skill-sets") && r.request().method() === "POST" && r.ok(),
+      );
+      await page.getByRole("button", { name: "Create" }).click();
+      await createWait;
+
+      const createdRow = page.getByTestId("skill-set-row").filter({ hasText: setName });
+      await expect(createdRow).toBeVisible();
+      await createdRow.getByRole("button", { name: "Delete" }).click();
+      const deleteWait = page.waitForResponse(
+        (r) => r.url().includes("/skill-sets/") && r.request().method() === "DELETE" && r.ok(),
+      );
+      await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+      await deleteWait;
     }
     guards.assertClean();
   });
@@ -118,45 +124,56 @@ test.describe("BidPilot SPA smoke", () => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Templates");
     await expect(page.getByRole("heading", { name: "Templates", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Ensure default categories" })).toBeVisible();
-    await page.getByRole("button", { name: "Ensure default categories" }).click();
+    await expect(page.getByRole("button", { name: "Ensure defaults" })).toBeVisible();
+    await page.getByRole("button", { name: "Ensure defaults" }).click();
     await expect(page.getByText("Default categories ready")).toBeVisible({ timeout: 5000 });
 
     await gotoNav(page, "AI Templates");
     await expect(page.getByRole("heading", { name: "AI Templates" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "AI wizard draft" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Generate draft" })).toBeVisible();
     guards.assertClean();
   });
 
-  test("budget and AI filter inheritance save", async ({ page }) => {
+  test("budget, keywords, client filters, and AI filter inheritance save", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Budget");
     await expect(page.getByRole("heading", { name: "Project Budget" })).toBeVisible();
     await expect(page.getByLabel("Min fixed budget")).toBeVisible();
-    await page.getByLabel("Min fixed budget").fill("25");
     const bidSave = page.waitForResponse(
       (r) => r.url().includes("/filters/bid") && r.request().method() === "PATCH" && r.ok(),
     );
-    await page.getByRole("button", { name: "Save budget filters" }).click();
+    await page.getByRole("button", { name: "Submit" }).click();
     await bidSave;
 
     await gotoNav(page, "Keywords");
     await expect(page.getByRole("heading", { name: "Excluded Keywords" })).toBeVisible();
-    await page.getByLabel("Excluded keywords").fill("spamword");
     const kwSave = page.waitForResponse(
       (r) => r.url().includes("/filters/bid") && r.request().method() === "PATCH" && r.ok(),
     );
-    await page.getByRole("button", { name: "Save keywords" }).click();
+    await page.getByRole("button", { name: "Submit" }).click();
     await kwSave;
+
+    await gotoNav(page, "Client Filters");
+    await expect(page.getByRole("heading", { name: "Client Filters" })).toBeVisible();
+    await expect(page.getByLabel("Minimum projects")).toBeVisible();
+    await expect(page.getByLabel("Blacklisted clients")).toBeVisible();
 
     await gotoNav(page, "AI Bids");
     await expect(page.getByText("Inherit from bid filters", { exact: true })).toBeVisible({ timeout: 5000 });
-    await page.getByText("minFixed", { exact: true }).click();
-    const aiSave = page.waitForResponse(
+    const minFixedCb = page.getByText("Min fixed budget", { exact: true });
+    await minFixedCb.click();
+    const aiSave1 = page.waitForResponse(
       (r) => r.url().includes("/filters/ai") && r.request().method() === "PATCH" && r.ok(),
     );
-    await page.getByRole("button", { name: "Save AI filters" }).click();
-    await aiSave;
+    await page.getByRole("button", { name: "Save" }).click();
+    await aiSave1;
+
+    await minFixedCb.click();
+    const aiSave2 = page.waitForResponse(
+      (r) => r.url().includes("/filters/ai") && r.request().method() === "PATCH" && r.ok(),
+    );
+    await page.getByRole("button", { name: "Save" }).click();
+    await aiSave2;
     guards.assertClean();
   });
 
@@ -164,8 +181,11 @@ test.describe("BidPilot SPA smoke", () => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Pricing");
     await expect(page.getByRole("heading", { name: /Bid Price/i })).toBeVisible();
-    await page.getByRole("button", { name: "Save settings" }).click();
-    await page.waitForTimeout(400);
+    const saveWait = page.waitForResponse(
+      (r) => r.url().includes("/pricing") && r.request().method() === "PUT" && r.ok(),
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saveWait;
     await expect(page.getByText(/Budget tiers/i)).toBeVisible();
     guards.assertClean();
   });
@@ -174,22 +194,37 @@ test.describe("BidPilot SPA smoke", () => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Autobid");
     await expect(page.getByRole("heading", { name: "Autobidding" })).toBeVisible();
-    await page.getByRole("button", { name: "Save autobid" }).click();
-    await page.waitForTimeout(400);
+    const autobidSave = page.waitForResponse(
+      (r) => r.url().includes("/autobid") && r.request().method() === "PUT" && r.ok(),
+    );
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await autobidSave;
 
-    await page.getByPlaceholder("09:00").fill("10:30");
-    await page.getByPlaceholder("UTC").fill("UTC");
-    await page.getByRole("button", { name: "Add weekday schedule" }).click();
-    await page.waitForTimeout(500);
-    const del = page.getByRole("button", { name: "Delete" }).first();
-    if (await del.isVisible()) await del.click();
+    await gotoNav(page, "Schedules");
+    await expect(page.getByRole("heading", { name: "Autobidding Schedules" })).toBeVisible();
+    await page.getByLabel("Schedule start").fill("10:30");
+    await page.getByLabel("Timezone").fill("UTC");
+    const addSched = page.waitForResponse(
+      (r) => r.url().includes("/autobid/schedules") && r.request().method() === "POST" && r.ok(),
+    );
+    await page.getByRole("button", { name: "Add schedule" }).click();
+    await addSched;
+
+    const createdRow = page.getByText(/10:30 \(UTC\)/).first();
+    await expect(createdRow).toBeVisible();
+    await page.getByRole("button", { name: "Delete" }).last().click();
+    const delSched = page.waitForResponse(
+      (r) => r.url().includes("/autobid/schedules/") && r.request().method() === "DELETE" && r.ok(),
+    );
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await delSched;
     guards.assertClean();
   });
 
   test("activity month and Important/Other tabs", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Activity");
-    await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
     await expect(page.getByLabel("Activity month")).toBeVisible();
     await page.getByRole("button", { name: "Important" }).click();
     await page.waitForTimeout(300);

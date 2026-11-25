@@ -7,6 +7,7 @@ backend/.env
 # --- Raw API responses and local data (may contain personal or client data) ---
 backend/spikes/samples/
 backend/ingestor/data/
+backend/scripts/*-summary.json
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal

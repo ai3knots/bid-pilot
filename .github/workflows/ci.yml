@@ -41,3 +41,19 @@ jobs:
           docker build --target runtime -t bidpilot-backend:ci backend
           test "$(docker run --rm --entrypoint id bidpilot-backend:ci -u)" != "0"
           docker run --rm --entrypoint sh bidpilot-backend:ci -c '! find /app -name ".env*" | grep -q .'
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

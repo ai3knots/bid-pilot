@@ -117,8 +117,9 @@ export function evaluateStage2(client: ClientFacts | null, profile: MatchProfile
   }
 
   if (f.minClientReviews > 0) {
-    const reviews = client.reviewCount.entireHistory ?? 0;
-    if (reviews < f.minClientReviews) {
+    const reviews = client.reviewCount.entireHistory;
+    // Freelancer omits review counts for unrated or incomplete owner_info records; skip the floor when unknown so it never blocks all projects.
+    if (reviews !== null && reviews < f.minClientReviews) {
       reasons.push(reason(REASON.TOO_FEW_REVIEWS, `client has ${reviews} reviews, at least ${f.minClientReviews} needed`));
     }
   }

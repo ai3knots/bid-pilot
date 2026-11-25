@@ -171,6 +171,37 @@ describe("fetchProjectDetails", () => {
     const body = { result: { projects: [{ ...base, owner_info: { ...base.owner_info, city: null } }] } };
     expect((await fetchProjectDetails(readerReturning(body), [1])).get(1)?.client?.city).toBeNull();
   });
+
+  it("reads live Freelancer `reviews` counts and returns null when unrated clients omit them", async () => {
+    const base = rawDetails(1, {}) as { owner_info: Record<string, unknown> };
+    const rated = {
+      ...base,
+      id: 40_835_577,
+      owner_info: {
+        ...base.owner_info,
+        reputation: {
+          entire_history: { overall: 5, reviews: 7, complete: 7 },
+          last12months: { overall: 0, reviews: 0 },
+          last3months: { overall: 0, reviews: 0 },
+        },
+      },
+    };
+    const unrated = {
+      ...base,
+      id: 40_835_262,
+      owner_info: {
+        ...base.owner_info,
+        reputation: {
+          entire_history: { overall: 0 },
+          last12months: { overall: 0 },
+          last3months: { overall: 0 },
+        },
+      },
+    };
+    const out = await fetchProjectDetails(readerReturning({ result: { projects: [rated, unrated] } }), [40_835_577, 40_835_262]);
+    expect(out.get(40_835_577)?.client?.reviewCount.entireHistory).toBe(7);
+    expect(out.get(40_835_262)?.client?.reviewCount.entireHistory).toBeNull();
+  });
 });
 
 describe("fetchBidInfo", () => {

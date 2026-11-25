@@ -150,7 +150,7 @@ export function ClientFiltersPage() {
           </select>
         </div>
         <div className="bp-settings-field">
-          <label htmlFor="projects">Minimum projects</label>
+          <label htmlFor="projects">Minimum reviews (when reported)</label>
           <input
             id="projects"
             aria-label="Minimum projects"
@@ -159,11 +159,17 @@ export function ClientFiltersPage() {
             value={projects}
             onChange={(e) => setProjects(Number(e.target.value))}
           />
+          <Text fontSize="xs" color="fg.muted" mt={1}>
+            Applies when Freelancer includes client review counts; omitted counts pass through.
+          </Text>
         </div>
       </div>
 
       <div className="bp-settings-field">
-        <label htmlFor="blacklist">Blacklisted clients (press enter or comma to save username)</label>
+        <label htmlFor="blacklist">Blacklisted clients (press enter or comma to add username)</label>
+        <Text fontSize="xs" color="fg.muted" mb={1}>
+          Applies only when Freelancer includes the client&apos;s username on project details (often omitted by the project API).
+        </Text>
         <div style={{ border: "1px solid #d1d3e2", borderRadius: "0.25rem", padding: "0.35rem", minHeight: "2.5rem" }}>
           {usernames.map((u) => (
             <span key={u} className="bp-tag-chip">
