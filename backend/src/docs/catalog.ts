@@ -275,7 +275,7 @@ export const catalog: Record<string, OperationDoc> = {
     summary: "Preview a bid (sends nothing)",
     description:
       "Builds the proposal, price and period the account would bid with, so you can read them first (Generate Random Bid). Repeat it for another version. Nothing is sent or stored. `skillId` builds it for one skill; `mode` is `auto` (the account's rules choose AI or templates), `ai` or `basic`.",
-    returns: "The draft: text, amount, period, and whether it is AI (with the reason if it fell back to templates).",
+    returns: "The draft: text, amount, period, and whether it is AI (with the reason if it fell back to templates), and `profile`: the Freelancer sub-profile a bid on this project would be linked to (or null).",
     errors: { 412: "A proposal or price could not be built. `error.details.code` says why.", 502: "Freelancer could not be reached." },
   },
   "POST /accounts/{accountId}/projects/{projectId}/bids": {
@@ -347,6 +347,34 @@ export const catalog: Record<string, OperationDoc> = {
     ].join("\n"),
     returns: "A page of entries with their message, importance and icon.",
     errors: { 400: "A bad month, importance, time zone, limit or cursor." },
+  },
+
+  // Profiles (the account's Freelancer general profile and sub-profiles)
+  "GET /accounts/{accountId}/profiles": {
+    summary: "List the synced profiles",
+    description:
+      "The general profile first, then the sub-profiles by name. Each has the skills selected on it, `defaultDescription` (what Freelancer says), `customDescription` (what was written in BidPilot, or null) and `description`, the one AI matching reads. `aiMatch` says whether AI project match is on and whether it can have any effect. Nothing here calls Freelancer; use `POST /profiles/sync` to refresh.",
+    returns: "`{ aiMatch: { enabled, active, inactiveReason }, syncedAt, profiles }`.",
+  },
+  "POST /accounts/{accountId}/profiles/sync": {
+    summary: "Refresh the profiles from Freelancer",
+    description:
+      "Reads the general profile (skills and blurb) and the sub-profiles, and stores them. Custom descriptions are never changed. If the sub-profile call fails, the general profile is still stored, the sub-profiles already stored are left as they were, and `subProfilesError` says what went wrong. The sub-profile response has not been verified against the live API, so entries it cannot read are counted in `unreadable`. At most 6 refreshes a minute per person.",
+    errors: { 412: "The account has no usable token.", 429: "Too many refreshes, or BidPilot's own Freelancer budget is used up.", 502: "Freelancer could not be reached or refused the profile call." },
+    returns: "`{ subProfiles, added, removed, unreadable, subProfilesError }`.",
+  },
+  "GET /accounts/{accountId}/profiles/ai-match": { summary: "Is AI project match on?", returns: "`{ enabled, active, inactiveReason }`." },
+  "PUT /accounts/{accountId}/profiles/ai-match": {
+    summary: "Turn AI project match on or off",
+    description:
+      "When on, autobid asks the AI before each bid whether the project fits one of the synced profiles, and does not bid when none fits or when the AI cannot answer. It has no effect (`active` is false) while no AI provider is configured or no profiles are synced, and bids then go ahead as usual. Manual bids are never blocked by it.",
+    returns: "The new status.",
+  },
+  "PUT /accounts/{accountId}/profiles/{profileId}/description": {
+    summary: "Customise a profile's description",
+    description: "Overrides the Freelancer description for AI matching. Send `null` or blank text to go back to Freelancer's. The override survives refreshes. A description longer than 4000 characters is refused (400).",
+    errors: { 404: "No such profile on this account." },
+    returns: "The updated profile.",
   },
 
   // Setup checks and reference lists

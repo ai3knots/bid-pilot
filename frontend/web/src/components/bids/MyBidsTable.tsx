@@ -296,6 +296,11 @@ export function MyBidsTable({
                         {b.status}
                         {b.kind === "ai" ? " · AI" : ""}
                       </Text>
+                      {b.profile ? (
+                        <Badge size="sm" variant="subtle" colorPalette="brand" title="The Freelancer profile this bid was linked to">
+                          Profile: {b.profile.name}
+                        </Badge>
+                      ) : null}
                     </VStack>
                   </Table.Cell>
                 </Table.Row>

@@ -37,6 +37,7 @@ import { MatchingRepository, MatchingService } from "./modules/matching/index.js
 import { NotificationService, SseHub } from "./modules/notifications/index.js";
 import { Orchestrator } from "./modules/orchestrator/index.js";
 import { PricingRepository, PricingService } from "./modules/pricing/index.js";
+import { ProfilesRepository, ProfilesService } from "./modules/profiles/index.js";
 import { buildProjectReport } from "./modules/matching/index.js";
 import { ProjectsRepository, ProjectsService } from "./modules/projects/index.js";
 import { SetupChecksService } from "./modules/setup-checks/index.js";
@@ -65,6 +66,7 @@ export interface Services {
   bids: BidsService;
   manualBids: ManualBidService;
   setupChecks: SetupChecksService;
+  profiles: ProfilesService;
   externalBids: ExternalBidImporter;
   notifications: NotificationService;
   admin: AdminService;
@@ -194,6 +196,9 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     ...clock,
   });
   const bids = new BidsService(db, bidsRepo, planner, projects, matching, now);
+  // The account's Freelancer profiles: a bid is linked to one by skill, and autobid can ask the AI whether a project fits one.
+  const profiles = new ProfilesService(db, new ProfilesRepository(), accounts, skills, audit, { llm, maxLlmCallsPerHour: env.LLM_MAX_CALLS_PER_HOUR, limiter, ...clock });
+  bids.bindProfiles(profiles);
   // The feed shows a suggested price and AI eligibility; both need modules the projects module must not import.
   const clockNow = now ?? (() => new Date());
   projects.bindEnricher(new BidFeedEnricher(planner, matching, clockNow));
@@ -247,6 +252,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
       coordinator,
       queue,
       audit,
+      matcher: profiles,
       events: notifications,
       logger,
       maxProjectAgeSeconds: ingestSettings.maxProjectAgeSeconds,
@@ -302,6 +308,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     bids,
     manualBids,
     setupChecks: new SetupChecksService(skills, templates, aiTemplates),
+    profiles,
     externalBids: new ExternalBidImporter(db, bidsRepo, accounts, logger),
     notifications,
     admin: new AdminService(killSwitch, accounts, audit),

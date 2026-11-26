@@ -16,12 +16,14 @@ import { SkillsPage } from "@/pages/SkillsPage";
 import { TemplatesPage } from "@/pages/TemplatesPage";
 import { AiBidsSettingsPage } from "@/pages/settings/AiBidsSettingsPage";
 import { AiLogPage } from "@/pages/settings/AiLogPage";
+import { AiProjectMatchPage } from "@/pages/settings/AiProjectMatchPage";
 import { AiTemplatesPage } from "@/pages/settings/AiTemplatesPage";
 import { BidPricePage } from "@/pages/settings/BidPricePage";
 import { BudgetPage } from "@/pages/settings/BudgetPage";
 import { ClientFiltersPage } from "@/pages/settings/ClientFiltersPage";
 import { CountriesPage } from "@/pages/settings/CountriesPage";
 import { CurrenciesPage } from "@/pages/settings/CurrenciesPage";
+import { FreelancerProfilesPage } from "@/pages/settings/FreelancerProfilesPage";
 import { KeywordsPage } from "@/pages/settings/KeywordsPage";
 import { LanguagesPage } from "@/pages/settings/LanguagesPage";
 import { PeriodPage } from "@/pages/settings/PeriodPage";
@@ -68,6 +70,7 @@ export default function App() {
           <Route path="template-categories" element={<TemplateCategoriesPage />} />
           <Route path="ai-templates" element={<AiTemplatesPage />} />
           <Route path="ai-bids" element={<AiBidsSettingsPage />} />
+          <Route path="ai-project-match" element={<AiProjectMatchPage />} />
           <Route path="countries" element={<CountriesPage />} />
           <Route path="languages" element={<LanguagesPage />} />
           <Route path="currencies" element={<CurrenciesPage />} />
@@ -79,6 +82,7 @@ export default function App() {
           <Route path="autobid" element={<AutobidPage />} />
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="notifications" element={<ActivityPage />} />
+          <Route path="freelancer-profiles" element={<FreelancerProfilesPage />} />
           <Route path="ai-log" element={<AiLogPage />} />
           <Route path="account" element={<AccountPage />} />
         </Route>

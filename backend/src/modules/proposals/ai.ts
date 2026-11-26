@@ -33,7 +33,7 @@ const DESCRIPTION_LIMIT = 6_000;
  */
 export function neutralise(text: string, limit: number): string {
   return text
-    .replace(/<\/?\s*(project|profile)\b[^>]*>/gi, " ")
+    .replace(/<\/?\s*(project|profiles?)\b[^>]*>/gi, " ")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, " ")
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")

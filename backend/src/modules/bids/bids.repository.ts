@@ -67,6 +67,8 @@ export class BidsRepository {
       clientRating: num(b.clientRating),
       clientReviewCount: b.clientReviewCount,
       sealed: b.sealed ?? false,
+      freelancerProfileId: b.profile?.freelancerProfileId ?? null,
+      profileName: b.profile?.name ?? null,
       avgBidAtBid: num(b.avgBidAtBid),
       bidCountAtBid: b.bidCountAtBid,
       source: b.source,

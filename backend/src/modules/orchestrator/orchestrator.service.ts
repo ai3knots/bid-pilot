@@ -9,6 +9,7 @@ import { PreconditionFailedError, UpstreamError } from "../../shared/errors/appE
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
 import type { AutobidService, ScheduleRunSummary } from "../autobid/index.js";
+import type { AiProjectMatcher, ProfileLink } from "../profiles/index.js";
 import { snapshotOf, type BidEvents, type BidSender, type BidsService, type SendResult } from "../bids/index.js";
 import type { DecisionListener, WouldBidEvent } from "../ingest/index.js";
 import { REASON, type MatchingService, type Reason } from "../matching/index.js";
@@ -34,6 +35,8 @@ export interface OrchestratorDeps {
   coordinator: BidCoordinator;
   queue: BidQueuePort;
   audit: AuditService;
+  /** Asks the AI whether a project fits one of the account's profiles, for accounts that switched that on. Optional. */
+  matcher?: AiProjectMatcher;
   /** Where bid results are announced to the user's open pages. Optional. */
   events?: BidEvents;
   logger: Logger;
@@ -123,6 +126,11 @@ export class Orchestrator implements DecisionListener {
   private async bid(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, evaluationId: number): Promise<JobResult> {
     const { logger } = this.d;
 
+    // AI project match (when the account switched it on): a project that fits none of the profiles is not bid on. A check that
+    // could not be answered also stops the bid: failing closed is safer than bidding on a project nobody confirmed.
+    const match = await this.aiMatch(account, project, evaluationId);
+    if (match.stop) return DONE;
+
     // Plan: proposal, price, period. One bid-info call; transient trouble is retried, anything else fails closed.
     let plan;
     try {
@@ -145,6 +153,10 @@ export class Orchestrator implements DecisionListener {
       return DONE;
     }
 
+    // The profile the bid is linked to: by the skills of the sub-profiles (alphabetical when several share one), otherwise the
+    // sub-profile the AI matched.
+    const profile = (await this.d.bids.profileLinkFor(account.id, project)) ?? match.profile;
+
     // Reserve the one bid this account may have on the project. A duplicate (redelivery, or a manual bid) ends here.
     const bid = await this.d.bids.reserve({
       accountId: account.id,
@@ -165,6 +177,7 @@ export class Orchestrator implements DecisionListener {
       description: plan.text,
       templateIds: plan.templateIds,
       ai: plan.ai,
+      profile,
     });
     if (!bid) {
       await this.d.matching.setBidState(evaluationId, "done");
@@ -192,6 +205,7 @@ export class Orchestrator implements DecisionListener {
       amount: plan.amount,
       periodDays: plan.periodDays,
       description: plan.text,
+      profileId: profile?.freelancerProfileId ?? null,
     });
     if (sent.kind === "failed") return this.handleFailure(sent, account, project, evaluationId);
 
@@ -206,6 +220,30 @@ export class Orchestrator implements DecisionListener {
     await this.tellUser(account.id, { bidId: bid.id, freelancerProjectId: project.freelancerProjectId, title: project.title, status: sent.simulated ? "simulated" : "placed", source: "autobid", amount: plan.amount, currency: project.currencyCode });
     logger.info({ bidId: bid.id, freelancerProjectId: project.freelancerProjectId, simulated: sent.simulated }, sent.simulated ? "bid recorded (not sent: BIDS_LIVE is off)" : "bid placed");
     return DONE;
+  }
+
+  /**
+   * The AI project match for one bid. `stop` means no bid is made now. When the check is off or cannot apply (no provider, no
+   * profiles synced) the bid goes ahead, and the profiles page says so; the answer, when there is one, is audited.
+   */
+  private async aiMatch(account: AccountRecord, project: ProjectFacts, evaluationId: number): Promise<{ stop: true } | { stop: false; profile: ProfileLink | null }> {
+    if (!this.d.matcher) return { stop: false, profile: null };
+    const outcome = await this.d.matcher.evaluate(account.id, { title: project.title, description: project.description, skills: project.skills });
+    switch (outcome.status) {
+      case "inactive":
+        return { stop: false, profile: null };
+      case "matched":
+        return { stop: false, profile: outcome.profile.kind === "sub" ? { freelancerProfileId: outcome.profile.freelancerProfileId, name: outcome.profile.name } : null };
+      case "no_match":
+        await this.d.matching.overrideSkip(evaluationId, [{ code: REASON.AI_NO_PROFILE_MATCH, message: "AI found no profile that fits this project" }]);
+        await this.d.audit.record({ accountId: account.id, action: "bid.refused", details: { freelancerProjectId: project.freelancerProjectId, reason: "AI_NO_PROFILE_MATCH" } });
+        return { stop: true };
+      case "error":
+        await this.d.matching.setBidState(evaluationId, "failed");
+        await this.d.audit.record({ accountId: account.id, action: "bid.refused", details: { freelancerProjectId: project.freelancerProjectId, reason: `AI_MATCH_${outcome.reason}`, detail: outcome.detail } });
+        this.d.logger.warn({ reason: outcome.reason }, "bid not made: the AI project match could not be answered");
+        return { stop: true };
+    }
   }
 
   /** Notifying the user is a courtesy: if it fails the bid stands and the failure is only logged. */

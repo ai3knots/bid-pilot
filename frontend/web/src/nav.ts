@@ -16,6 +16,7 @@ export const settingsGroups: { title?: string; items: SettingsLink[] }[] = [
       { to: "/settings/autobid", label: "Autobidding" },
       { to: "/settings/schedules", label: "Autobidding Schedules" },
       { to: "/settings/ai-bids", label: "AI Bids Settings" },
+      { to: "/settings/ai-project-match", label: "AI Project Match" },
     ],
   },
   {
@@ -46,6 +47,7 @@ export const settingsGroups: { title?: string; items: SettingsLink[] }[] = [
   },
   {
     items: [
+      { to: "/settings/freelancer-profiles", label: "Freelancer Profiles" },
       { to: "/settings/ai-log", label: "AI Bids Log" },
       { to: "/settings/notifications", label: "Notifications" },
       { to: "/settings/account", label: "Account & Security" },

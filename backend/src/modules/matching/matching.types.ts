@@ -32,6 +32,8 @@ export const REASON = {
   CLIENT_BLOCKED: "CLIENT_BLOCKED",
   COUNTRY_EXCLUDED: "COUNTRY_EXCLUDED",
   COUNTRY_NOT_ALLOWED: "COUNTRY_NOT_ALLOWED",
+  // decided at bid time, by the AI project match (the account's profiles)
+  AI_NO_PROFILE_MATCH: "AI_NO_PROFILE_MATCH",
   // housekeeping
   EXPIRED_BEFORE_DETAILS: "EXPIRED_BEFORE_DETAILS",
 } as const;

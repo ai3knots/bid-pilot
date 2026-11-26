@@ -15,6 +15,8 @@ export interface BidRequest {
   amount: number;
   periodDays: number;
   description: string;
+  /** The Freelancer profile to bid with. Sent as `profile_id` only when set; the field is in Freelancer's bid object, but creating a bid with it has not been tried. */
+  profileId?: number | null | undefined;
 }
 
 export type BidOutcome = { kind: "placed"; freelancerBidId: number | null } | { kind: "simulated" };
@@ -73,6 +75,7 @@ export class LiveBidGateway implements BidGateway {
       period: bid.periodDays,
       milestone_percentage: 100,
       description: bid.description,
+      ...(bid.profileId ? { profile_id: bid.profileId } : {}),
     });
     const id = (created as { result?: { id?: unknown } } | null)?.result?.id;
     return { kind: "placed", freelancerBidId: typeof id === "number" ? id : null };

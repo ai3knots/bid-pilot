@@ -15,7 +15,9 @@ export class LocalRateLimitError extends FlnError {
 
 /** Which of Freelancer's rate-limit buckets a request path counts against (measured, see config/limits.ts). */
 export function bucketForPath(path: string): RateBucket {
-  if (/\/users\/0\.1\/self\/?$/.test(path)) return "self";
+  // The sub-profiles call is rare (a button) and its own limit is unmeasured, so it shares the profile call's bucket rather
+  // than the poller's.
+  if (/\/users\/0\.1\/(self|profiles)\/?$/.test(path)) return "self";
   if (/\/projects\/0\.1\/jobs\/search\/?$/.test(path)) return "catalog";
   if (/\/bidinfo\/?$/.test(path)) return "bids";
   if (/\/projects\/0\.1\/bids\/?$/.test(path)) return "list_bids";

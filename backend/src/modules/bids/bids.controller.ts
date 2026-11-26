@@ -16,6 +16,8 @@ function presentPreview(p: Preview) {
   return {
     sent: p.sent,
     alreadyBid: p.alreadyBid,
+    /** The Freelancer profile a bid on this project would be linked to, or null. */
+    profile: p.profile,
     project: {
       id: project.id,
       freelancerProjectId: project.freelancerProjectId,

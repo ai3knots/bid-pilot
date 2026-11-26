@@ -7,6 +7,7 @@ import { NotFoundError, PreconditionFailedError } from "../../shared/errors/appE
 import { decodeKeyset, encodeKeyset } from "../../shared/http/cursor.js";
 import type { AccountRecord } from "../accounts/index.js";
 import type { EvaluationRow, MatchingService } from "../matching/index.js";
+import type { ProfileLink, ProfileLinker } from "../profiles/index.js";
 import { projectLink, type ClientFacts, type ProjectFacts, type ProjectsService } from "../projects/index.js";
 import { allowanceStatus, allowanceWindowStart, type AllowanceStatus } from "./bids.allowance.js";
 import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
@@ -56,6 +57,7 @@ const toView = (b: BidRecord): BidView => {
       : null,
     sealed: b.sealed,
     aiModel: b.aiModel,
+    profile: b.freelancerProfileId !== null && b.profileName !== null ? { freelancerProfileId: b.freelancerProfileId, name: b.profileName } : null,
   };
 };
 
@@ -67,6 +69,8 @@ export interface Preview {
   sent: false;
   plan: BidPlan | BidPlanRefusal;
   alreadyBid: boolean;
+  /** The Freelancer profile a bid on this project would be linked to, or null (no sub-profile covers its skills). */
+  profile: ProfileLink | null;
 }
 
 export class BidsService {
@@ -82,6 +86,18 @@ export class BidsService {
     this.now = now ?? (() => new Date());
   }
 
+  private linker: ProfileLinker | undefined;
+
+  /** Bound once by the container: the profiles module needs nothing from bids, so bids reaches it through this interface. */
+  bindProfiles(linker: ProfileLinker): void {
+    this.linker = linker;
+  }
+
+  /** The profile a bid on this project is linked to: the alphabetically first sub-profile that has one of its skills. */
+  profileLinkFor(accountId: number, project: Pick<ProjectFacts, "skills">): Promise<ProfileLink | null> {
+    return this.linker ? this.linker.linkFor(accountId, project.skills.map((s) => s.id)) : Promise.resolve(null);
+  }
+
   /**
    * What BidPilot would bid on a stored project: proposal, price, period, the allowed range and the quality verdict.
    * Read-only: it makes one bid-info call to Freelancer and writes nothing.
@@ -94,7 +110,7 @@ export class BidsService {
       this.repo.find(this.db, account.id, project.freelancerProjectId),
     ]);
     const plan = await this.planner.plan(account, project, client, Math.random, opts);
-    return { project, client, evaluation, sent: false, plan, alreadyBid: existing !== null && existing.status !== "failed" };
+    return { project, client, evaluation, sent: false, plan, alreadyBid: existing !== null && existing.status !== "failed", profile: await this.profileLinkFor(account.id, project) };
   }
 
   /** The bid history, newest first. `total` counts every bid in the range (not just this page). */

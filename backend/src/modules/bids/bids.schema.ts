@@ -46,6 +46,12 @@ export const bids = pgTable(
     clientReviewCount: integer("client_review_count"),
     /** A sealed bid (Freelancer hides its amount from other bidders). Read from Freelancer for imported bids; never set by us. */
     sealed: boolean("sealed").notNull().default(false),
+    /**
+     * The Freelancer profile the bid was linked to (see the profiles module) and its name then. Kept by value, with no foreign
+     * key, so a profile removed or renamed on Freelancer never changes history. Null: no profile covers the project.
+     */
+    freelancerProfileId: bigint("freelancer_profile_id", { mode: "number" }),
+    profileName: text("profile_name"),
     /** The bid's origin. Freelancer's own bid object has no such field, so we record it (PRD FR-152). */
     source: text("source", { enum: ["autobid", "quick", "custom_ui", "external"] }).notNull(),
     kind: text("kind", { enum: ["ai", "basic"] }).notNull(),

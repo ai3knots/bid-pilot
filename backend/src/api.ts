@@ -12,6 +12,7 @@ import { FiltersController, filtersRoutes } from "./modules/filters/index.js";
 import { MetaController, metaRoutes } from "./modules/meta/index.js";
 import { NotificationsController, notificationsRoutes } from "./modules/notifications/index.js";
 import { PricingController, pricingRoutes } from "./modules/pricing/index.js";
+import { ProfilesController, profilesRoutes } from "./modules/profiles/index.js";
 import { ProjectsController, projectsRoutes } from "./modules/projects/index.js";
 import { SetupChecksController, setupChecksRoutes } from "./modules/setup-checks/index.js";
 import { SkillSetsController, skillSetsRoutes } from "./modules/skill-sets/index.js";
@@ -62,6 +63,8 @@ export function apiMounts(container: Container): ApiMount[] {
     account("Autobid", "autobid", autobidRoutes(new AutobidController(services.autobid))),
     account("Activity", "activity", activityRoutes(new AuditController(services.audit))),
     account("Setup checks", "setup-checks", setupChecksRoutes(new SetupChecksController(services.setupChecks))),
+    // The profiles service records its own audit entries (a sync and a switch are not "a thing created or deleted").
+    account("Profiles", "profiles", profilesRoutes(new ProfilesController(services.profiles))),
     account("Filters", "filters", filtersRoutes(new FiltersController(services.filters))),
     account("Pricing", "pricing", pricingRoutes(new PricingController(services.pricing))),
     account("Projects and bids", "projects", projectsRoutes(new ProjectsController(services.projects))),

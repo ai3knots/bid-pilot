@@ -14,3 +14,4 @@ export * from "../../modules/projects/projects.schema.js";
 export * from "../../modules/matching/matching.schema.js";
 export * from "../../modules/ingest/ingest.schema.js";
 export * from "../../modules/bids/bids.schema.js";
+export * from "../../modules/profiles/profiles.schema.js";

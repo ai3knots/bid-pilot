@@ -1,4 +1,5 @@
 import { sanitizeText } from "../../shared/domain/sanitize.js";
+import type { ProfileLink } from "../profiles/index.js";
 import type { ClientFacts, ProjectFacts } from "../projects/index.js";
 import type { bids } from "./bids.schema.js";
 import type { DateRange } from "../../infra/db/dateRange.js";
@@ -36,6 +37,8 @@ export const snapshotOf = (project: ProjectFacts, client: ClientFacts | null): B
 export interface NewBid extends BidSnapshot {
   /** Only ever true for a bid read back from Freelancer (an imported one). */
   sealed?: boolean | undefined;
+  /** The profile the bid is linked to, when a sub-profile covers one of the project's skills. */
+  profile?: ProfileLink | null | undefined;
   accountId: number;
   projectId: number | null;
   freelancerProjectId: number;
@@ -105,6 +108,8 @@ export interface BidView {
   sealed: boolean;
   /** The model that wrote the proposal, for an AI bid. */
   aiModel: string | null;
+  /** The Freelancer profile the bid was linked to, or null. */
+  profile: { freelancerProfileId: number; name: string } | null;
 }
 
 /** One bid in full: the proposal text and every try at sending it. */

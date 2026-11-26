@@ -152,6 +152,7 @@ export class ManualBidService {
     }
 
     const source: BidSource = input.text !== undefined ? "custom_ui" : "quick";
+    const profile = await this.d.bids.profileLinkFor(account.id, project);
     const reserved = await this.d.bids.reserve({
       accountId: account.id,
       projectId: project.id,
@@ -171,10 +172,11 @@ export class ManualBidService {
       description: text,
       templateIds,
       ai,
+      profile,
     });
     if (!reserved) throw new ConflictError("You have already bid on this project.", { code: "BID_EXISTS" });
 
-    const sent = await this.d.sender.send(account, reserved.id, { freelancerProjectId: project.freelancerProjectId, amount, periodDays, description: text });
+    const sent = await this.d.sender.send(account, reserved.id, { freelancerProjectId: project.freelancerProjectId, amount, periodDays, description: text, profileId: profile?.freelancerProfileId ?? null });
     if (sent.kind === "failed") {
       // Protecting the account must not hide the answer the person is waiting for: if the policy itself fails, say so in the
       // log and still tell them what Freelancer said.

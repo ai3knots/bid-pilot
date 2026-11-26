@@ -17,6 +17,8 @@ export interface SendRequest {
   amount: number;
   periodDays: number;
   description: string;
+  /** The Freelancer profile the bid is linked to, if any. */
+  profileId?: number | null | undefined;
 }
 
 export type SendResult =

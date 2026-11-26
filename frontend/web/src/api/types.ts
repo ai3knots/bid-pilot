@@ -98,6 +98,8 @@ export interface BidRow {
   client: { country: string | null; city: string | null; rating: number | null; reviewCount: number | null } | null;
   sealed: boolean;
   aiModel: string | null;
+  /** The Freelancer profile the bid was linked to (by skill), or null. */
+  profile: { freelancerProfileId: number; name: string } | null;
 }
 
 export interface SetupChecks {
@@ -138,6 +140,44 @@ export interface BidTemplate {
   skillIds: number[];
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface FreelancerProfile {
+  id: number;
+  kind: "general" | "sub";
+  freelancerProfileId: number;
+  name: string;
+  skills: { id: number; name: string }[];
+  /** What Freelancer says. */
+  defaultDescription: string;
+  /** What was written in BidPilot, or null. */
+  customDescription: string | null;
+  /** The text AI matching reads: the custom one when there is one. */
+  description: string;
+  customised: boolean;
+  syncedAt: string;
+}
+
+export interface AiMatchStatus {
+  enabled: boolean;
+  /** True when switching it on has an effect: an AI provider is configured and profiles are synced. */
+  active: boolean;
+  inactiveReason: string | null;
+}
+
+export interface ProfilesOverview {
+  aiMatch: AiMatchStatus;
+  syncedAt: string | null;
+  profiles: FreelancerProfile[];
+}
+
+export interface ProfilesSyncSummary {
+  subProfiles: number;
+  added: number;
+  removed: number;
+  unreadable: number;
+  /** Set when the sub-profile call failed: the general profile was still synced, the sub-profiles were left as they were. */
+  subProfilesError: string | null;
 }
 
 export interface AiTemplate {

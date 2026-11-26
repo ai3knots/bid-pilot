@@ -136,6 +136,8 @@ const bid = (over: Partial<BidRecord> = {}): BidRecord =>
     clientCity: null,
     clientRating: null,
     clientReviewCount: null,
+    freelancerProfileId: null,
+    profileName: null,
     sealed: false,
     source: "quick",
     kind: "basic",

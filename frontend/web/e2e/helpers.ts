@@ -51,6 +51,8 @@ const routes: Record<string, string> = {
   Keywords: "/settings/keywords",
   "Client Filters": "/settings/client",
   "AI Bids": "/settings/ai-bids",
+  "AI Project Match": "/settings/ai-project-match",
+  "Freelancer Profiles": "/settings/freelancer-profiles",
   Pricing: "/settings/bid-price",
   Period: "/settings/period",
   Autobid: "/settings/autobid",

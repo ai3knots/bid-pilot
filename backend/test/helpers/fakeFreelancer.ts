@@ -3,6 +3,8 @@ import { FlnError, type FreelancerReader, type ReaderFactory } from "../../src/i
 export interface FakeProfile {
   id: number;
   jobs: { id: number; name: string }[];
+  /** The profile blurb, returned only when the call asks for the `profile_description` projection. */
+  blurb?: string;
 }
 
 interface Call {
@@ -34,6 +36,9 @@ export class FakeFreelancer {
   catalogJobs: { id: number; name: string }[] = [];
   /** Answer the jobs search with this error instead (null for normal behaviour). */
   catalogFailure: Error | null = null;
+  /** The raw body of `GET /users/0.1/profiles/` (shape verified live 2026-11-26: result.profiles with profile_name, description, skill_ids, is_default). */
+  subProfilesBody: unknown = { status: "success", result: { profiles: [] } };
+  subProfilesFailure: Error | null = null;
   /** Number of upcoming details calls to fail with a 500 (a transient upstream error). */
   failDetailsTimes = 0;
 
@@ -64,7 +69,13 @@ export class FakeFreelancer {
           // Mirrors the real API: skills only appear with the explicit `jobs` projection, and the response also
           // carries personal data that the application must not store.
           const jobs = p?.["jobs"] === true ? profile.jobs : null;
-          return ok({ status: "success", result: { id: profile.id, username: "personal-username-must-not-be-stored", email: "private@example.com", jobs } });
+          return ok({ status: "success", result: { id: profile.id, username: "personal-username-must-not-be-stored", email: "private@example.com", jobs, ...(p?.["profile_description"] === true ? { profile_description: profile.blurb ?? "" } : {}) } });
+        }
+        if (path === "/api/users/0.1/profiles/") {
+          if (this.subProfilesFailure) return Promise.reject(this.subProfilesFailure);
+          // Like the real call: some filter is required, and `user_id` is the one that works.
+          if (p?.["user_id"] !== profile.id) return Promise.reject(new FlnError("HTTP 400 RestExceptionCodes.BAD_REQUEST", { status: 400, errorCode: "RestExceptionCodes.BAD_REQUEST" }));
+          return ok(this.subProfilesBody);
         }
         if (path === "/api/projects/0.1/projects/active/") return ok({ status: "success", result: { projects: this.searchResults } });
         if (path === "/api/projects/0.1/projects/") {
