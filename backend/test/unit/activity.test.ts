@@ -139,3 +139,18 @@ describe("months", () => {
     expect(activityQuery.safeParse({ limit: 101 }).success).toBe(false);
   });
 });
+
+describe("people actions on the activity page", () => {
+  it("shows each one in words, as important, and never with a password in it", () => {
+    for (const action of ["user.created", "user.role_changed", "user.disabled", "user.enabled", "user.password_reset", "user.2fa_reset", "account.owner_disabled", "account.owner_enabled"]) {
+      const d = describeAction(action, { userId: 7, role: "admin", password: "must-not-appear" });
+      expect(d.importance, action).toBe("important");
+      expect(d.message, action).not.toMatch(/must-not-appear|undefined/);
+      expect(IMPORTANT_ACTIONS).toContain(action);
+    }
+    expect(describeAction("user.created", { role: "admin" }).message).toBe("Administrator created");
+    expect(describeAction("user.created", { role: "operator" }).message).toBe("User created");
+    expect(describeAction("account.connected", { byAdmin: true }).message).toBe("Freelancer account connected by an administrator");
+    expect(describeAction("account.connected", {}).message).toBe("Freelancer account connected");
+  });
+});

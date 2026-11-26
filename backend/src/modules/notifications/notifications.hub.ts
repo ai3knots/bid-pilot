@@ -57,6 +57,8 @@ export class SseHub {
     const held: NotificationEvent[] = [];
     let live = false;
     const deliver = (event: NotificationEvent) => {
+      // The person was signed out or disabled: end the stream without sending anything.
+      if (event.type === "session.ended") return close();
       if (only?.accountId !== undefined && event.accountId !== only.accountId) return;
       if (res.writableLength > MAX_BUFFERED_BYTES) return close();
       this.send(res, event.type, event);

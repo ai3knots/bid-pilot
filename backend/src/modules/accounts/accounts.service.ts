@@ -7,7 +7,7 @@ import type { Logger } from "../../infra/logging/logger.js";
 import { ConflictError, NotFoundError, PreconditionFailedError, UpstreamError, ValidationError } from "../../shared/errors/appError.js";
 import type { AuditService } from "../audit/index.js";
 import type { AccountPatch, AccountsRepository } from "./accounts.repository.js";
-import { EXPIRY_WARNING_DAYS, type AccountRecord, type AccountView, type ProfileSkill, type ProfileSkillsSink, type TokenRecord, type TokenStatus } from "./accounts.types.js";
+import { EXPIRY_WARNING_DAYS, OWNER_DISABLED_REASON, type AccountRecord, type AccountView, type AdminAccountView, type ProfileSkill, type ProfileSkillsSink, type TokenRecord, type TokenStatus } from "./accounts.types.js";
 
 const DAY_MS = 86_400_000;
 
@@ -41,6 +41,26 @@ export class AccountsService {
   async list(userId: number): Promise<AccountView[]> {
     const rows = await this.deps.repo.listByUser(this.deps.db, userId);
     return Promise.all(rows.map((r) => this.view(r)));
+  }
+
+  /** Every account of every user, with its owner, for the administrator's overview. Token status only, never the token. */
+  async listAll(): Promise<AdminAccountView[]> {
+    const rows = await this.deps.repo.listAllWithOwner(this.deps.db);
+    return Promise.all(rows.map(async (r) => ({ ...(await this.view(r.account)), ownerUserId: r.account.userId, ownerEmail: r.ownerEmail })));
+  }
+
+  /** The owner was disabled: their active accounts stop (nothing bids, polls or imports for them). Returns the account ids. */
+  async pauseForDisabledOwner(userId: number, actorUserId: number): Promise<number[]> {
+    const ids = await this.deps.repo.pauseActiveOfUser(this.deps.db, userId, OWNER_DISABLED_REASON);
+    for (const accountId of ids) await this.deps.audit.record({ actorUserId, accountId, action: "account.owner_disabled", details: {} });
+    return ids;
+  }
+
+  /** The owner was enabled again: accounts paused because of the disable (and only those) become active. Returns the account ids. */
+  async resumeForEnabledOwner(userId: number, actorUserId: number): Promise<number[]> {
+    const ids = await this.deps.repo.resumePausedOfUser(this.deps.db, userId, OWNER_DISABLED_REASON);
+    for (const accountId of ids) await this.deps.audit.record({ actorUserId, accountId, action: "account.owner_enabled", details: {} });
+    return ids;
   }
 
   /** Every account that can be bid from right now (active, with an unexpired token). Used by the background workers. */
@@ -87,12 +107,12 @@ export class AccountsService {
    * Freelancer user id and the skills are kept from the response: no name, email or other profile data.
    * Connecting an account the user already has replaces its token.
    */
-  async connect(userId: number, input: { token: string; label?: string | undefined }): Promise<AccountView> {
+  async connect(userId: number, input: { token: string; label?: string | undefined }, actorUserId: number = userId): Promise<AccountView> {
     const self = await this.verifyToken(input.token);
     const existing = await this.deps.repo.findByFreelancerUserId(this.deps.db, self.id);
     if (existing) {
       if (existing.userId !== userId) throw new ConflictError("This Freelancer account is already connected");
-      return this.replaceTokenInternal(userId, existing, input.token, self);
+      return this.replaceTokenInternal(actorUserId, existing, input.token, self);
     }
 
     let account: AccountRecord;
@@ -105,7 +125,7 @@ export class AccountsService {
           status: "active",
         });
         await this.storeToken(tx, created.id, input.token);
-        await this.deps.audit.record({ actorUserId: userId, accountId: created.id, action: "account.connected", details: { kind: "personal" } }, tx);
+        await this.deps.audit.record({ actorUserId, accountId: created.id, action: "account.connected", details: { kind: "personal", ...(actorUserId === userId ? {} : { byAdmin: true }) } }, tx);
         return created;
       });
     } catch (err) {

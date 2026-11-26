@@ -83,7 +83,7 @@ describe("authentication", () => {
   it("logs in with a hardened cookie, serves /me and logs out for good", async () => {
     const res = await request(app).post("/api/v1/auth/login").send({ email: "Admin@Example.com", password: PASSWORD });
     expect(res.status).toBe(200);
-    expect(body(res).data.user).toEqual({ id: expect.any(Number), email: "admin@example.com", role: "admin", twoFactorEnabled: false });
+    expect(body(res).data.user).toEqual({ id: expect.any(Number), email: "admin@example.com", role: "admin", twoFactorEnabled: false, mustChangePassword: false });
     expect(JSON.stringify(res.body)).not.toMatch(/hash|argon/i);
     const cookie = (res.headers["set-cookie"] as unknown as string[])[0] ?? "";
     expect(cookie).toMatch(/^bp_sid=[A-Za-z0-9_-]{43};/);
@@ -227,9 +227,15 @@ describe("tenant isolation", () => {
     expect((await other.patch(`/api/v1/accounts/${accountId}`).send({ label: "hijack" })).status).toBe(404);
     expect((await other.post(`/api/v1/accounts/${accountId}/skills/sync`)).status).toBe(404);
     expect((await other.put(`/api/v1/accounts/${accountId}/autobid`).send({ enabled: true })).status).toBe(404);
+    // Only an administrator connects accounts, so an operator is refused outright.
     const connect = await other.post("/api/v1/accounts").send({ token: TOKEN_A });
-    expect(connect.status).toBe(409);
+    expect(connect.status).toBe(403);
     expect(JSON.stringify(connect.body)).not.toContain("TOKEN-A");
+    // And even an administrator cannot give someone a Freelancer account that is already connected to another person.
+    const otherId = (await container.services.users.findByEmail("other@example.com"))!.id;
+    const stolen = await admin.post(`/api/v1/admin/users/${otherId}/accounts`).send({ token: TOKEN_A });
+    expect(stolen.status).toBe(409);
+    expect(JSON.stringify(stolen.body)).not.toContain("TOKEN-A");
   });
 
   it("returns 404 for an account that does not exist, and 400 for a malformed id", async () => {

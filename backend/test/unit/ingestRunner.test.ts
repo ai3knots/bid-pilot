@@ -7,7 +7,7 @@ import { ValidationError } from "../../src/shared/errors/appError.js";
 import { captureLogger } from "../helpers/captureLogger.js";
 
 const settings: IngestSettings = { pollIntervalSeconds: 15, searchLimit: 50, detailsBatch: 20, maxProjectAgeSeconds: 900, retentionDays: 7, skillsPerQuery: 50 };
-const summary = (over: Partial<PollSummary> = {}): PollSummary => ({ outcome: "ok", accountId: 1, returned: 3, newProjects: 0, staleProjects: 0, malformed: 0, evaluations: 0, wouldBid: 0, pending: 0, rateRemaining: 190, durationMs: 5, ...over });
+const summary = (over: Partial<PollSummary> = {}): PollSummary => ({ outcome: "ok", accountId: 1, tokenSource: "account", returned: 3, newProjects: 0, staleProjects: 0, malformed: 0, evaluations: 0, wouldBid: 0, pending: 0, rateRemaining: 190, durationMs: 5, ...over });
 
 describe("backoffMs", () => {
   const interval = 15_000;

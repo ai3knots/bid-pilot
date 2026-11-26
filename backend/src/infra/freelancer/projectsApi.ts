@@ -276,6 +276,8 @@ export interface FlnMyBid {
   description: string;
   submittedAt: Date;
   sealed: boolean;
+  /** The Freelancer profile the bid was made with (verified: the bid object carries `profile_id`), or null. */
+  profileId: number | null;
   project: {
     title: string;
     type: string;
@@ -296,6 +298,7 @@ const rawMyBid = z.object({
   time_submitted: num.optional(),
   submitdate: num.optional(),
   sealed: z.boolean().optional(),
+  profile_id: z.number().int().positive().nullish(),
 });
 
 const rawBidProject = z.object({
@@ -354,6 +357,7 @@ export async function fetchMyBids(reader: FreelancerReader, query: { bidderId: n
       description: b.description ?? "",
       submittedAt: new Date(when * 1000),
       sealed: b.sealed === true,
+      profileId: b.profile_id ?? null,
       project: p
         ? {
             title: p.title,

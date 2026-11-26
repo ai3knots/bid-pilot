@@ -137,6 +137,9 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
   const vault = new TokenVault(env.TOKEN_ENC_KEY, env.TOKEN_ENC_KEY_ID);
   const readers = overrides.readers ?? createReaderFactory(env.FLN_BASE);
   const rateBudget = new RateBudget(redis, FLN_RATE_LIMITS);
+  // The poller's own Freelancer client, only in a process that was given INGEST_FLN_TOKEN (the ingest worker). Its calls are
+  // counted under their own subject, so polling never spends a connected account's budget.
+  const systemReader = env.INGEST_FLN_TOKEN ? new RateLimitedReader(readers(env.INGEST_FLN_TOKEN), rateBudget, "system:ingest") : undefined;
   const killSwitch = new KillSwitch(redis);
   const coordinator = new BidCoordinator(redis);
   const limiter = new AttemptLimiter(redis);
@@ -286,6 +289,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     projects,
     settings: ingestSettings,
     logger,
+    systemReader,
     listener,
     ...clock,
   });
@@ -309,9 +313,30 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     manualBids,
     setupChecks: new SetupChecksService(skills, templates, aiTemplates),
     profiles,
-    externalBids: new ExternalBidImporter(db, bidsRepo, accounts, logger),
+    externalBids: new ExternalBidImporter(db, bidsRepo, accounts, logger, profiles),
     notifications,
-    admin: new AdminService(killSwitch, accounts, audit),
+    admin: new AdminService(killSwitch, accounts, audit, {
+      users,
+      // Disabling or resetting someone ends their sessions and closes the live streams they already have open.
+      sessions: {
+        endAll: async (userId) => {
+          await auth.revokeSessions(userId);
+          await notifications.endStreams(userId);
+        },
+      },
+      poller: async () => {
+        // The newest poll that reached Freelancer says whose token it used and how that went.
+        const last = (await ingest.recentRuns(30)).find((r) => r.tokenSource !== null);
+        const code = last?.errorCode ?? null;
+        return {
+          source: last?.tokenSource ?? null,
+          lastPollAt: last ? last.startedAt.toISOString() : null,
+          lastOutcome: last?.outcome ?? null,
+          lastErrorCode: code,
+          rejected: last?.tokenSource === "system" && (code === "HTTP_401" || code === "HTTP_403"),
+        };
+      },
+    }),
   };
 
   return {

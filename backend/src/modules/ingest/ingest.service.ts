@@ -21,6 +21,12 @@ export interface IngestDeps {
   projects: ProjectsService;
   settings: IngestSettings;
   logger: Logger;
+  /**
+   * The system's own Freelancer client (built from INGEST_FLN_TOKEN, already counted against its own rate budget). When it is
+   * given, the poller uses it and nothing else: if Freelancer rejects it the poll fails and says so, it does not borrow a
+   * person's token. When it is absent the poller uses the first active account's token.
+   */
+  systemReader?: FreelancerReader | undefined;
   listener?: DecisionListener;
   now?: () => Date;
 }
@@ -55,6 +61,7 @@ export class IngestService {
         finishedAt: this.now(),
         outcome,
         accountId: s.accountId ?? null,
+        tokenSource: s.tokenSource ?? null,
         returned: s.returned ?? 0,
         newProjects: s.newProjects ?? 0,
         staleProjects: s.staleProjects ?? 0,
@@ -86,11 +93,12 @@ export class IngestService {
     const { settings, logger } = this.deps;
     const profiles = await this.deps.matching.loadProfiles();
     if (!profiles.length) {
-      return { outcome: "idle", accountId: null, returned: 0, newProjects: 0, staleProjects: 0, malformed: 0, evaluations: 0, wouldBid: 0, pending: 0, rateRemaining: null, durationMs: 0 };
+      return { outcome: "idle", accountId: null, tokenSource: null, returned: 0, newProjects: 0, staleProjects: 0, malformed: 0, evaluations: 0, wouldBid: 0, pending: 0, rateRemaining: null, durationMs: 0 };
     }
 
-    const { accountId, reader } = await this.pollReader(profiles);
+    const { accountId, reader, source } = await this.pollReader(profiles);
     progress.accountId = accountId;
+    progress.tokenSource = source;
 
     // ---- search and store --------------------------------------------------------------------------------------
     const found = new Map<number, FlnProject>();
@@ -140,6 +148,7 @@ export class IngestService {
     return {
       outcome: "ok",
       accountId,
+      tokenSource: source,
       returned: found.size,
       newProjects: fresh.length,
       staleProjects: progress.staleProjects,
@@ -184,11 +193,16 @@ export class IngestService {
     return { wouldBid: events, refreshedProjectIds };
   }
 
-  /** The first watched account whose token works makes the calls. An expired token pauses its account and the next one is tried. */
-  private async pollReader(profiles: readonly MatchProfile[]): Promise<{ accountId: number; reader: FreelancerReader }> {
+  /**
+   * The system client when one is configured, and only that: no fallback, so a rejected system token is seen and fixed
+   * instead of quietly spending a person's budget. Without one, the first watched account whose token works makes the calls
+   * (an expired token pauses its account and the next one is tried).
+   */
+  private async pollReader(profiles: readonly MatchProfile[]): Promise<{ accountId: number | null; reader: FreelancerReader; source: "system" | "account" }> {
+    if (this.deps.systemReader) return { accountId: null, reader: this.deps.systemReader, source: "system" };
     for (const profile of profiles) {
       try {
-        return { accountId: profile.accountId, reader: await this.deps.accounts.readerFor(profile.accountId) };
+        return { accountId: profile.accountId, reader: await this.deps.accounts.readerFor(profile.accountId), source: "account" };
       } catch (err) {
         if (!(err instanceof PreconditionFailedError)) throw err;
         this.deps.logger.warn({ accountId: profile.accountId }, "skipping an account with no usable token for polling");

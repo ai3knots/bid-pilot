@@ -28,6 +28,8 @@ export interface ExternalBidRow {
   periodDays: number;
   description: string;
   placedAt: Date;
+  /** The profile the bid was made with, when Freelancer says so. */
+  profile?: { freelancerProfileId: number; name: string } | null;
 }
 
 /** One day of the stats: counts of bids BidPilot or the person made (placed or simulated), split by how they were made. */
@@ -153,6 +155,8 @@ export class BidsRepository {
         projectType: b.projectType,
         projectSeoUrl: b.projectSeoUrl,
         sealed: b.sealed,
+        freelancerProfileId: b.profile?.freelancerProfileId ?? null,
+        profileName: b.profile?.name ?? null,
         source: "external",
         kind: "basic",
         amount: numberToNumeric(b.amount),
@@ -166,6 +170,25 @@ export class BidsRepository {
       .onConflictDoNothing({ target: [bids.accountId, bids.freelancerProjectId] })
       .returning({ id: bids.id });
     return rows.length > 0;
+  }
+
+  /**
+   * Fills in the profile of a bid read back from Freelancer when it was imported without one, or with a placeholder name because
+   * the profile had not been synced yet. Only imported bids are touched: a bid BidPilot made keeps what BidPilot recorded.
+   */
+  async setExternalProfile(exec: Executor, accountId: number, freelancerProjectId: number, profile: { freelancerProfileId: number; name: string }): Promise<void> {
+    await exec
+      .update(bids)
+      .set({ freelancerProfileId: profile.freelancerProfileId, profileName: profile.name })
+      .where(
+        and(
+          eq(bids.accountId, accountId),
+          eq(bids.freelancerProjectId, freelancerProjectId),
+          eq(bids.source, "external"),
+          sql`(${bids.freelancerProfileId} is null or ${bids.profileName} like 'Profile #%')`,
+          sql`(${bids.freelancerProfileId} is distinct from ${profile.freelancerProfileId} or ${bids.profileName} is distinct from ${profile.name})`,
+        ),
+      );
   }
 
   /** Bids really placed since a moment, for the monthly allowance. Simulated bids never count: they used nothing. */

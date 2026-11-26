@@ -3,6 +3,7 @@ import { ConfigError, loadEnv } from "../../src/config/env.js";
 import { AnthropicGateway } from "../../src/infra/llm/anthropic.js";
 import { createLlmGateway } from "../../src/infra/llm/factory.js";
 import { GeminiGateway } from "../../src/infra/llm/gemini.js";
+import { GroqGateway } from "../../src/infra/llm/groq.js";
 import { LlmError } from "../../src/infra/llm/gateway.js";
 import { OpenAiGateway } from "../../src/infra/llm/openai.js";
 import { buildAiPrompt, buildWizardDraft, checkAiProposal, cleanModelOutput, neutralise, type AiTemplateInput } from "../../src/modules/proposals/index.js";
@@ -29,6 +30,8 @@ describe("LLM configuration", () => {
     }
     expect(loadEnv({ ...baseEnv, LLM_PROVIDER: "anthropic", LLM_API_KEY: KEY, LLM_MODEL: "some-model" })).toMatchObject({ LLM_PROVIDER: "anthropic", LLM_TIMEOUT_SECONDS: 20, LLM_MAX_CALLS_PER_HOUR: 200 });
     expect(loadEnv({ ...baseEnv, LLM_PROVIDER: "gemini", LLM_API_KEY: KEY, LLM_MODEL: "gemini-2.5-flash" })).toMatchObject({ LLM_PROVIDER: "gemini" });
+    expect(loadEnv({ ...baseEnv, LLM_PROVIDER: "groq", LLM_API_KEY: KEY, LLM_MODEL: "llama-3.3-70b-versatile" })).toMatchObject({ LLM_PROVIDER: "groq" });
+    expect(() => loadEnv({ ...baseEnv, LLM_PROVIDER: "groq", LLM_API_KEY: KEY })).toThrow(/LLM_MODEL/);
     expect(() => loadEnv({ ...baseEnv, LLM_PROVIDER: "other" })).toThrow(ConfigError);
   });
 
@@ -39,6 +42,7 @@ describe("LLM configuration", () => {
     expect(createLlmGateway({ ...common, LLM_PROVIDER: "anthropic" })?.provider).toBe("anthropic");
     expect(createLlmGateway({ ...common, LLM_PROVIDER: "openai" })?.provider).toBe("openai");
     expect(createLlmGateway({ ...common, LLM_PROVIDER: "gemini" })?.provider).toBe("gemini");
+    expect(createLlmGateway({ ...common, LLM_PROVIDER: "groq" })?.provider).toBe("groq");
   });
 });
 
@@ -97,6 +101,31 @@ describe("OpenAiGateway (fake fetch)", () => {
   });
 });
 
+describe("GroqGateway (fake fetch)", () => {
+  it("sends the chat completions request to Groq and reads the text and the usage", async () => {
+    const seen: Seen[] = [];
+    const g = new GroqGateway(opts(reply(200, { choices: [{ message: { content: "  A proposal.  " } }], usage: { prompt_tokens: 90, completion_tokens: 30 } }, seen)));
+    expect(await g.generate(REQUEST)).toEqual({ text: "A proposal.", usage: { model: "model-x", inputTokens: 90, outputTokens: 30 } });
+    expect(seen[0]?.url).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect((seen[0]?.init.headers as Record<string, string>)["authorization"]).toBe(`Bearer ${KEY}`);
+    // Only parameters every Groq model accepts: no reasoning options that a non-reasoning model could refuse.
+    expect(JSON.parse(seen[0]?.init.body as string)).toEqual({
+      model: "model-x",
+      max_completion_tokens: 321,
+      messages: [
+        { role: "system", content: "SYSTEM TEXT" },
+        { role: "user", content: REQUEST.user },
+      ],
+    });
+  });
+
+  it("treats an answer with no text (a reasoning model that used its whole cap thinking) as a retryable failure", async () => {
+    const err = (await new GroqGateway(opts(reply(200, { choices: [{ message: { content: "", reasoning: "thinking..." }, finish_reason: "length" }] }))).generate(REQUEST).catch((e: unknown) => e)) as LlmError;
+    expect(err).toBeInstanceOf(LlmError);
+    expect(err.retryable).toBe(true);
+  });
+});
+
 describe("GeminiGateway (fake fetch)", () => {
   it("sends the generateContent request and reads the text and the usage", async () => {
     const seen: Seen[] = [];
@@ -148,6 +177,7 @@ describe.each([
   ["Anthropic", (f: typeof fetch) => new AnthropicGateway(opts(f))],
   ["OpenAI", (f: typeof fetch) => new OpenAiGateway(opts(f))],
   ["Gemini", (f: typeof fetch) => new GeminiGateway(opts(f))],
+  ["Groq", (f: typeof fetch) => new GroqGateway(opts(f))],
 ])("%s: failures", (_name, make) => {
   const fail = async (f: typeof fetch) => (await make(f).generate(REQUEST).catch((e: unknown) => e)) as LlmError;
 

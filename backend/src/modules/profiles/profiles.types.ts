@@ -82,6 +82,11 @@ export interface ProfileLinker {
   linkFor(accountId: number, projectSkillIds: readonly number[]): Promise<ProfileLink | null>;
 }
 
+/** The names of an account's synced sub-profiles by Freelancer profile id. Implemented by the profiles module. */
+export interface ProfileNames {
+  names(accountId: number): Promise<ReadonlyMap<number, string>>;
+}
+
 export interface AiProjectMatcher {
   evaluate(accountId: number, project: MatchableProject): Promise<AiMatchOutcome>;
 }

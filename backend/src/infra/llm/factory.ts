@@ -1,6 +1,7 @@
 import type { Env } from "../../config/env.js";
 import { AnthropicGateway } from "./anthropic.js";
 import { GeminiGateway } from "./gemini.js";
+import { GroqGateway } from "./groq.js";
 import type { LlmGateway } from "./gateway.js";
 import { OpenAiGateway } from "./openai.js";
 
@@ -10,5 +11,6 @@ export function createLlmGateway(env: Pick<Env, "LLM_PROVIDER" | "LLM_API_KEY" |
   const options = { apiKey: env.LLM_API_KEY, model: env.LLM_MODEL, timeoutMs: env.LLM_TIMEOUT_SECONDS * 1000, ...(fetchImpl ? { fetchImpl } : {}) };
   if (env.LLM_PROVIDER === "anthropic") return new AnthropicGateway(options);
   if (env.LLM_PROVIDER === "gemini") return new GeminiGateway(options);
+  if (env.LLM_PROVIDER === "groq") return new GroqGateway(options);
   return new OpenAiGateway(options);
 }

@@ -33,6 +33,8 @@ services:
       <<: *prod-env
       TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?set TOKEN_ENC_KEY (32 random bytes, base64)}
       TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
+      # The system token for the shared poller. Only this service gets it. Empty means the poller uses an account's token.
+      INGEST_FLN_TOKEN: ${INGEST_FLN_TOKEN:-}
     volumes: !reset []
     restart: unless-stopped
     deploy:

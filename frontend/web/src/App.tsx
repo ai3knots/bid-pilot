@@ -1,4 +1,5 @@
 import { Box, Spinner } from "@chakra-ui/react";
+import type { ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AccountProvider } from "@/account/AccountContext";
 import { useAuth } from "@/auth/AuthContext";
@@ -11,6 +12,7 @@ import { ActivityPage } from "@/pages/ActivityPage";
 import { AutobidPage } from "@/pages/AutobidPage";
 import { BidsPage } from "@/pages/BidsPage";
 import { FeedPage } from "@/pages/FeedPage";
+import { ChangePasswordRequiredPage } from "@/pages/ChangePasswordRequiredPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { SkillsPage } from "@/pages/SkillsPage";
 import { TemplatesPage } from "@/pages/TemplatesPage";
@@ -30,6 +32,7 @@ import { PeriodPage } from "@/pages/settings/PeriodPage";
 import { SchedulesPage } from "@/pages/settings/SchedulesPage";
 import { SkillSetsPage } from "@/pages/settings/SkillSetsPage";
 import { TemplateCategoriesPage } from "@/pages/settings/TemplateCategoriesPage";
+import { UsersPage } from "@/pages/settings/UsersPage";
 
 function Protected() {
   const { user, loading } = useAuth();
@@ -41,11 +44,19 @@ function Protected() {
     );
   }
   if (!user) return <Navigate to="/login" replace />;
+  // An administrator chose this password: nothing else works until the person replaces it.
+  if (user.mustChangePassword) return <ChangePasswordRequiredPage />;
   return (
     <AccountProvider>
       <TopbarShell />
     </AccountProvider>
   );
+}
+
+/** Pages only an administrator can use. The server enforces it too; this keeps everyone else from landing on a page of 403s. */
+function RequireAdmin({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  return user?.role === "admin" ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 function LegacyRedirect({ from }: { from: string }) {
@@ -84,6 +95,7 @@ export default function App() {
           <Route path="notifications" element={<ActivityPage />} />
           <Route path="freelancer-profiles" element={<FreelancerProfilesPage />} />
           <Route path="ai-log" element={<AiLogPage />} />
+          <Route path="users" element={<RequireAdmin><UsersPage /></RequireAdmin>} />
           <Route path="account" element={<AccountPage />} />
         </Route>
 

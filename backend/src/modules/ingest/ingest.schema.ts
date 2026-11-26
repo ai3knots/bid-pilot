@@ -13,6 +13,8 @@ export const pollRuns = pgTable(
     outcome: text("outcome", { enum: ["ok", "idle", "throttled", "error"] }).notNull(),
     /** The account whose token made the calls. */
     accountId: bigint("account_id", { mode: "number" }).references(() => freelancerAccounts.id, { onDelete: "set null" }),
+    /** Whose token made the calls: the system's own (INGEST_FLN_TOKEN) or a connected account's. Null when nothing was called. */
+    tokenSource: text("token_source", { enum: ["system", "account"] }),
     returned: integer("returned").notNull().default(0),
     newProjects: integer("new_projects").notNull().default(0),
     staleProjects: integer("stale_projects").notNull().default(0),

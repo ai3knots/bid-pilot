@@ -139,6 +139,64 @@ describe("importing bids placed directly on freelancer.com", () => {
     expect(await one("SELECT amount, description, source, kind FROM bids WHERE freelancer_project_id = $1", [m.freelancerId])).toEqual(before);
   });
 
+  describe("the profile a bid was made with", () => {
+    const sub = (id: number, name: string) => ({ id, user_id: 1001, profile_name: name, description: "d", status: "active", is_default: false, skill_ids: [3] });
+    const profileOf = (freelancerId: number) => one<{ freelancer_profile_id: string | null; profile_name: string | null; source: string }>("SELECT freelancer_profile_id, profile_name, source FROM bids WHERE account_id = $1 AND freelancer_project_id = $2", [w.accountId, freelancerId]);
+    beforeEach(async () => {
+      await w.pool.query("DELETE FROM freelancer_profiles WHERE account_id = $1", [w.accountId]);
+    });
+
+    it("is shown on the imported bid by the profile's name, when that profile is synced", async () => {
+      w.fln.subProfilesBody = { result: { profiles: [sub(14159, "Graphic Design")] } };
+      await w.api.post(`${"/api/v1/accounts/" + w.accountId}/profiles/sync`);
+      w.fln.myBids = [theirBid({ profile_id: 14159 })];
+      w.fln.myBidProjects = { "880001": project() };
+      await importMine();
+      expect(await profileOf(880_001)).toMatchObject({ freelancer_profile_id: "14159", profile_name: "Graphic Design", source: "external" });
+      const shown = (await w.api.get(`/api/v1/accounts/${w.accountId}/bids?limit=50`)).body.data.find((b: { freelancerProjectId: number }) => b.freelancerProjectId === 880_001);
+      expect(shown.profile).toEqual({ freelancerProfileId: 14159, name: "Graphic Design" });
+    });
+
+    it("shows a profile that is not synced by its number, and the name once it is synced", async () => {
+      w.fln.myBids = [theirBid({ profile_id: 14159 })];
+      w.fln.myBidProjects = { "880001": project() };
+      await importMine();
+      expect(await profileOf(880_001)).toMatchObject({ freelancer_profile_id: "14159", profile_name: "Profile #14159" });
+      w.fln.subProfilesBody = { result: { profiles: [sub(14159, "Graphic Design")] } };
+      await w.api.post(`/api/v1/accounts/${w.accountId}/profiles/sync`);
+      await importMine(); // the bid is already there: only its profile label is brought up to date
+      expect(await profileOf(880_001)).toMatchObject({ freelancer_profile_id: "14159", profile_name: "Graphic Design" });
+      expect(await one<{ n: string }>("SELECT count(*) n FROM bids WHERE source = 'external' AND freelancer_project_id = 880001")).toEqual({ n: "1" });
+    });
+
+    it("has none when the bid was made without a profile", async () => {
+      w.fln.myBids = [theirBid()];
+      w.fln.myBidProjects = { "880001": project() };
+      await importMine();
+      expect(await profileOf(880_001)).toMatchObject({ freelancer_profile_id: null, profile_name: null });
+    });
+
+    it("never gives a profile to a bid BidPilot placed without one", async () => {
+      const m = await w.match(); // no profile is synced, so BidPilot links none
+      await w.api.post(`/api/v1/accounts/${w.accountId}/projects/${m.projectId}/bids`).send({});
+      expect(await profileOf(m.freelancerId)).toMatchObject({ freelancer_profile_id: null, profile_name: null, source: "quick" });
+      w.fln.myBids = [theirBid({ id: 900_060, project_id: m.freelancerId, profile_id: 777 })];
+      await importMine();
+      expect(await profileOf(m.freelancerId)).toMatchObject({ freelancer_profile_id: null, profile_name: null, source: "quick" });
+    });
+
+    it("never changes the profile of a bid BidPilot placed itself", async () => {
+      w.fln.subProfilesBody = { result: { profiles: [sub(14159, "Graphic Design")] } };
+      await w.api.post(`/api/v1/accounts/${w.accountId}/profiles/sync`);
+      const m = await w.match();
+      await w.api.post(`/api/v1/accounts/${w.accountId}/projects/${m.projectId}/bids`).send({});
+      expect(await profileOf(m.freelancerId)).toMatchObject({ profile_name: "Graphic Design", source: "quick" });
+      w.fln.myBids = [theirBid({ id: 900_050, project_id: m.freelancerId, profile_id: 777 })];
+      await importMine();
+      expect(await profileOf(m.freelancerId)).toMatchObject({ freelancer_profile_id: "14159", profile_name: "Graphic Design", source: "quick" });
+    });
+  });
+
   it("does not use up the monthly allowance, which counts BidPilot's own bids", async () => {
     await w.pool.query("UPDATE freelancer_accounts SET bid_allowance_per_month = 10 WHERE id = $1", [w.accountId]);
     const used = async () => (await w.api.get(`${A()}/bids/allowance`)).body.data as { used: number; remaining: number | null };

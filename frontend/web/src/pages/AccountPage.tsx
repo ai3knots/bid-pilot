@@ -12,10 +12,10 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
-import { LuKeyRound, LuShieldAlert, LuShieldCheck, LuUserPlus } from "react-icons/lu";
+import { LuKeyRound, LuPlus, LuRadar, LuShieldAlert, LuShieldCheck, LuUserPlus } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
-import type { KillSwitchOverview } from "@/api/types";
+import type { KillSwitchOverview, PollerStatus } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -38,8 +38,11 @@ export function AccountPage() {
   const [connectLabel, setConnectLabel] = useState("");
   const [replaceToken, setReplaceToken] = useState("");
   const [labelEdit, setLabelEdit] = useState("");
+  const [showConnect, setShowConnect] = useState(false);
+  const [showReplace, setShowReplace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [killOverview, setKillOverview] = useState<KillSwitchOverview | null>(null);
+  const [poller, setPoller] = useState<PollerStatus | null>(null);
   const [killReason, setKillReason] = useState("Operator pause");
   const [confirm, setConfirm] = useState<null | { kind: "pause" | "replace" | "disable2fa"; title: string; description: string }>(null);
 
@@ -56,6 +59,13 @@ export function AccountPage() {
   useEffect(() => {
     void loadKill();
   }, [loadKill]);
+
+  useEffect(() => {
+    if (user?.role !== "admin") return;
+    api<PollerStatus>("/admin/poller")
+      .then((r) => setPoller(r.data))
+      .catch(() => setPoller(null));
+  }, [user?.role]);
 
   const setKill = async (active: boolean, targetAccountId?: number) => {
     setBusy(true);
@@ -80,8 +90,8 @@ export function AccountPage() {
   };
 
   const changePassword = async () => {
-    if (!oldPassword || newPassword.length < 8) {
-      toaster.create({ title: "Enter current password and a new password (8+ chars)", type: "warning" });
+    if (!oldPassword || newPassword.length < 12) {
+      toaster.create({ title: "Enter current password and a new password (12+ chars)", type: "warning" });
       return;
     }
     setPwdBusy(true);
@@ -158,6 +168,7 @@ export function AccountPage() {
       toaster.create({ title: `Connected ${data.label}`, type: "success" });
       setConnectToken("");
       setConnectLabel("");
+      setShowConnect(false);
       await reload();
       setAccountId(data.id);
     } catch (e) {
@@ -178,6 +189,7 @@ export function AccountPage() {
       toaster.create({ title: "Token replaced", type: "success" });
       setReplaceToken("");
       setConfirm(null);
+      setShowReplace(false);
       await reload();
     } catch (e) {
       toaster.create({ title: e instanceof ApiError ? e.message : "Replace failed", type: "error" });
@@ -214,7 +226,6 @@ export function AccountPage() {
     <Stack gap={5}>
       <PageHeader
         title="Account & Security"
-        description="Freelancer connection, password, and two-factor security."
         actions={
           <HStack gap={2} flexWrap="wrap">
             <Badge size="sm" variant="subtle" colorPalette="brand">
@@ -230,15 +241,23 @@ export function AccountPage() {
       <SimpleGrid columns={{ base: 1, xl: 2 }} gap={4} alignItems="start">
         <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
           <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
-            <Card.Title fontSize="sm" fontWeight="semibold">
-              Freelancer accounts
-            </Card.Title>
+            <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+              <Card.Title fontSize="sm" fontWeight="semibold">
+                Freelancer accounts
+              </Card.Title>
+              {!showConnect && user?.role === "admin" ? (
+                <Button size="xs" colorPalette="brand" onClick={() => setShowConnect(true)}>
+                  <LuPlus size={13} />
+                  Add Account
+                </Button>
+              ) : null}
+            </HStack>
           </Card.Header>
           <Card.Body p={5}>
             <Stack gap={4}>
               {accounts.length === 0 ? (
                 <Text fontSize="sm" color="fg.muted">
-                  No Freelancer accounts connected yet.
+                  {user?.role === "admin" ? "No Freelancer accounts connected yet." : "No Freelancer account is connected to your login yet. Ask an administrator to connect one."}
                 </Text>
               ) : (
                 <Stack gap={2}>
@@ -311,10 +330,10 @@ export function AccountPage() {
                       onClick={() =>
                         account.status === "active"
                           ? setConfirm({
-                              kind: "pause",
-                              title: "Pause this account?",
-                              description: "Matching and autobidding stop until you activate it again.",
-                            })
+                            kind: "pause",
+                            title: "Pause this account?",
+                            description: "Matching and autobidding stop until you activate it again.",
+                          })
                           : void patchAccount({ status: "active" })
                       }
                     >
@@ -330,6 +349,11 @@ export function AccountPage() {
                     >
                       Mode: {account.executionMode === "auto" ? "auto → assisted" : "assisted → auto"}
                     </Button>
+                    {!showReplace ? (
+                      <Button size="sm" variant="outline" onClick={() => setShowReplace(true)}>
+                        Replace token
+                      </Button>
+                    ) : null}
                   </HStack>
                   <HStack gap={2} align="flex-end">
                     <Field label="Rename selected account" flex="1">
@@ -349,35 +373,55 @@ export function AccountPage() {
                 </Stack>
               ) : null}
 
-              <Separator />
+              {showConnect ? (
+                <>
+                  <Separator />
+                  <Stack gap={3}>
+                    <Text fontSize="sm" fontWeight="semibold">
+                      Connect new Freelancer account
+                    </Text>
+                    <Field label="Account label (optional)">
+                      <Input
+                        size="sm"
+                        value={connectLabel}
+                        onChange={(e) => setConnectLabel(e.target.value)}
+                        placeholder="Main profile"
+                        aria-label="Connect account label"
+                        bg="bg.panel"
+                      />
+                    </Field>
+                    <Field label="Freelancer personal token">
+                      <PasswordInput
+                        size="sm"
+                        value={connectToken}
+                        onChange={(e) => setConnectToken(e.target.value)}
+                        aria-label="Freelancer connect token"
+                        bg="bg.panel"
+                      />
+                    </Field>
+                    <HStack gap={2}>
+                      <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void connect()}>
+                        <LuUserPlus size={14} />
+                        Connect Freelancer account
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setShowConnect(false);
+                          setConnectToken("");
+                          setConnectLabel("");
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </HStack>
+                  </Stack>
+                </>
+              ) : null}
 
-              <Stack gap={3}>
-                <Field label="Account label (optional)">
-                  <Input
-                    size="sm"
-                    value={connectLabel}
-                    onChange={(e) => setConnectLabel(e.target.value)}
-                    placeholder="Main profile"
-                    aria-label="Connect account label"
-                    bg="bg.panel"
-                  />
-                </Field>
-                <Field label="Freelancer personal token">
-                  <PasswordInput
-                    size="sm"
-                    value={connectToken}
-                    onChange={(e) => setConnectToken(e.target.value)}
-                    aria-label="Freelancer connect token"
-                    bg="bg.panel"
-                  />
-                </Field>
-                <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void connect()} w="fit-content">
-                  <LuUserPlus size={14} />
-                  Connect Freelancer account
-                </Button>
-              </Stack>
-
-              {accountId != null ? (
+              {accountId != null && showReplace ? (
                 <>
                   <Separator />
                   <Stack gap={3}>
@@ -393,21 +437,33 @@ export function AccountPage() {
                         bg="bg.panel"
                       />
                     </Field>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      loading={busy}
-                      w="fit-content"
-                      onClick={() =>
-                        setConfirm({
-                          kind: "replace",
-                          title: "Replace Freelancer token?",
-                          description: "The current token will be revoked for this account. Keep the new token ready.",
-                        })
-                      }
-                    >
-                      Replace token
-                    </Button>
+                    <HStack gap={2}>
+                      <Button
+                        size="sm"
+                        colorPalette="brand"
+                        loading={busy}
+                        onClick={() =>
+                          setConfirm({
+                            kind: "replace",
+                            title: "Replace Freelancer token?",
+                            description: "The current token will be revoked for this account. Keep the new token ready.",
+                          })
+                        }
+                      >
+                        Replace token
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setShowReplace(false);
+                          setReplaceToken("");
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </HStack>
                   </Stack>
                 </>
               ) : null}
@@ -467,6 +523,55 @@ export function AccountPage() {
                       </Button>
                     ) : null}
                   </HStack>
+                </Stack>
+              </Card.Body>
+            </Card.Root>
+          ) : null}
+
+          {user?.role === "admin" && poller ? (
+            <Card.Root variant="outline" bg="bg.panel" borderColor={poller.rejected ? "red.300" : "border"} shadow="xs" data-testid="poller-card">
+              <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+                <HStack gap={2}>
+                  <LuRadar size={16} />
+                  <Card.Title fontSize="sm" fontWeight="semibold">
+                    Shared poller
+                  </Card.Title>
+                </HStack>
+              </Card.Header>
+              <Card.Body p={5}>
+                <Stack gap={3}>
+                  <HStack gap={2} flexWrap="wrap">
+                    <Badge size="sm" variant="subtle" colorPalette={poller.source === "system" ? "brand" : "gray"}>
+                      {poller.source === "system" ? "System token" : poller.source === "account" ? "An account's token" : "No poll yet"}
+                    </Badge>
+                    {poller.lastOutcome ? (
+                      <Badge size="sm" variant="subtle" colorPalette={poller.lastOutcome === "error" ? "red" : "green"}>
+                        last poll: {poller.lastOutcome}
+                      </Badge>
+                    ) : null}
+                  </HStack>
+                  {poller.rejected ? (
+                    <Alert.Root status="error" variant="subtle" rounded="md">
+                      <Alert.Indicator />
+                      <Alert.Description fontSize="sm">
+                        Freelancer refused the system token ({poller.lastErrorCode}). Polling is stopped, and it does not borrow anyone&apos;s token. Put a working token in the ingest worker&apos;s environment and
+                        restart it.
+                      </Alert.Description>
+                    </Alert.Root>
+                  ) : poller.source === "account" ? (
+                    <Text fontSize="sm" color="fg.muted">
+                      No system token is set, so the poller uses the first active account&apos;s token and spends its rate budget. Set a system token in the ingest worker&apos;s environment to stop that.
+                    </Text>
+                  ) : poller.source === "system" ? (
+                    <Text fontSize="sm" color="fg.muted">
+                      Polling uses the system token, so no connected account&apos;s budget is spent on it.
+                    </Text>
+                  ) : null}
+                  {poller.lastPollAt ? (
+                    <Text fontSize="xs" color="fg.muted">
+                      Last poll that reached Freelancer: {new Date(poller.lastPollAt).toLocaleString()}
+                    </Text>
+                  ) : null}
                 </Stack>
               </Card.Body>
             </Card.Root>

@@ -2,6 +2,7 @@ import pg from "pg";
 import request from "supertest";
 import { buildApiRouter } from "../../src/api.js";
 import { createApp } from "../../src/app.js";
+import type { Env } from "../../src/config/env.js";
 import { createContainer, type Container, type ContainerOverrides } from "../../src/container.js";
 import { runMigrations } from "../../src/infra/db/migrate.js";
 import { seededRng } from "../../src/shared/domain/random.js";
@@ -36,14 +37,14 @@ export interface World {
  * A real database and Redis, the fake Freelancer, one admin and one account with templates and pricing at 100 percent
  * (so a 250 to 750 project is priced at exactly 500). The clock is fixed and moves only when a project is matched.
  */
-export async function startWorld(overrides: ContainerOverrides = {}, idStart = 50_000_000): Promise<World> {
+export async function startWorld(overrides: ContainerOverrides = {}, idStart = 50_000_000, env: Partial<Env> = {}): Promise<World> {
   const infra = await startInfra();
   const log = captureLogger("debug");
   await runMigrations(infra.env.DATABASE_URL, log.logger);
   const fln = new FakeFreelancer();
   fln.addToken(TOKEN_A, { id: 1001, jobs: [{ id: 3, name: "PHP" }, { id: 9, name: "MySQL" }, { id: 14, name: "Python" }] });
   const clock = { ms: Date.parse("2026-11-24T12:00:00.000Z") };
-  const container = createContainer({ ...infra.env, BID_MAX_SIMILARITY: 1 }, "test", { logger: log.logger, readers: fln.factory, now: () => new Date(clock.ms), rng: seededRng(5), ...overrides });
+  const container = createContainer({ ...infra.env, BID_MAX_SIMILARITY: 1, ...env }, "test", { logger: log.logger, readers: fln.factory, now: () => new Date(clock.ms), rng: seededRng(5), ...overrides });
   const pool = new pg.Pool({ connectionString: infra.env.DATABASE_URL, max: 3 });
 
   const s = container.services;

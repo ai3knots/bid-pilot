@@ -45,6 +45,14 @@ const RULES: Record<string, Rule> = {
   "auth.logout": { importance: "other", kind: "logout", message: () => "Logged out" },
   "auth.password_changed": { importance: "important", kind: "fingerprint", message: (d) => (num(d["otherSessionsRevoked"]) ? `Password changed, ${plural(num(d["otherSessionsRevoked"]) ?? 0, "other session")} signed out` : "Password changed") },
 
+  // People (an administrator's actions; shown on the administrator's own activity page)
+  "user.created": { importance: "important", kind: "thumbsup", message: (d) => (text(d["role"]) === "admin" ? "Administrator created" : "User created") },
+  "user.role_changed": { importance: "important", kind: "setting", message: (d) => (text(d["role"]) === "admin" ? "A user was made an administrator" : "A user was made an operator") },
+  "user.disabled": { importance: "important", kind: "login-fail", message: () => "A user's sign-in was disabled" },
+  "user.enabled": { importance: "important", kind: "thumbsup", message: () => "A user's sign-in was enabled" },
+  "user.password_reset": { importance: "important", kind: "fingerprint", message: () => "A user's password was reset" },
+  "user.2fa_reset": { importance: "important", kind: "fingerprint", message: () => "A user's two-factor sign-in was turned off" },
+
   // Autobidding
   "autobid.updated": {
     importance: (d) => (d["change"] === "turned_on" || d["change"] === "turned_off" ? "important" : "other"),
@@ -68,8 +76,10 @@ const RULES: Record<string, Rule> = {
   "killswitch.cleared": { importance: "important", kind: "bidding", message: (d) => `Kill switch turned off${d["scope"] === "global" ? " for every account" : ""}` },
 
   // The Freelancer account and its token
-  "account.connected": { importance: "other", kind: "thumbsup", message: () => "Freelancer account connected" },
+  "account.connected": { importance: "other", kind: "thumbsup", message: (d) => (d["byAdmin"] === true ? "Freelancer account connected by an administrator" : "Freelancer account connected") },
   "account.updated": { importance: "other", kind: "setting", message: () => "Account settings changed" },
+  "account.owner_disabled": { importance: "important", kind: "login-fail", message: () => "Account paused because its owner's sign-in was disabled" },
+  "account.owner_enabled": { importance: "important", kind: "thumbsup", message: () => "Account resumed because its owner's sign-in was enabled again" },
   "account.restricted": { importance: "important", kind: "login-fail", message: (d) => withReason("Account stopped after a Freelancer restriction", d) },
   "token.replaced": { importance: "important", kind: "renewal", message: () => "Freelancer token replaced" },
   "token.expired": { importance: "important", kind: "expiring", message: () => "Freelancer token expired" },

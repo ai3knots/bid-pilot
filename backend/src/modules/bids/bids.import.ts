@@ -3,6 +3,7 @@ import { fetchMyBids } from "../../infra/freelancer/projectsApi.js";
 import type { Logger } from "../../infra/logging/logger.js";
 import { sanitizeText } from "../../shared/domain/sanitize.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
+import type { ProfileNames } from "../profiles/index.js";
 import type { BidsRepository } from "./bids.repository.js";
 
 /** The most recent bids read from Freelancer on each pass. Older history is not imported. */
@@ -25,14 +26,19 @@ export class ExternalBidImporter {
     private readonly repo: BidsRepository,
     private readonly accounts: AccountsService,
     private readonly logger: Logger,
+    /** Names the account's synced profiles, so an imported bid can show which one it was made with. */
+    private readonly profiles?: ProfileNames,
   ) {}
 
   async importFor(account: AccountRecord): Promise<ImportSummary> {
     const reader = await this.accounts.readerFor(account.id);
     const { bids, malformed } = await fetchMyBids(reader, { bidderId: account.freelancerUserId, limit: BIDS_PER_PASS });
+    const names = this.profiles ? await this.profiles.names(account.id) : new Map<number, string>();
     let imported = 0;
     for (const b of bids) {
       if (!(b.amount > 0)) continue; // the table only holds bids with a price
+      // A profile that is not synced (or is the default one) still shows, by its number, rather than being dropped.
+      const profile = b.profileId ? { freelancerProfileId: b.profileId, name: names.get(b.profileId) ?? `Profile #${b.profileId}` } : null;
       const added = await this.repo.insertExternal(this.db, {
         accountId: account.id,
         freelancerProjectId: b.freelancerProjectId,
@@ -49,8 +55,10 @@ export class ExternalBidImporter {
         periodDays: Math.min(365, b.periodDays),
         description: b.description.slice(0, 10_000),
         placedAt: b.submittedAt,
+        profile,
       });
       if (added) imported++;
+      else if (profile) await this.repo.setExternalProfile(this.db, account.id, b.freelancerProjectId, profile);
     }
     return { seen: bids.length, imported, malformed };
   }

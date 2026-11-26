@@ -59,6 +59,7 @@ const routes: Record<string, string> = {
   Schedules: "/settings/schedules",
   Activity: "/settings/notifications",
   Account: "/settings/account",
+  Users: "/settings/users",
   // Legacy aliases used by older tests
   Filters: "/settings/budget",
 };

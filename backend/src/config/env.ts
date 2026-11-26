@@ -35,6 +35,13 @@ const schema = z.object({
   /** Days a personal Freelancer token is valid. 30 per the API documentation; not yet observed. */
   FLN_TOKEN_LIFETIME_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   FLN_BASE: z.string().url().default("https://www.freelancer.com"),
+  /**
+   * A Freelancer token that belongs to the system, not to any connected account: the shared poller (search and client
+   * details) uses it, so polling never spends a person's rate budget or stops when their account does. Only the ingest
+   * worker needs it. Unset means the poller falls back to the first active account's token, as before. When it is set and
+   * Freelancer rejects it there is no fallback: the poll fails and the admin page says so.
+   */
+  INGEST_FLN_TOKEN: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(8).optional()),
 
   /** Seconds between polls. Search and project details share a budget of 1000 calls per hour per token, so not below 10. */
   INGEST_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(300).default(15),
@@ -61,7 +68,7 @@ const schema = z.object({
    * AI proposals (PRD FR-050). "none" (the default) turns them off, and every bid is then built from templates. The model
    * has no default on purpose: which one to use is a quality and cost decision for you to make from real proposals.
    */
-  LLM_PROVIDER: z.enum(["none", "anthropic", "openai", "gemini"]).default("none"),
+  LLM_PROVIDER: z.enum(["none", "anthropic", "openai", "gemini", "groq"]).default("none"),
   LLM_API_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(8).optional()),
   LLM_MODEL: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(2).max(100).optional()),
   LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(3).max(120).default(20),

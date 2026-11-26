@@ -54,7 +54,7 @@ export function apiMounts(container: Container): ApiMount[] {
   return [
     // Mixed access: the catalog marks login and logout public; the routes inside add the session check themselves.
     { path: "/auth", tag: "Auth", router: authRoutes(new AuthController(services.auth, cookies), authenticated), access: "session", before: [], beforeSession: true },
-    { path: "/accounts", tag: "Accounts", router: accountsRoutes(new AccountsController(services.accounts), scope), access: "session", before: [] },
+    { path: "/accounts", tag: "Accounts", router: accountsRoutes(new AccountsController(services.accounts), scope, admin), access: "session", before: [] },
     account("Skills", "skills", skillsRoutes(new SkillsController(services.skills)), { resource: "skill", ignore: (req) => notAChange(req) || bulk(req) }),
     account("Skill sets", "skill-sets", skillSetsRoutes(new SkillSetsController(services.skillSets)), { resource: "skill_set" }),
     account("Templates", "template-categories", categoryRoutes(templates), { resource: "template_category" }),

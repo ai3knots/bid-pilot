@@ -3,4 +3,4 @@ export { AccountsRepository } from "./accounts.repository.js";
 export { AccountsController } from "./accounts.controller.js";
 export { accountsRoutes } from "./accounts.routes.js";
 export { accountScope, getAccount } from "./accounts.middleware.js";
-export type { AccountRecord, AccountView, ProfileSkill, ProfileSkillsSink, TokenStatus } from "./accounts.types.js";
+export type { AccountRecord, AccountView, AdminAccountView, ProfileSkill, ProfileSkillsSink, TokenStatus } from "./accounts.types.js";

@@ -31,6 +31,15 @@ export interface AccountView {
   createdAt: string;
 }
 
+/** An account as an administrator sees it: who owns it, and the same state as the owner sees. Never a token. */
+export interface AdminAccountView extends AccountView {
+  ownerUserId: number;
+  ownerEmail: string;
+}
+
+/** Why an account is paused when its owner is disabled. Resuming the owner resumes only accounts paused for exactly this. */
+export const OWNER_DISABLED_REASON = "The owner's sign-in is disabled";
+
 export interface ProfileSkill {
   id: number;
   name: string;

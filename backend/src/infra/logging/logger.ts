@@ -28,9 +28,11 @@ export const REDACT_PATHS = [
   "*.*.authorization",
   "*.*.ciphertext",
   "FLN_TOKEN",
+  "INGEST_FLN_TOKEN",
   "DATABASE_URL",
   "REDIS_URL",
   "*.FLN_TOKEN",
+  "*.INGEST_FLN_TOKEN",
   "*.DATABASE_URL",
   "*.REDIS_URL",
 ];

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, pgTable, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 
 export const users = pgTable(
@@ -21,6 +21,10 @@ export const users = pgTable(
     totpLastStep: bigint("totp_last_step", { mode: "number" }),
     /** Hashes of the recovery codes not used yet. A code is removed when it is used. */
     recoveryCodesHash: text("recovery_codes_hash").array().notNull().default(sql`'{}'::text[]`),
+    /** Set when an administrator chose the password: the person must replace it before doing anything else. */
+    mustChangePassword: boolean("must_change_password").notNull().default(false),
+    /** The administrator who created this user (null for the first admin, made from the command line). */
+    createdBy: bigint("created_by", { mode: "number" }).references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     ...timestamps,
   },
   (t) => [

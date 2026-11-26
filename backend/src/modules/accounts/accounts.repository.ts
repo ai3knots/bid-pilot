@@ -2,6 +2,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { compact } from "../../shared/domain/object.js";
 import { autobidSettings } from "../autobid/autobid.schema.js";
+import { users } from "../users/users.schema.js";
 import { accountTokens } from "./accountTokens.schema.js";
 import { freelancerAccounts } from "./accounts.schema.js";
 import type { AccountRecord, TokenRecord } from "./accounts.types.js";
@@ -27,15 +28,48 @@ export class AccountsRepository {
     return exec.select().from(freelancerAccounts).where(eq(freelancerAccounts.userId, userId)).orderBy(asc(freelancerAccounts.id));
   }
 
-  /** Accounts that may currently be bid from: status "active" and a token that is not revoked or expired. */
+  /**
+   * Accounts that may currently be bid from: status "active", a token that is not revoked or expired, and an owner who is
+   * not disabled (checked here as well as by pausing the account when the owner is disabled, so neither alone can be missed).
+   */
   async listWithUsableToken(exec: Executor, now: Date): Promise<AccountRecord[]> {
     const rows = await exec
       .select({ account: freelancerAccounts })
       .from(freelancerAccounts)
       .innerJoin(accountTokens, and(eq(accountTokens.accountId, freelancerAccounts.id), isNull(accountTokens.revokedAt)))
-      .where(and(eq(freelancerAccounts.status, "active"), sql`${accountTokens.expiresAt} > ${now.toISOString()}::timestamptz`))
+      .innerJoin(users, eq(users.id, freelancerAccounts.userId))
+      .where(and(eq(freelancerAccounts.status, "active"), isNull(users.disabledAt), sql`${accountTokens.expiresAt} > ${now.toISOString()}::timestamptz`))
       .orderBy(asc(freelancerAccounts.id));
     return rows.map((r) => r.account);
+  }
+
+  /** Every account with its owner's email, for the administrator's overview. */
+  async listAllWithOwner(exec: Executor): Promise<{ account: AccountRecord; ownerEmail: string }[]> {
+    return exec
+      .select({ account: freelancerAccounts, ownerEmail: users.email })
+      .from(freelancerAccounts)
+      .innerJoin(users, eq(users.id, freelancerAccounts.userId))
+      .orderBy(asc(freelancerAccounts.id));
+  }
+
+  /** Pauses the user's active accounts and returns their ids. Accounts that are already stopped for another reason are left alone. */
+  async pauseActiveOfUser(exec: Executor, userId: number, reason: string): Promise<number[]> {
+    const rows = await exec
+      .update(freelancerAccounts)
+      .set({ status: "paused", pausedReason: reason })
+      .where(and(eq(freelancerAccounts.userId, userId), eq(freelancerAccounts.status, "active")))
+      .returning({ id: freelancerAccounts.id });
+    return rows.map((r) => r.id);
+  }
+
+  /** Resumes only the accounts that were paused for exactly this reason, so a pause the person chose themselves stays. */
+  async resumePausedOfUser(exec: Executor, userId: number, reason: string): Promise<number[]> {
+    const rows = await exec
+      .update(freelancerAccounts)
+      .set({ status: "active", pausedReason: null })
+      .where(and(eq(freelancerAccounts.userId, userId), eq(freelancerAccounts.status, "paused"), eq(freelancerAccounts.pausedReason, reason)))
+      .returning({ id: freelancerAccounts.id });
+    return rows.map((r) => r.id);
   }
 
   async findById(exec: Executor, id: number): Promise<AccountRecord | null> {

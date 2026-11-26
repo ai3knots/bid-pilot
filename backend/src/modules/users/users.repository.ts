@@ -1,5 +1,6 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
+import { compact } from "../../shared/domain/object.js";
 import type { UserRecord } from "./users.types.js";
 import { users } from "./users.schema.js";
 
@@ -14,10 +15,35 @@ export class UsersRepository {
     return row ?? null;
   }
 
-  async insert(exec: Executor, values: { email: string; passwordHash: string; role: "admin" | "operator" }): Promise<UserRecord> {
-    const [row] = await exec.insert(users).values(values).returning();
+  async list(exec: Executor): Promise<UserRecord[]> {
+    return exec.select().from(users).orderBy(asc(users.id));
+  }
+
+  async insert(
+    exec: Executor,
+    values: { email: string; passwordHash: string; role: "admin" | "operator"; mustChangePassword?: boolean | undefined; createdBy?: number | undefined },
+  ): Promise<UserRecord> {
+    const { email, passwordHash, role, ...optional } = values;
+    const [row] = await exec.insert(users).values({ email, passwordHash, role, ...compact(optional) }).returning();
     if (!row) throw new Error("insert returned no row");
     return row;
+  }
+
+  /**
+   * Locks the rows of every active administrator until the transaction ends, and returns their ids. Two requests that each
+   * remove a different admin queue up here, so the second one sees the first one's result and cannot remove the last admin.
+   */
+  async lockActiveAdmins(exec: Executor): Promise<number[]> {
+    const rows = await exec.select({ id: users.id }).from(users).where(and(eq(users.role, "admin"), isNull(users.disabledAt))).orderBy(asc(users.id)).for("update");
+    return rows.map((r) => r.id);
+  }
+
+  async setRole(exec: Executor, id: number, role: "admin" | "operator"): Promise<void> {
+    await exec.update(users).set({ role }).where(eq(users.id, id));
+  }
+
+  async setDisabled(exec: Executor, id: number, disabled: boolean): Promise<void> {
+    await exec.update(users).set({ disabledAt: disabled ? new Date() : null }).where(eq(users.id, id));
   }
 
   /** Starts (or restarts) setup: stores the sealed secret and clears anything left over from an earlier one. */
@@ -62,7 +88,7 @@ export class UsersRepository {
     await exec.update(users).set({ totpSecret: null, totpEnabledAt: null, totpLastStep: null, recoveryCodesHash: [] }).where(eq(users.id, id));
   }
 
-  async setPasswordHash(exec: Executor, id: number, passwordHash: string): Promise<void> {
-    await exec.update(users).set({ passwordHash }).where(eq(users.id, id));
+  async setPasswordHash(exec: Executor, id: number, passwordHash: string, mustChangePassword: boolean): Promise<void> {
+    await exec.update(users).set({ passwordHash, mustChangePassword }).where(eq(users.id, id));
   }
 }

@@ -7,6 +7,7 @@ export interface PollRunInput {
   finishedAt: Date;
   outcome: "ok" | "idle" | "throttled" | "error";
   accountId: number | null;
+  tokenSource: "system" | "account" | null;
   returned: number;
   newProjects: number;
   staleProjects: number;
@@ -31,7 +32,7 @@ export class IngestRepository {
   }
 
   async recent(exec: Executor, limit: number) {
-    return exec.select().from(pollRuns).orderBy(desc(pollRuns.startedAt)).limit(limit);
+    return exec.select().from(pollRuns).orderBy(desc(pollRuns.startedAt), desc(pollRuns.id)).limit(limit);
   }
 
   async deleteStartedBefore(exec: Executor, before: Date): Promise<number> {

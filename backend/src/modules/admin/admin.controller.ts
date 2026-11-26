@@ -20,4 +20,45 @@ export class AdminController {
     const { query } = getValid<unknown, { accountId?: number }>(res);
     sendData(res, await this.service.clear(getAuth(res).userId, { accountId: query.accountId }));
   };
+
+  // ---- people ----
+
+  listUsers = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.listUsers());
+  };
+
+  createUser = async (_req: Request, res: Response): Promise<void> => {
+    const { body } = getValid<unknown, unknown, { email: string; password: string; role: "admin" | "operator" }>(res);
+    sendData(res, await this.service.createUser(getAuth(res).userId, body), {}, 201);
+  };
+
+  updateUser = async (_req: Request, res: Response): Promise<void> => {
+    const { params, body } = getValid<{ userId: number }, unknown, { role?: "admin" | "operator"; disabled?: boolean }>(res);
+    sendData(res, await this.service.updateUser(getAuth(res).userId, params.userId, body));
+  };
+
+  resetPassword = async (_req: Request, res: Response): Promise<void> => {
+    const { params, body } = getValid<{ userId: number }, unknown, { password: string }>(res);
+    await this.service.resetPassword(getAuth(res).userId, params.userId, body.password);
+    sendData(res, { reset: true });
+  };
+
+  resetTwoFactor = async (_req: Request, res: Response): Promise<void> => {
+    const { params } = getValid<{ userId: number }>(res);
+    await this.service.resetTwoFactor(getAuth(res).userId, params.userId);
+    sendData(res, { reset: true });
+  };
+
+  connectAccount = async (_req: Request, res: Response): Promise<void> => {
+    const { params, body } = getValid<{ userId: number }, unknown, { token: string; label?: string }>(res);
+    sendData(res, await this.service.connectAccount(getAuth(res).userId, params.userId, { token: body.token, label: body.label }), {}, 201);
+  };
+
+  listAccounts = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.listAccounts());
+  };
+
+  pollerStatus = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.pollerStatus());
+  };
 }

@@ -56,6 +56,7 @@ describe("fetchMyBids", () => {
         description: "My proposal",
         submittedAt: new Date(1_795_520_000 * 1000),
         sealed: false,
+        profileId: null,
         project: {
           title: "Build a shop",
           type: "fixed",
@@ -99,6 +100,12 @@ describe("fetchMyBids", () => {
     expect(orphan.bids[0]).toMatchObject({ freelancerProjectId: 777, project: null });
     const listed = await fetchMyBids(reader({ result: { bids: [rawBid()], projects: [{ id: 100, ...rawProject() }] } }), { bidderId: 9, limit: 5 });
     expect(listed.bids[0]?.project?.title).toBe("Build a shop");
+  });
+
+  it("reads the profile a bid was made with (profile_id), and treats a missing, null or invalid one as none", async () => {
+    const res = await fetchMyBids(reader({ result: { bids: [rawBid({ id: 1, profile_id: 14159 }), rawBid({ id: 2, profile_id: null }), rawBid({ id: 3 }), rawBid({ id: 4, profile_id: 0 })], projects: {} } }), { bidderId: 9, limit: 50 });
+    expect(res.bids.map((b) => b.profileId)).toEqual([14159, null, null]);
+    expect(res.malformed).toBe(1); // profile_id 0 is not an id: the bid is reported unreadable instead of guessed
   });
 
   it("fills in a project's missing fields with safe defaults, and never keeps the proposal as anything but text", async () => {

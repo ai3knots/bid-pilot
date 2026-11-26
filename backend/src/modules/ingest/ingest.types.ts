@@ -31,6 +31,8 @@ export const noopListener: DecisionListener = {
 export interface PollSummary {
   outcome: "ok" | "idle";
   accountId: number | null;
+  /** Whose token made the calls; null for an idle poll, which makes none. */
+  tokenSource: "system" | "account" | null;
   returned: number;
   newProjects: number;
   staleProjects: number;

@@ -108,8 +108,9 @@ services:
       retries: 5
       start_period: 20s
 
-  # The poller: one active copy at a time (a Redis lease); extra copies stand by. It reads Freelancer with the token
-  # stored encrypted in the database, so it needs the encryption key and nothing else secret.
+  # The poller: one active copy at a time (a Redis lease); extra copies stand by. It needs the encryption key and, optionally,
+  # the system token (INGEST_FLN_TOKEN) from backend/.env.ingest. That file is read by this service only: the API and the other
+  # workers never see it. With no system token the poller uses the first active account's token, stored encrypted in the database.
   worker-ingest:
     build:
       context: ./backend
@@ -118,6 +119,8 @@ services:
     init: true
     env_file:
       - path: ./backend/.env.keys
+        required: false
+      - path: ./backend/.env.ingest
         required: false
     environment:
       <<: *backend-env

@@ -1,8 +1,11 @@
 import { Box, Card, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
 import { NavLink } from "react-router-dom";
-import { settingsGroups } from "../../nav";
+import { useAuth } from "@/auth/AuthContext";
+import { settingsGroupsFor } from "../../nav";
 
 export function SettingsRail() {
+  const { user } = useAuth();
+  const settingsGroups = settingsGroupsFor(user?.role === "admin");
   return (
     <Box
       as="aside"

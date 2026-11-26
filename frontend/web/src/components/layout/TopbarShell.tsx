@@ -21,14 +21,14 @@ import { LuChevronDown, LuMenu, LuShieldAlert, LuVolume2, LuVolumeX } from "reac
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError, newIdempotencyKey } from "@/api/client";
-import type { KillSwitchOverview } from "@/api/types";
+import type { KillSwitchOverview, PollerStatus } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { CustomizeBidModal, type CustomizeTarget } from "@/components/projects/CustomizeBidModal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { AppNativeSelect } from "@/components/ui/native-select";
 import { toaster } from "@/components/ui/toaster";
 import { EventsProvider, useLiveEvents, type NotificationItem } from "@/events/EventsContext";
-import { settingsGroups, topNav } from "@/nav";
+import { settingsGroupsFor, topNav } from "@/nav";
 
 interface AutobidSettings {
   enabled: boolean;
@@ -54,12 +54,14 @@ function TopbarInner() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [killSwitch, setKillSwitch] = useState<KillSwitchOverview | null>(null);
+  const [pollerRejected, setPollerRejected] = useState(false);
   const [killBusy, setKillBusy] = useState(false);
   const [confirmKill, setConfirmKill] = useState<null | { active: boolean }>(null);
   const [busyNotifKey, setBusyNotifKey] = useState<string | null>(null);
   const [customize, setCustomize] = useState<{ accountId: number; target: CustomizeTarget } | null>(null);
 
   const isAdmin = user?.role === "admin";
+  const settingsGroups = settingsGroupsFor(isAdmin);
 
   const loadKillSwitch = useCallback(async () => {
     if (!isAdmin) return;
@@ -78,6 +80,18 @@ function TopbarInner() {
   useEffect(() => {
     void loadKillSwitch();
   }, [loadKillSwitch]);
+
+  // Only an administrator is told the shared poller's token was refused: it stops project detection for everyone.
+  useEffect(() => {
+    if (!isAdmin) return;
+    const check = () =>
+      api<PollerStatus>("/admin/poller")
+        .then((r) => setPollerRejected(r.data.rejected))
+        .catch(() => undefined);
+    void check();
+    const timer = window.setInterval(() => void check(), 5 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [isAdmin]);
 
   const toggleAutobid = async (enabled: boolean) => {
     if (accountId == null) return;
@@ -437,14 +451,16 @@ function TopbarInner() {
         </Portal>
       </Drawer.Root>
 
-      {(tokenWarning || globalHalted || accountHalted) ? (
+      {(tokenWarning || globalHalted || accountHalted || pollerRejected) ? (
         <Box px={{ base: 4, md: 6 }} pt={4} maxW="1400px" w="full" mx="auto">
           <Alert.Root status="error" variant="subtle" rounded="md" borderWidth="1px" borderColor="red.200">
             <Alert.Indicator />
             <Alert.Content>
               <HStack justify="space-between" flexWrap="wrap" gap={2} w="full">
                 <Alert.Description fontSize="sm" fontWeight="medium">
-                  {globalHalted
+                  {pollerRejected && !globalHalted
+                    ? "Freelancer refused the system token, so the shared poller has stopped and no new projects are detected for anyone."
+                    : globalHalted
                     ? `Global kill switch is active${killSwitch?.global.reason ? `: ${killSwitch.global.reason}` : ""}. Automatic bidding is paused.`
                     : accountHalted
                       ? "Autobidding kill switch is active for this account."

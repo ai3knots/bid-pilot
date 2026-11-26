@@ -13,21 +13,32 @@ interface AccountState {
 }
 
 const AccountContext = createContext<AccountState | null>(null);
-const STORAGE_KEY = "bp_account_id";
+/** The remembered account is kept per person, so on a shared browser one person's choice is never tried for another. */
+const storageKey = (userId: number | undefined): string => (userId === undefined ? "bp_account_id" : `bp_account_id:${userId}`);
+const read = (key: string): number | null => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? Number(raw) : null;
+  } catch {
+    return null;
+  }
+};
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [accountId, setAccountIdState] = useState<number | null>(() => {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? Number(raw) : null;
-  });
+  const key = storageKey(user?.id);
+  const [accountId, setAccountIdState] = useState<number | null>(() => read(key));
   const [setup, setSetup] = useState<SetupChecks | null>(null);
 
   const setAccountId = useCallback((id: number) => {
     setAccountIdState(id);
-    localStorage.setItem(STORAGE_KEY, String(id));
-  }, []);
+    try {
+      localStorage.setItem(key, String(id));
+    } catch {
+      /* storage can be blocked; the choice then lasts for this visit only */
+    }
+  }, [key]);
 
   const reload = useCallback(async () => {
     if (!user) {

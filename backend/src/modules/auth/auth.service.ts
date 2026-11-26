@@ -119,7 +119,7 @@ export class AuthService {
   }
 
   /** Resolves a session cookie to its user, extending the session. Null when the session is unknown, expired or the user is disabled. */
-  async authenticate(sessionId: string): Promise<{ userId: number } | null> {
+  async authenticate(sessionId: string): Promise<{ userId: number; mustChangePassword: boolean } | null> {
     const session = await this.sessions.touch(sessionId);
     if (!session) return null;
     const user = await this.users.findById(session.userId);
@@ -127,7 +127,12 @@ export class AuthService {
       await this.sessions.destroy(sessionId);
       return null;
     }
-    return { userId: user.id };
+    return { userId: user.id, mustChangePassword: user.mustChangePassword };
+  }
+
+  /** Signs a person out everywhere (an administrator disabled them, or reset their password). Returns how many sessions ended. */
+  revokeSessions(userId: number): Promise<number> {
+    return this.sessions.destroyAllForUser(userId);
   }
 
   async me(userId: number): Promise<PublicUser> {

@@ -37,7 +37,9 @@ export type NotificationEvent =
       /** BidPilot project ids whose Freelancer facts (bids, status, client, …) changed. */
       projectIds: number[];
     }
-  | ({ type: "bid.result"; accountId: number } & BidResultEvent);
+  | ({ type: "bid.result"; accountId: number } & BidResultEvent)
+  /** The person was signed out or disabled: the server closes their open streams on this. Carries no data. */
+  | { type: "session.ended" };
 
 const DESCRIPTION_LIMIT = 600;
 
@@ -117,6 +119,14 @@ export class NotificationService implements DecisionListener, BidEvents {
     const account = await this.accounts.findById(accountId);
     if (!account) return;
     await this.publish(account.userId, { type: "bid.result", accountId, ...event, title: sanitizeText(event.title, 200) });
+  }
+
+  /**
+   * Closes every open stream of a person, on whichever API process holds it (the event bus reaches them all). Used when an
+   * administrator disables them or resets their password: a stream opened before that must not go on delivering.
+   */
+  endStreams(userId: number): Promise<void> {
+    return this.publish(userId, { type: "session.ended" });
   }
 
   subscribe(userId: number, handler: (event: NotificationEvent) => void): Promise<() => Promise<void>> {

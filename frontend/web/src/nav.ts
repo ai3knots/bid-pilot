@@ -6,7 +6,7 @@ export const topNav = [
   { to: "/bids", label: "Bid History" },
 ] as const;
 
-export type SettingsLink = { to: string; label: string };
+export type SettingsLink = { to: string; label: string; adminOnly?: boolean };
 
 export const settingsGroups: { title?: string; items: SettingsLink[] }[] = [
   {
@@ -50,10 +50,16 @@ export const settingsGroups: { title?: string; items: SettingsLink[] }[] = [
       { to: "/settings/freelancer-profiles", label: "Freelancer Profiles" },
       { to: "/settings/ai-log", label: "AI Bids Log" },
       { to: "/settings/notifications", label: "Notifications" },
+      { to: "/settings/users", label: "Users", adminOnly: true },
       { to: "/settings/account", label: "Account & Security" },
     ],
   },
 ];
+
+/** The settings links a person may see: pages only an administrator can use are left out for everyone else. */
+export function settingsGroupsFor(isAdmin: boolean): typeof settingsGroups {
+  return settingsGroups.map((g) => ({ ...g, items: g.items.filter((i) => isAdmin || !i.adminOnly) })).filter((g) => g.items.length > 0);
+}
 
 /** Old flat routes → new settings paths (bookmarks + e2e). */
 export const legacyRedirects: Record<string, string> = {

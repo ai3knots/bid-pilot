@@ -219,6 +219,26 @@ test.describe("BidPilot SPA smoke", () => {
     guards.assertClean();
   });
 
+  test("users page (administrator) lists people and accounts without creating anything", async ({ page }) => {
+    const guards = attachErrorGuards(page);
+    await gotoNav(page, "Users");
+    await expect(page.getByRole("heading", { name: "Users", exact: true })).toBeVisible();
+    // The settings rail offers it to an administrator.
+    await expect(page.getByRole("link", { name: "Users", exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId("user-row").first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "All Freelancer accounts" }).or(page.getByText("All Freelancer accounts"))).toBeVisible();
+    // The creation form stays hidden until "Add User" is pressed, and hides again on Cancel.
+    await expect(page.getByTestId("add-user-form")).toBeHidden();
+    await page.getByRole("button", { name: "Add User" }).click();
+    await expect(page.getByTestId("add-user-form")).toBeVisible();
+    await expect(page.getByLabel("Temporary password")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTestId("add-user-form")).toBeHidden();
+    // No token or password is ever rendered on the page.
+    await expect(page.locator("body")).not.toContainText(/ciphertext|argon2/i);
+    guards.assertClean();
+  });
+
   test("budget, keywords, client filters, and AI filter inheritance save", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Budget");

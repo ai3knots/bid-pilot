@@ -1,8 +1,37 @@
 export interface User {
   id: number;
   email: string;
-  role: string;
+  role: "admin" | "operator";
   twoFactorEnabled?: boolean;
+  /** An administrator chose this person's password: it must be replaced before anything else works. */
+  mustChangePassword?: boolean;
+}
+
+/** A person as the administrator's Users page sees them. */
+export interface AdminUser {
+  id: number;
+  email: string;
+  role: "admin" | "operator";
+  disabled: boolean;
+  twoFactorEnabled: boolean;
+  mustChangePassword: boolean;
+  createdAt: string;
+  accountCount: number;
+}
+
+/** Any person's Freelancer account, for the administrator's overview. The token itself is never included. */
+export interface AdminAccount extends Account {
+  ownerUserId: number;
+  ownerEmail: string;
+}
+
+/** How the shared poller is doing (GET /admin/poller). */
+export interface PollerStatus {
+  source: "system" | "account" | null;
+  lastPollAt: string | null;
+  lastOutcome: "ok" | "idle" | "throttled" | "error" | null;
+  lastErrorCode: string | null;
+  rejected: boolean;
 }
 
 export interface Account {

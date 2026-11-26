@@ -59,9 +59,10 @@ export const catalog: Record<string, OperationDoc> = {
     errors: { 401: "The password or the code is wrong.", 412: "It is not on (`NOT_ENABLED`).", 429: retryAfter },
   },
   "POST /auth/logout": { summary: "Log out", description: "Ends the session and clears the cookie.", returns: "A confirmation.", public: true },
-  "GET /auth/me": { summary: "Who am I", returns: "The logged-in user." },
+  "GET /auth/me": { summary: "Who am I", returns: "The logged-in user, with `role`, `twoFactorEnabled` and `mustChangePassword`." },
   "POST /auth/change-password": {
     summary: "Change my password",
+    description: "Also the way out of a password an administrator chose for you: while `mustChangePassword` is true, every other call answers 412 with `error.details.code` `PASSWORD_CHANGE_REQUIRED` until the password is changed here.",
     returns: "A confirmation.",
     errors: { 401: "The current password is wrong, or there is no session.", 429: retryAfter },
   },
@@ -70,10 +71,11 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /accounts": { summary: "List my Freelancer accounts", returns: "Your accounts, each with its status, whether autobid is on, and token state. Tokens are never returned." },
   "POST /accounts": {
     summary: "Connect a Freelancer account",
-    description: "Checks the token against Freelancer, then stores it encrypted. The token is never returned or logged.",
+    description: "**Administrators only.** Checks the token against Freelancer, then stores it encrypted. The token is never returned or logged. (To connect an account for another person use `POST /admin/users/{userId}/accounts`; the owner of an account replaces its token with `PUT /accounts/{accountId}/token`.)",
     status: 201,
     returns: "The new account.",
     errors: {
+      403: "Only an administrator can connect an account.",
       409: "This Freelancer account is already connected.",
       502: "Freelancer could not be reached to check the token. (A token Freelancer rejects is a 400 on `token`.)",
     },
@@ -402,4 +404,48 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /admin/kill-switch": { summary: "Kill switch status", description: "While a switch is on, autobid places nothing for that scope (manual bids are not affected).", returns: "The state of the global switch and of per-account switches." },
   "PUT /admin/kill-switch": { summary: "Switch autobid off", description: "Omit `accountId` for the global switch. Bids already queued check it again before sending.", returns: "The new state.", errors: { 404: "Unknown account." } },
   "DELETE /admin/kill-switch": { summary: "Switch autobid back on", description: "Omit `accountId` to clear the global switch.", returns: "The new state.", errors: { 404: "Unknown account." } },
+  "GET /admin/users": { summary: "List people", description: "Everyone who can sign in, with how many Freelancer accounts each owns. No passwords, secrets or recovery codes.", returns: "The users." },
+  "POST /admin/users": {
+    summary: "Create a person",
+    description: "You choose the first password. The person must replace it when they first sign in (`mustChangePassword`). They sign in with their email. Connect their Freelancer account with `POST /admin/users/{userId}/accounts`.",
+    status: 201,
+    returns: "The new user.",
+    errors: { 409: "A user with this email already exists." },
+  },
+  "PATCH /admin/users/{userId}": {
+    summary: "Change a person's role or switch their sign-in off or on",
+    description:
+      "Send `role`, `disabled`, or both. Disabling signs the person out everywhere, closes their live event streams and pauses their active accounts, so nothing bids, polls or imports for them. Enabling resumes the accounts that were paused because of the disable (and only those). Demoting takes effect on the next request.",
+    returns: "The updated user.",
+    errors: { 404: "Unknown user.", 409: "This is the last active administrator: it can be neither demoted nor disabled (`error.details.code` is `LAST_ADMIN`)." },
+  },
+  "POST /admin/users/{userId}/reset-password": {
+    summary: "Set a new password for a person",
+    description: "Signs them out everywhere. They must replace the password you chose when they next sign in.",
+    returns: "`{ reset: true }`.",
+    errors: { 404: "Unknown user." },
+  },
+  "POST /admin/users/{userId}/reset-2fa": {
+    summary: "Turn off a person's two-factor sign-in",
+    description: "For someone who lost their authenticator. Sign-in goes back to the password alone, they are signed out everywhere, and they can set two-factor up again.",
+    returns: "`{ reset: true }`.",
+    errors: { 404: "Unknown user." },
+  },
+  "POST /admin/users/{userId}/accounts": {
+    summary: "Connect a Freelancer account for a person",
+    description: "Checks the token against Freelancer, stores it encrypted and makes the person its owner. If they already own this Freelancer account, its token is replaced. The token is never returned or logged.",
+    status: 201,
+    returns: "The account.",
+    errors: {
+      404: "Unknown user.",
+      409: "The person is disabled (`error.details.code` is `USER_DISABLED`), or this Freelancer account belongs to someone else.",
+      502: "Freelancer could not be reached to check the token. (A token Freelancer rejects is a 400 on `token`.)",
+    },
+  },
+  "GET /admin/accounts": { summary: "All Freelancer accounts", description: "Every person's accounts with the owner's email, status, whether autobid is on, and token state (never the token). An overview only: another person's account pages stay closed to you.", returns: "The accounts." },
+  "GET /admin/poller": {
+    summary: "How the shared poller is doing",
+    description: "Whose token the last poll used (`system` for the system token set in the ingest worker's environment, or a connected `account`), how it went, and whether Freelancer refused the system token (`rejected`). With a system token set there is no fallback: a refusal stops polling until the token is fixed.",
+    returns: "The poller status.",
+  },
 };

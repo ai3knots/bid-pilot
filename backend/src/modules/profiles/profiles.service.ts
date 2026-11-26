@@ -10,7 +10,7 @@ import type { AuditService } from "../audit/index.js";
 import type { SkillsService } from "../skills/index.js";
 import { buildMatchPrompt, parseMatchAnswer } from "./profiles.match.js";
 import type { ProfilesRepository, SyncedProfile } from "./profiles.repository.js";
-import { effectiveDescription, pickProfileLink, type AiMatchOutcome, type AiMatchStatus, type AiProjectMatcher, type MatchableProject, type ProfileLink, type ProfileLinker, type ProfileRecord, type ProfilesOverview, type ProfilesSyncSummary, type ProfileView } from "./profiles.types.js";
+import { effectiveDescription, pickProfileLink, type AiMatchOutcome, type AiMatchStatus, type AiProjectMatcher, type MatchableProject, type ProfileLink, type ProfileLinker, type ProfileNames, type ProfileRecord, type ProfilesOverview, type ProfilesSyncSummary, type ProfileView } from "./profiles.types.js";
 
 interface CallLimiter {
   hit(scope: string, subject: string, limit: number, windowSeconds: number): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
@@ -42,7 +42,7 @@ const toView = (p: ProfileRecord): ProfileView => ({
   syncedAt: p.syncedAt.toISOString(),
 });
 
-export class ProfilesService implements ProfileLinker, AiProjectMatcher {
+export class ProfilesService implements ProfileLinker, ProfileNames, AiProjectMatcher {
   private readonly now: () => Date;
   constructor(
     private readonly db: Db,
@@ -144,6 +144,11 @@ export class ProfilesService implements ProfileLinker, AiProjectMatcher {
   }
 
   // ---- used by bidding ------------------------------------------------------------------------------------------
+
+  /** Sub-profile names by Freelancer profile id, for labelling bids read back from Freelancer. */
+  async names(accountId: number): Promise<ReadonlyMap<number, string>> {
+    return new Map((await this.repo.list(this.db, accountId)).filter((p) => p.kind === "sub").map((p) => [p.freelancerProfileId, p.name]));
+  }
 
   /** The profile a bid on a project with these skills is linked to (see `pickProfileLink`), or null. */
   async linkFor(accountId: number, projectSkillIds: readonly number[]): Promise<ProfileLink | null> {
