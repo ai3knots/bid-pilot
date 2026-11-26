@@ -15,7 +15,7 @@ export interface BidRequest {
   amount: number;
   periodDays: number;
   description: string;
-  /** The Freelancer profile to bid with. Sent as `profile_id` only when set; the field is in Freelancer's bid object, but creating a bid with it has not been tried. */
+  /** The Freelancer profile to bid with. Sent as `profile_id` only when set. Verified live 2026-11-26: Freelancer accepts it on creation and the stored bid keeps it. */
   profileId?: number | null | undefined;
 }
 
