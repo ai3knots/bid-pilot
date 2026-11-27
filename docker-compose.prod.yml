@@ -88,6 +88,23 @@ services:
           cpus: "0.25"
           memory: 192M
 
+  # The web app (static files) and the /api/ forward to the API. Published on 127.0.0.1 only: the host's reverse proxy
+  # (aaPanel's Nginx) is the one public entrance and sends everything here.
+  web:
+    build:
+      context: ./frontend/web
+      target: runtime
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api/v1}
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-8080}:8080"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
   api:
     build:
       target: runtime

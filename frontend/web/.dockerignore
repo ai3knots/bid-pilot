@@ -1,0 +1,14 @@
+# Keep the build context small and free of secrets and local output.
+.env
+.env.*
+**/.env
+**/.env.*
+node_modules
+dist
+dist-ssr
+e2e
+playwright-report
+test-results
+blob-report
+*.log
+.git
