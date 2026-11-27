@@ -5,9 +5,7 @@
 backend/.env
 
 # --- Raw API responses and local data (may contain personal or client data) ---
-backend/spikes/samples/
 backend/ingestor/data/
-backend/scripts/*-summary.json
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal
@@ -30,6 +28,27 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# --- One-off scripts, API probes and their output (local only) ------------------
+# spikes/ holds live-API probes, sample responses and a real proposal draft;
+# scripts/ holds the account set-up helpers and their summaries.
+/backend/spikes/
+/backend/scripts/
+
+# --- Assistant tooling and working notes (local only) ---------------------------
+/.agents/
+/.claude/
+/skills-lock.json
+/CLAUDE.md
+/AGENTS.md
+
+# --- Test artifacts and scratch files -------------------------------------------
+playwright-report/
+test-results/
+blob-report/
+.auth/
+tmp/
+scratch/
 
 # --- Project documents kept out of the repository (owner's choice) --------------
 # Docs/ includes Docs/_backup/ (dated copies taken before document edits).
