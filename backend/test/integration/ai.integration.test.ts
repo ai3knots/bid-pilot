@@ -280,6 +280,11 @@ describe("autobid uses the same path, and AI never blocks a bid", () => {
     await orchestrator().process(await job(m));
     expect(gateway.recorded).toHaveLength(before + 1);
     expect((await bidFor(m.freelancerId)).kind).toBe("basic");
+    const audit = await one<{ details: { aiFallback?: string } }>(
+      "SELECT details FROM audit_log WHERE action = 'bid.simulated' AND (details->>'freelancerProjectId')::int = $1 ORDER BY id DESC LIMIT 1",
+      [m.freelancerId],
+    );
+    expect(audit.details.aiFallback).toBe("LLM_ERROR");
   });
 
   it("and when the model returns something the guard refuses", async () => {
@@ -288,6 +293,11 @@ describe("autobid uses the same path, and AI never blocks a bid", () => {
     await container.coordinator.setNextSlot(accountId, 0);
     await orchestrator().process(await job(m));
     expect((await bidFor(m.freelancerId)).kind).toBe("basic");
+    const audit = await one<{ details: { aiFallback?: string } }>(
+      "SELECT details FROM audit_log WHERE action = 'bid.simulated' AND (details->>'freelancerProjectId')::int = $1 ORDER BY id DESC LIMIT 1",
+      [m.freelancerId],
+    );
+    expect(audit.details.aiFallback).toBe("AI_QUALITY");
   });
 });
 

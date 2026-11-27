@@ -216,10 +216,21 @@ export class Orchestrator implements DecisionListener {
     await this.d.matching.setBidState(evaluationId, "done");
     const settings = await this.d.autobid.get(account.id);
     await this.d.coordinator.setNextSlot(account.id, this.now().getTime() + settings.intervalSeconds * 1000);
+    if (plan.fallback) {
+      logger.warn({ reason: plan.fallback.reason, detail: plan.fallback.detail, freelancerProjectId: project.freelancerProjectId }, "AI proposal fell back to templates");
+    }
     await this.d.audit.record({
       accountId: account.id,
       action: sent.simulated ? "bid.simulated" : "bid.placed",
-      details: { bidId: bid.id, source: "autobid", freelancerProjectId: project.freelancerProjectId, amount: plan.amount, periodDays: plan.periodDays },
+      details: {
+        bidId: bid.id,
+        source: "autobid",
+        kind: plan.kind,
+        freelancerProjectId: project.freelancerProjectId,
+        amount: plan.amount,
+        periodDays: plan.periodDays,
+        ...(plan.fallback ? { aiFallback: plan.fallback.reason } : {}),
+      },
     });
     await this.tellUser(account.id, { bidId: bid.id, freelancerProjectId: project.freelancerProjectId, title: project.title, status: sent.simulated ? "simulated" : "placed", source: "autobid", amount: plan.amount, currency: project.currencyCode });
     logger.info({ bidId: bid.id, freelancerProjectId: project.freelancerProjectId, simulated: sent.simulated }, sent.simulated ? "bid recorded (not sent: BIDS_LIVE is off)" : "bid placed");

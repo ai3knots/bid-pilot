@@ -166,9 +166,17 @@ export class BidPlanner {
 
     let proposal: { text: string; kind: "ai" | "basic"; templateIds: number[]; ai?: AiUsage; quality: { ok: boolean; issues: { code: string; message: string }[] } } | undefined;
     let fallback: { reason: string; detail: string } | undefined;
+    let prefetchedBidInfo: FlnBidInfo | undefined = opts.bidInfo;
 
     if (mode !== "basic") {
-      const attempt = await this.tryAi(account, project, client, selection, rng, mode === "ai");
+      // Overlap Freelancer's bid-info lookup with the LLM call when we already know a template fallback exists,
+      // keeping mode="ai" failures and NO_MATCHING_TEMPLATE free of extra bid-info calls.
+      const canParallelBidInfo = mode === "auto" && !prefetchedBidInfo && assembly.templates.some((t) => t.skillIds.includes(selection.skill.id));
+      const [attempt, fetchedBidInfo] = canParallelBidInfo
+        ? await Promise.all([this.tryAi(account, project, client, selection, rng, false), this.readBidInfo(account, project)])
+        : [await this.tryAi(account, project, client, selection, rng, mode === "ai"), undefined];
+      if (fetchedBidInfo) prefetchedBidInfo = fetchedBidInfo;
+
       if (attempt.ok) {
         proposal = { text: attempt.text, kind: "ai", templateIds: [], ai: attempt.ai, quality: attempt.quality };
       } else if (mode === "ai") {
@@ -198,7 +206,7 @@ export class BidPlanner {
       proposal = { text: assembled.text, kind: "basic", templateIds: assembled.paragraphs.map((p) => p.templateId), quality: { ok: quality.ok, issues: quality.issues } };
     }
 
-    const bidInfo = opts.bidInfo ?? (await this.readBidInfo(account, project));
+    const bidInfo = prefetchedBidInfo ?? (await this.readBidInfo(account, project));
     const quote = await this.quote(account, project, bidInfo, rng, selection.skill.id);
     if ("ok" in quote) return quote;
 
