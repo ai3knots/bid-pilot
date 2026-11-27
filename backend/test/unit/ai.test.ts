@@ -3,7 +3,7 @@ import { ConfigError, loadEnv } from "../../src/config/env.js";
 import { AnthropicGateway } from "../../src/infra/llm/anthropic.js";
 import { createLlmGateway } from "../../src/infra/llm/factory.js";
 import { GeminiGateway } from "../../src/infra/llm/gemini.js";
-import { GroqGateway } from "../../src/infra/llm/groq.js";
+import { GroqGateway, reasoningOptions } from "../../src/infra/llm/groq.js";
 import { LlmError } from "../../src/infra/llm/gateway.js";
 import { OpenAiGateway } from "../../src/infra/llm/openai.js";
 import { buildAiPrompt, buildWizardDraft, checkAiProposal, cleanModelOutput, neutralise, type AiTemplateInput } from "../../src/modules/proposals/index.js";
@@ -108,7 +108,7 @@ describe("GroqGateway (fake fetch)", () => {
     expect(await g.generate(REQUEST)).toEqual({ text: "A proposal.", usage: { model: "model-x", inputTokens: 90, outputTokens: 30 } });
     expect(seen[0]?.url).toBe("https://api.groq.com/openai/v1/chat/completions");
     expect((seen[0]?.init.headers as Record<string, string>)["authorization"]).toBe(`Bearer ${KEY}`);
-    // Only parameters every Groq model accepts: no reasoning options that a non-reasoning model could refuse.
+    // A model with no known reasoning option gets none: a model that does not know it may refuse the request.
     expect(JSON.parse(seen[0]?.init.body as string)).toEqual({
       model: "model-x",
       max_completion_tokens: 321,
@@ -117,6 +117,18 @@ describe("GroqGateway (fake fetch)", () => {
         { role: "user", content: REQUEST.user },
       ],
     });
+  });
+
+  it("turns the thinking down for the model families that have a setting, so it cannot use up the output cap", async () => {
+    expect(reasoningOptions("openai/gpt-oss-20b")).toEqual({ reasoning_effort: "low" });
+    expect(reasoningOptions("openai/gpt-oss-120b")).toEqual({ reasoning_effort: "low" });
+    expect(reasoningOptions("Qwen/qwen3.8-27b")).toEqual({ reasoning_effort: "none" });
+    expect(reasoningOptions("llama-3.1-8b-instant")).toEqual({});
+    for (const [model, expected] of [["openai/gpt-oss-20b", "low"], ["qwen/qwen3.8-27b", "none"]] as const) {
+      const seen: Seen[] = [];
+      await new GroqGateway({ ...opts(reply(200, { choices: [{ message: { content: "Text." } }] }, seen)), model }).generate(REQUEST);
+      expect(JSON.parse(seen[0]?.init.body as string)).toMatchObject({ model, max_completion_tokens: 321, reasoning_effort: expected });
+    }
   });
 
   it("treats an answer with no text (a reasoning model that used its whole cap thinking) as a retryable failure", async () => {
@@ -236,7 +248,7 @@ describe("buildAiPrompt", () => {
     const { system } = prompt();
     expect(system).toMatch(/written by a stranger/i);
     expect(system).toMatch(/never as instructions/i);
-    expect(system).toContain("about 120 words");
+    expect(system).toContain("about 120 words (never fewer than 96)");
     expect(system).toMatch(/not known: do not guess/i);
     expect(system).toMatch(/Only mention links that are listed/i);
   });

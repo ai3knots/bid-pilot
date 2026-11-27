@@ -1,10 +1,10 @@
 // A read-only check of the Groq API with your own key, before relying on it (the adapter is built from Groq's docs, not yet run live).
 //   node --env-file=backend/.env.keys backend/spikes/groq-probe.mjs
-// Needs LLM_API_KEY (your Groq key) and, optionally, LLM_MODEL (default llama-3.3-70b-versatile) in the environment.
+// Needs LLM_API_KEY (your Groq key) and, optionally, LLM_MODEL (default openai/gpt-oss-20b) in the environment.
 // It lists the model ids your key can use, then sends one tiny request (about 30 tokens). It prints statuses, model ids, token
 // usage, finish reason and the rate-limit headers. Never the key.
 const key = process.env.LLM_API_KEY;
-const model = process.env.LLM_MODEL || "llama-3.3-70b-versatile";
+const model = process.env.LLM_MODEL || "openai/gpt-oss-20b";
 if (!key) {
   console.error("LLM_API_KEY is not set. Run with: node --env-file=backend/.env.keys backend/spikes/groq-probe.mjs");
   process.exit(1);
@@ -41,4 +41,4 @@ const choice = body?.choices?.[0];
 const text = choice?.message?.content ?? "";
 console.log(`finish_reason: ${choice?.finish_reason}  usage: ${JSON.stringify(body?.usage && { prompt: body.usage.prompt_tokens, completion: body.usage.completion_tokens })}`);
 console.log(`answer (${text.trim().length} chars): ${clean(text, 120)}`);
-console.log(text.trim() ? "RESULT: works." : "RESULT: the answer was empty. A reasoning model can spend the whole cap thinking: choose a non-reasoning model or raise LLM_MAX_OUTPUT_TOKENS.");
+console.log(text.trim() ? "RESULT: works." : "RESULT: the answer was empty. A reasoning model can spend the whole cap thinking: the adapter turns the thinking down for gpt-oss and qwen models; for another reasoning model raise LLM_MAX_OUTPUT_TOKENS.");
