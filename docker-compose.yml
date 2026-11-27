@@ -24,13 +24,12 @@ x-backend-env: &backend-env
   BIDS_LIVE: "false"
   # Browser SPA origin (credentials + CSRF origin check). Empty disables CORS.
   CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
-  # Optional AI (prefer putting LLM_* in backend/.env.keys so Compose loads them with the encryption key).
-  LLM_PROVIDER: ${LLM_PROVIDER:-none}
-  LLM_API_KEY: ${LLM_API_KEY:-}
-  LLM_MODEL: ${LLM_MODEL:-}
-  LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
-  LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-700}
-  LLM_MAX_CALLS_PER_HOUR: ${LLM_MAX_CALLS_PER_HOUR:-200}
+  # Poller interval & search size: 10s poll (floor) with all active skills in one query when <= 400.
+  INGEST_POLL_INTERVAL_SECONDS: ${INGEST_POLL_INTERVAL_SECONDS:-10}
+  INGEST_SKILLS_PER_QUERY: ${INGEST_SKILLS_PER_QUERY:-400}
+  INGEST_SEARCH_LIMIT: ${INGEST_SEARCH_LIMIT:-100}
+  # Optional AI: put LLM_PROVIDER, LLM_API_KEY, LLM_MODEL (and optional LLM_*) in backend/.env.keys.
+  # Left out of x-backend-env so empty Compose defaults do not overwrite env_file values; config/env.ts supplies defaults.
 
 services:
   postgres:
