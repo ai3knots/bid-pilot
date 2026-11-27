@@ -99,7 +99,6 @@ export function BidsPage() {
     <Stack gap={4}>
       <PageHeader
         title="Bid History"
-        description="All bids placed in the selected date range."
         actions={
           <Button size="sm" variant="outline" loading={exporting} onClick={() => void exportSheet()}>
             <LuDownload size={14} />

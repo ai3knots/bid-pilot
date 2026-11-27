@@ -10,7 +10,7 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
-import { LuChevronDown, LuChevronUp, LuFolderKanban, LuPencil, LuTrash2 } from "react-icons/lu";
+import { LuChevronDown, LuChevronUp, LuFolderKanban, LuPencil, LuPlus, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { TemplateCategory } from "@/api/types";
@@ -26,6 +26,7 @@ export function TemplateCategoriesPage() {
   const [categories, setCategories] = useState<TemplateCategory[]>([]);
   const [name, setName] = useState("");
   const [includeInEveryBid, setIncludeInEveryBid] = useState(true);
+  const [addOpen, setAddOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
@@ -74,6 +75,7 @@ export function TemplateCategoriesPage() {
         json: { name: name.trim(), includeInEveryBid },
       });
       setName("");
+      setAddOpen(false);
       toaster.create({ title: "Category created", type: "success" });
       await load();
     } catch (e) {
@@ -132,44 +134,66 @@ export function TemplateCategoriesPage() {
     <Stack gap={4}>
       <PageHeader
         title="Template Categories"
-        description="Paragraph order for assembled proposals. Move up/down to change bid text order."
         actions={
-          <Button size="sm" variant="outline" loading={busy} onClick={() => void ensureDefaults()}>
-            Ensure defaults
-          </Button>
+          <HStack gap={2} flexWrap="wrap">
+            <Button size="sm" variant="outline" loading={busy} onClick={() => void ensureDefaults()}>
+              Ensure defaults
+            </Button>
+            {!addOpen ? (
+              <Button size="sm" colorPalette="brand" onClick={() => setAddOpen(true)}>
+                <LuPlus size={14} />
+                Add Category
+              </Button>
+            ) : null}
+          </HStack>
         }
       />
 
-      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <Card.Title fontSize="sm" fontWeight="semibold">
-            New category
-          </Card.Title>
-        </Card.Header>
-        <Card.Body p={5}>
-          <HStack flexWrap="wrap" gap={4} align="flex-end">
-            <Field label="Category name" maxW="280px" flex="1" minW="200px">
-              <Input
-                size="sm"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Opening Hook"
-                aria-label="Category name"
-                bg="bg.panel"
-              />
-            </Field>
-            <Switch
-              checked={includeInEveryBid}
-              onCheckedChange={setIncludeInEveryBid}
-            >
-              <Text fontSize="sm">Include in every bid</Text>
-            </Switch>
-            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void create()}>
-              Add
-            </Button>
-          </HStack>
-        </Card.Body>
-      </Card.Root>
+      {addOpen ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="brand.300" shadow="xs">
+          <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              New category
+            </Card.Title>
+          </Card.Header>
+          <Card.Body p={5}>
+            <HStack flexWrap="wrap" gap={4} align="flex-end">
+              <Field label="Category name" maxW="280px" flex="1" minW="200px">
+                <Input
+                  size="sm"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Opening Hook"
+                  aria-label="Category name"
+                  bg="bg.panel"
+                />
+              </Field>
+              <Switch
+                checked={includeInEveryBid}
+                onCheckedChange={setIncludeInEveryBid}
+              >
+                <Text fontSize="sm">Include in every bid</Text>
+              </Switch>
+              <HStack gap={2}>
+                <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void create()}>
+                  Add
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setAddOpen(false);
+                    setName("");
+                  }}
+                >
+                  Cancel
+                </Button>
+              </HStack>
+            </HStack>
+          </Card.Body>
+        </Card.Root>
+      ) : null}
 
       {loading && categories.length === 0 ? (
         <CardSkeleton count={3} />

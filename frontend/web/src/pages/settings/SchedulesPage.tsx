@@ -9,7 +9,7 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
-import { LuCalendarClock, LuPencil, LuTrash2 } from "react-icons/lu";
+import { LuCalendarClock, LuPencil, LuPlus, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AutobidSchedule } from "@/api/types";
@@ -48,6 +48,7 @@ export function SchedulesPage() {
   const [schedules, setSchedules] = useState<AutobidSchedule[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
@@ -78,6 +79,13 @@ export function SchedulesPage() {
   const reset = () => {
     setEditingId(null);
     setForm(emptyForm());
+    setFormOpen(false);
+  };
+
+  const openNew = () => {
+    setEditingId(null);
+    setForm(emptyForm());
+    setFormOpen(true);
   };
 
   const startEdit = (s: AutobidSchedule) => {
@@ -90,6 +98,7 @@ export function SchedulesPage() {
       stopAfterBids: s.stopAfterBids,
       enabled: s.enabled ?? true,
     });
+    setFormOpen(true);
   };
 
   const save = async () => {
@@ -146,90 +155,107 @@ export function SchedulesPage() {
     <Stack gap={4}>
       <PageHeader
         title="Autobidding Schedules"
-        description="Weekly start times. Ops starts due schedules once a day."
+        actions={
+          !formOpen ? (
+            <Button size="sm" colorPalette="brand" onClick={openNew}>
+              <LuPlus size={14} />
+              Add Schedule
+            </Button>
+          ) : null
+        }
       />
 
-      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
-            <Card.Title fontSize="sm" fontWeight="semibold">
-              {editingId != null ? "Edit schedule" : "New schedule"}
-            </Card.Title>
-            <Switch
-              checked={form.enabled}
-              onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
-              aria-label="Enabled"
-            >
-              <Text fontSize="sm">Enabled</Text>
-            </Switch>
-          </HStack>
-        </Card.Header>
+      {formOpen || editingId != null ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="brand.300" shadow="xs">
+          <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+              <Card.Title fontSize="sm" fontWeight="semibold">
+                {editingId != null ? "Edit schedule" : "New schedule"}
+              </Card.Title>
+              <Switch
+                checked={form.enabled}
+                onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+                aria-label="Enabled"
+              >
+                <Text fontSize="sm">Enabled</Text>
+              </Switch>
+            </HStack>
+          </Card.Header>
 
-        <Card.Body p={5}>
-          <Stack gap={4}>
-            <Field label="Days of week">
-              <HStack flexWrap="wrap" gap={2.5}>
-                {DAY_LABELS.map(({ d, label }) => (
-                  <Checkbox key={d} size="sm" checked={form.days.includes(d)} onCheckedChange={() => toggleDay(d)}>
-                    <Text fontSize="sm">{label}</Text>
-                  </Checkbox>
-                ))}
-              </HStack>
-            </Field>
+          <Card.Body p={5}>
+            <Stack gap={4}>
+              <Stack gap={1.5}>
+                <Text fontSize="sm" fontWeight="medium" color="fg">
+                  Days of week
+                </Text>
+                <HStack flexWrap="wrap" gap={2.5}>
+                  {DAY_LABELS.map(({ d, label }) => (
+                    <Checkbox
+                      key={d}
+                      size="sm"
+                      cursor="pointer"
+                      ids={{ hiddenInput: `schedule-day-${d}` }}
+                      checked={form.days.includes(d)}
+                      onCheckedChange={() => toggleDay(d)}
+                    >
+                      <Text fontSize="sm">{label}</Text>
+                    </Checkbox>
+                  ))}
+                </HStack>
+              </Stack>
 
-            <SimpleGrid columns={{ base: 1, sm: 2, lg: 4 }} gap={4}>
-              <Field label="Start time">
-                <TimeSelect
-                  aria-label="Schedule start"
-                  value={form.startTime}
-                  onChange={(startTime) => setForm({ ...form, startTime })}
-                />
-              </Field>
+              <SimpleGrid columns={{ base: 1, sm: 2, xl: 4 }} gap={4}>
+                <Field label="Start time">
+                  <TimeSelect
+                    aria-label="Schedule start"
+                    value={form.startTime}
+                    onChange={(startTime) => setForm({ ...form, startTime })}
+                  />
+                </Field>
 
-              <Field label="Timezone (IANA)">
-                <TimezoneSelect
-                  aria-label="Timezone"
-                  value={form.timezone}
-                  onChange={(timezone) => setForm({ ...form, timezone })}
-                />
-              </Field>
+                <Field label="Timezone (IANA)">
+                  <TimezoneSelect
+                    aria-label="Timezone"
+                    value={form.timezone}
+                    onChange={(timezone) => setForm({ ...form, timezone })}
+                  />
+                </Field>
 
-              <Field label="Stop after hours">
-                <UnitNumberInput
-                  min={1}
-                  unit="hrs"
-                  placeholder="Unlimited"
-                  value={form.stopAfterHours}
-                  onValueChange={(v) => setForm({ ...form, stopAfterHours: v })}
-                />
-              </Field>
+                <Field label="Stop after hours">
+                  <UnitNumberInput
+                    min={1}
+                    unit="hrs"
+                    placeholder="Unlimited"
+                    value={form.stopAfterHours}
+                    onValueChange={(v) => setForm({ ...form, stopAfterHours: v })}
+                  />
+                </Field>
 
-              <Field label="Stop after bids">
-                <UnitNumberInput
-                  min={1}
-                  unit="bids"
-                  placeholder="Unlimited"
-                  value={form.stopAfterBids}
-                  onValueChange={(v) => setForm({ ...form, stopAfterBids: v })}
-                />
-              </Field>
-            </SimpleGrid>
-          </Stack>
-        </Card.Body>
+                <Field label="Stop after bids">
+                  <UnitNumberInput
+                    min={1}
+                    unit="bids"
+                    placeholder="Unlimited"
+                    value={form.stopAfterBids}
+                    onValueChange={(v) => setForm({ ...form, stopAfterBids: v })}
+                  />
+                </Field>
+              </SimpleGrid>
+            </Stack>
+          </Card.Body>
 
-        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <HStack gap={2}>
-            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
-              {editingId != null ? "Update" : "Add schedule"}
-            </Button>
-            {editingId != null ? (
+          <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <HStack gap={2}>
+              <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
+                {editingId != null ? "Update" : "Add schedule"}
+              </Button>
               <Button size="sm" variant="outline" onClick={reset} disabled={busy}>
                 Cancel
               </Button>
-            ) : null}
-          </HStack>
-        </Card.Footer>
-      </Card.Root>
+            </HStack>
+          </Card.Footer>
+        </Card.Root>
+      ) : null}
 
       {loading && schedules.length === 0 ? (
         <CardSkeleton count={2} />
@@ -243,8 +269,14 @@ export function SchedulesPage() {
                 </EmptyState.Indicator>
                 <EmptyState.Title fontSize="md">No schedules yet</EmptyState.Title>
                 <EmptyState.Description fontSize="sm">
-                  Add a weekly start time above to run autobidding automatically during selected windows.
+                  Add a weekly start time to run autobidding automatically during selected windows.
                 </EmptyState.Description>
+                {!formOpen ? (
+                  <Button size="sm" colorPalette="brand" onClick={openNew}>
+                    <LuPlus size={14} />
+                    Add Schedule
+                  </Button>
+                ) : null}
               </EmptyState.Content>
             </EmptyState.Root>
           </Card.Body>

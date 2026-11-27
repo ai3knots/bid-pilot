@@ -118,6 +118,70 @@ const config = defineConfig({
         },
       },
     },
+    slotRecipes: {
+      switch: {
+        slots: ["root", "label", "control", "thumb", "indicator"],
+        variants: {
+          variant: {
+            solid: {
+              control: {
+                alignItems: "center",
+                bg: "red.500",
+                boxShadow: "inset 0 0 0 1px var(--chakra-colors-red-600)",
+                _hover: {
+                  bg: "red.600",
+                },
+                _checked: {
+                  bg: "colorPalette.solid",
+                  boxShadow: "none",
+                  _hover: {
+                    bg: "colorPalette.solid",
+                  },
+                },
+              },
+              thumb: {
+                bg: "white",
+                boxShadow: "sm",
+                _checked: {
+                  bg: "white",
+                },
+              },
+            },
+          },
+        },
+      },
+      segmentGroup: {
+        slots: ["root", "label", "item", "itemText", "itemControl", "indicator"],
+        base: {
+          root: {
+            "--segment-indicator-bg": "{colors.brand.700}",
+            bg: "bg.muted",
+            borderWidth: "1px",
+            borderColor: "border",
+            p: "0.5",
+          },
+          indicator: {
+            bg: "brand.solid",
+            rounded: "sm",
+            shadow: "xs",
+          },
+          item: {
+            color: "fg.muted",
+            fontWeight: "medium",
+            _hover: {
+              color: "fg",
+            },
+            _checked: {
+              color: "white",
+              fontWeight: "semibold",
+              _hover: {
+                color: "white",
+              },
+            },
+          },
+        },
+      },
+    },
     recipes: {
       button: {
         base: {

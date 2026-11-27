@@ -68,7 +68,6 @@ export function AiLogPage() {
     <Stack gap={4}>
       <PageHeader
         title="AI Bids Log"
-        description="AI vs template bid volume for the selected month (from bid stats)."
         actions={
           <HStack gap={2} align="flex-end" flexWrap="wrap">
             <Field label="Month" w="auto">

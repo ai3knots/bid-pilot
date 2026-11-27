@@ -1,10 +1,13 @@
 import {
+  Alert,
   Box,
+  Button,
   HStack,
   Input,
   SegmentGroup,
   SimpleGrid,
   Stack,
+  Switch as ChakraSwitch,
   Tag,
   Text,
   Wrap,
@@ -15,7 +18,6 @@ import { SettingsNotice } from "@/components/settings/SettingsNotice";
 import { Field } from "@/components/ui/field";
 import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { UnitNumberInput } from "@/components/ui/number-input";
-import { Switch } from "@/components/ui/switch";
 import { useFilters } from "@/hooks/useFilters";
 
 const RATING_OPTS = [
@@ -34,14 +36,14 @@ const WINDOW_OPTS = [
 ] as const;
 
 export function ClientFiltersPage() {
-  const { accountId, form, patch, loading } = useFilters("bid");
+  const { accountId, form, patch, loading, error, load } = useFilters("bid");
   const [paymentVerified, setPaymentVerified] = useState(false);
   const [emailVerified, setEmailVerified] = useState(false);
   const [depositMade, setDepositMade] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
   const [rating, setRating] = useState(0);
   const [ratingWindow, setRatingWindow] = useState<"entire_history" | "last12months" | "last3months">("entire_history");
-  const [projects, setProjects] = useState(0);
+  const [projects, setProjects] = useState<number | null>(0);
   const [usernames, setUsernames] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -59,13 +61,31 @@ export function ClientFiltersPage() {
   }, [form]);
 
   if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  if (error && !form) {
+    return (
+      <Alert.Root status="error" variant="subtle" rounded="md">
+        <Alert.Indicator />
+        <Alert.Content>
+          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+            <Alert.Description fontSize="sm">{error}</Alert.Description>
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              Retry
+            </Button>
+          </HStack>
+        </Alert.Content>
+      </Alert.Root>
+    );
+  }
   if (!form) return <CardSkeleton count={1} />;
 
-  const addUsername = () => {
-    const parts = draft
+  const parseUsernames = (raw: string) =>
+    raw
       .split(/[,\s]+/)
       .map((s) => s.trim().toLowerCase())
       .filter((s) => s.length >= 2);
+
+  const addUsername = () => {
+    const parts = parseUsernames(draft);
     if (!parts.length) return;
     setUsernames((prev) => [...new Set([...prev, ...parts])]);
     setDraft("");
@@ -79,6 +99,12 @@ export function ClientFiltersPage() {
   };
 
   const submit = () => {
+    const pendingParts = parseUsernames(draft);
+    const nextUsernames = pendingParts.length ? [...new Set([...usernames, ...pendingParts])] : usernames;
+    if (pendingParts.length) {
+      setUsernames(nextUsernames);
+      setDraft("");
+    }
     setSaving(true);
     void patch({
       requirePaymentVerified: paymentVerified,
@@ -88,8 +114,8 @@ export function ClientFiltersPage() {
       minRating: rating <= 0 ? null : rating,
       ratingWindow,
       allowUnratedClients: rating <= 0,
-      minClientReviews: projects,
-      blockedClientUsernames: usernames,
+      minClientReviews: projects ?? 0,
+      blockedClientUsernames: nextUsernames,
     }).finally(() => setSaving(false));
   };
 
@@ -108,38 +134,44 @@ export function ClientFiltersPage() {
           ignored when auto bidding is enabled.
         </SettingsNotice>
 
-        <SimpleGrid columns={{ base: 1, sm: 2 }} gap={3}>
+        <SimpleGrid columns={{ base: 1, lg: 2 }} gap={3}>
           {verificationFlags.map((flag) => (
-            <HStack
+            <ChakraSwitch.Root
               key={flag.id}
-              justify="space-between"
+              ids={{ hiddenInput: flag.id }}
+              size="md"
+              colorPalette="brand"
+              checked={flag.checked}
+              onCheckedChange={(d) => flag.onChange(d.checked)}
+              w="full"
+              justifyContent="space-between"
               gap={3}
-              px={3.5}
+              px={4}
               py={3}
               rounded="md"
               borderWidth="1px"
               borderColor={flag.checked ? "brand.300" : "border.muted"}
               bg={flag.checked ? "brand.subtle" : "bg.panel"}
+              cursor="pointer"
+              transition="background 0.15s ease, border-color 0.15s ease"
             >
-              <Stack gap={0.5} minW="0">
-                <Text fontSize="sm" fontWeight="medium" color="fg">
+              <ChakraSwitch.HiddenInput aria-label={flag.label} />
+              <Stack gap={0.5} minW="0" flex="1">
+                <ChakraSwitch.Label fontSize="sm" fontWeight="medium" color="fg" cursor="pointer">
                   {flag.label}
-                </Text>
+                </ChakraSwitch.Label>
                 <Text fontSize="xs" color="fg.muted">
                   {flag.sub}
                 </Text>
               </Stack>
-              <Switch
-                id={flag.id}
-                checked={flag.checked}
-                onCheckedChange={flag.onChange}
-                aria-label={flag.label}
-              />
-            </HStack>
+              <ChakraSwitch.Control flexShrink={0}>
+                <ChakraSwitch.Thumb />
+              </ChakraSwitch.Control>
+            </ChakraSwitch.Root>
           ))}
         </SimpleGrid>
 
-        <SimpleGrid columns={{ base: 1, md: 2 }} gap={4}>
+        <SimpleGrid columns={{ base: 1, xl: 2 }} gap={4}>
           <Field label="Minimum rating">
             <SegmentGroup.Root
               size="sm"
@@ -148,10 +180,12 @@ export function ClientFiltersPage() {
                 if (d.value != null) setRating(Number(d.value));
               }}
               w="fit-content"
+              maxW="full"
+              overflowX="auto"
             >
               <SegmentGroup.Indicator />
               {RATING_OPTS.map((opt) => (
-                <SegmentGroup.Item key={opt.value} value={opt.value}>
+                <SegmentGroup.Item key={opt.value} value={opt.value} cursor="pointer">
                   <SegmentGroup.ItemText>{opt.label}</SegmentGroup.ItemText>
                   <SegmentGroup.ItemHiddenInput />
                 </SegmentGroup.Item>
@@ -169,10 +203,12 @@ export function ClientFiltersPage() {
                 }
               }}
               w="fit-content"
+              maxW="full"
+              overflowX="auto"
             >
               <SegmentGroup.Indicator />
               {WINDOW_OPTS.map((opt) => (
-                <SegmentGroup.Item key={opt.value} value={opt.value}>
+                <SegmentGroup.Item key={opt.value} value={opt.value} cursor="pointer">
                   <SegmentGroup.ItemText>{opt.label}</SegmentGroup.ItemText>
                   <SegmentGroup.ItemHiddenInput />
                 </SegmentGroup.Item>
@@ -192,7 +228,7 @@ export function ClientFiltersPage() {
             min={0}
             unit="reviews"
             value={projects}
-            onValueChange={(v) => setProjects(v ?? 0)}
+            onValueChange={setProjects}
           />
         </Field>
 
@@ -221,6 +257,7 @@ export function ClientFiltersPage() {
                   <Tag.EndElement>
                     <Tag.CloseTrigger
                       aria-label={`Remove ${u}`}
+                      cursor="pointer"
                       onClick={() => setUsernames((prev) => prev.filter((x) => x !== u))}
                     />
                   </Tag.EndElement>

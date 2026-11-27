@@ -10,7 +10,7 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LuLayers, LuPencil, LuSearch, LuTrash2 } from "react-icons/lu";
+import { LuLayers, LuPencil, LuPlus, LuSearch, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill, SkillSet } from "@/api/types";
@@ -28,6 +28,7 @@ export function SkillSetsPage() {
   const [name, setName] = useState("");
   const [skillIds, setSkillIds] = useState<number[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,12 +59,14 @@ export function SkillSetsPage() {
     setName("");
     setSkillIds([]);
     setEditingId(null);
+    setFormOpen(false);
   };
 
   const startEdit = (set: SkillSet) => {
     setEditingId(set.id);
     setName(set.name);
     setSkillIds(set.skills.map((s) => s.skillId));
+    setFormOpen(true);
   };
 
   const save = async () => {
@@ -108,20 +111,20 @@ export function SkillSetsPage() {
 
   if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
+  const openNew = () => {
+    setEditingId(null);
+    setName("");
+    setSkillIds([]);
+    setFormOpen(true);
+  };
+
   return (
     <Stack gap={4}>
       <PageHeader
         title="Skill Sets"
-        description="Named groups of included skills for quick selection on templates."
-      />
-
-      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <HStack justify="space-between" flexWrap="wrap" gap={2} w="full">
-            <Card.Title fontSize="sm" fontWeight="semibold">
-              {editingId != null ? "Edit skill set" : "New skill set"}
-            </Card.Title>
-            <InputGroup maxW="260px" startElement={<LuSearch size={14} />}>
+        actions={
+          <HStack gap={2} flexWrap="wrap">
+            <InputGroup maxW="240px" startElement={<LuSearch size={14} />}>
               <Input
                 aria-label="Search skill sets"
                 size="sm"
@@ -131,36 +134,50 @@ export function SkillSetsPage() {
                 bg="bg.panel"
               />
             </InputGroup>
-          </HStack>
-        </Card.Header>
-        <Card.Body p={5}>
-          <Stack gap={4}>
-            <Field label="Set name" maxW="md">
-              <Input
-                aria-label="Skill set name"
-                size="sm"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Full-stack React + Node"
-                bg="bg.panel"
-              />
-            </Field>
-            <SkillMultiSelect skills={included} value={skillIds} onChange={setSkillIds} />
-          </Stack>
-        </Card.Body>
-        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <HStack gap={2}>
-            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
-              {editingId != null ? "Update" : "Create"}
-            </Button>
-            {editingId != null ? (
-              <Button size="sm" variant="outline" onClick={resetForm} disabled={busy}>
-                Cancel edit
+            {!formOpen ? (
+              <Button size="sm" colorPalette="brand" onClick={openNew}>
+                <LuPlus size={14} />
+                Add Skill Set
               </Button>
             ) : null}
           </HStack>
-        </Card.Footer>
-      </Card.Root>
+        }
+      />
+
+      {formOpen || editingId != null ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="brand.300" shadow="xs">
+          <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              {editingId != null ? "Edit skill set" : "New skill set"}
+            </Card.Title>
+          </Card.Header>
+          <Card.Body p={5}>
+            <Stack gap={4}>
+              <Field label="Set name" maxW="md">
+                <Input
+                  aria-label="Skill set name"
+                  size="sm"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Full-stack React + Node"
+                  bg="bg.panel"
+                />
+              </Field>
+              <SkillMultiSelect skills={included} value={skillIds} onChange={setSkillIds} />
+            </Stack>
+          </Card.Body>
+          <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <HStack gap={2}>
+              <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
+                {editingId != null ? "Update" : "Create"}
+              </Button>
+              <Button size="sm" variant="outline" onClick={resetForm} disabled={busy}>
+                Cancel
+              </Button>
+            </HStack>
+          </Card.Footer>
+        </Card.Root>
+      ) : null}
 
       {loading && sets.length === 0 ? (
         <CardSkeleton count={2} />
@@ -174,8 +191,14 @@ export function SkillSetsPage() {
                 </EmptyState.Indicator>
                 <EmptyState.Title fontSize="md">No skill sets yet</EmptyState.Title>
                 <EmptyState.Description fontSize="sm">
-                  Group frequently used skills above to apply them in one click on templates.
+                  Group frequently used skills to apply them in one click on templates.
                 </EmptyState.Description>
+                {!formOpen ? (
+                  <Button size="sm" colorPalette="brand" onClick={openNew}>
+                    <LuPlus size={14} />
+                    Add Skill Set
+                  </Button>
+                ) : null}
               </EmptyState.Content>
             </EmptyState.Root>
           </Card.Body>

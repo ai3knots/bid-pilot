@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Card,
+  Collapsible,
   EmptyState,
   HStack,
   Input,
@@ -14,7 +15,7 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LuFileSearch, LuRefreshCw, LuSearch, LuSlidersHorizontal } from "react-icons/lu";
+import { LuChevronDown, LuChevronUp, LuFileSearch, LuRefreshCw, LuSearch, LuSlidersHorizontal } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError, newIdempotencyKey } from "@/api/client";
 import type { AccountSkill, FeedProject } from "@/api/types";
@@ -36,7 +37,7 @@ const LISTING_OPTS = [
 ] as const;
 
 const DECISION_OPTS = [
-  { value: "", label: "Any", ariaLabel: "Decision filter any" },
+  { value: "all", label: "Any", ariaLabel: "Decision filter any" },
   { value: "would_bid", label: "Would bid", ariaLabel: "Decision filter" },
   { value: "skip", label: "Skip", ariaLabel: "Decision filter skip" },
   { value: "pending", label: "Pending", ariaLabel: "Decision filter pending" },
@@ -56,12 +57,14 @@ export function FeedPage() {
   const [qDraft, setQDraft] = useState("");
   const [fixedOn, setFixedOn] = useState(false);
   const [hourlyOn, setHourlyOn] = useState(false);
-  const [decision, setDecision] = useState("");
+  const [decision, setDecision] = useState("all");
   const [listings, setListings] = useState<string[]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportLink, setReportLink] = useState("");
 
   const projectType = fixedOn === hourlyOn ? "" : fixedOn ? "fixed" : "hourly";
+  const activeFilterCount = (fixedOn ? 1 : 0) + (hourlyOn ? 1 : 0) + (decision !== "all" ? 1 : 0) + listings.length;
 
   const openReport = (link?: string | null) => {
     setReportLink(link ?? "");
@@ -76,7 +79,7 @@ export function FeedPage() {
       try {
         const qs = new URLSearchParams({ limit: "25" });
         if (opts.cursor) qs.set("cursor", opts.cursor);
-        if (decision) qs.set("decision", decision);
+        if (decision && decision !== "all") qs.set("decision", decision);
         if (projectType) qs.set("projectType", projectType);
         if (listings.length) qs.set("listing", listings.join(","));
         if (q.trim()) qs.set("q", q.trim());
@@ -145,7 +148,7 @@ export function FeedPage() {
     setQDraft("");
     setFixedOn(false);
     setHourlyOn(false);
-    setDecision("");
+    setDecision("all");
     setListings([]);
   };
 
@@ -215,7 +218,6 @@ export function FeedPage() {
     <Stack gap={4}>
       <PageHeader
         title="Search Projects"
-        description="Matched Freelancer projects for this account."
         actions={
           <HStack gap={2} flexWrap="wrap">
             <Badge
@@ -263,92 +265,120 @@ export function FeedPage() {
       </Box>
 
       <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-        <Card.Header px={5} py={3} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <HStack justify="space-between" w="full">
-            <HStack gap={2}>
-              <LuSlidersHorizontal size={15} aria-hidden="true" />
-              <Text fontSize="xs" fontWeight="semibold" textTransform="uppercase" letterSpacing="0.05em" color="fg.muted">
-                Filter Policies
-              </Text>
-            </HStack>
-            <Button type="button" size="xs" variant="ghost" onClick={clearFilters}>
-              Clear
-            </Button>
-          </HStack>
-        </Card.Header>
-        <Card.Body p={5}>
-          <SimpleGrid columns={{ base: 1, md: 3 }} gap={5}>
-            <Stack gap={2.5}>
-              <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
-                Project Types
-              </Text>
-              <Stack gap={2}>
-                <Checkbox
-                  size="sm"
-                  checked={fixedOn}
-                  onCheckedChange={(d) => setFixedOn(Boolean(d.checked))}
-                >
-                  <Text fontSize="sm">Fixed Price</Text>
-                </Checkbox>
-                <Checkbox
-                  size="sm"
-                  checked={hourlyOn}
-                  onCheckedChange={(d) => setHourlyOn(Boolean(d.checked))}
-                >
-                  <Text fontSize="sm">Hourly</Text>
-                </Checkbox>
-              </Stack>
-            </Stack>
-
-            <Stack gap={2.5}>
-              <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
-                Match Decision
-              </Text>
-              <SegmentGroup.Root
-                size="sm"
-                value={decision}
-                onValueChange={(d) => setDecision(d.value ?? "")}
-                w="fit-content"
-              >
-                <SegmentGroup.Indicator />
-                {DECISION_OPTS.map((opt) => (
-                  <SegmentGroup.Item key={opt.value || "any"} value={opt.value}>
-                    <SegmentGroup.ItemText>{opt.label}</SegmentGroup.ItemText>
-                    <SegmentGroup.ItemHiddenInput aria-label={opt.ariaLabel} />
-                  </SegmentGroup.Item>
-                ))}
-              </SegmentGroup.Root>
-            </Stack>
-
-            <Stack gap={2.5}>
-              <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
-                Listing Type
-              </Text>
-              <SimpleGrid columns={2} gap={2}>
-                {LISTING_OPTS.map((opt) => (
-                  <Checkbox
-                    key={opt.id}
-                    size="sm"
-                    checked={listings.includes(opt.id)}
-                    onCheckedChange={() => toggleListing(opt.id)}
-                  >
-                    <Text fontSize="sm">{opt.label}</Text>
-                  </Checkbox>
-                ))}
-              </SimpleGrid>
-            </Stack>
-          </SimpleGrid>
-        </Card.Body>
-        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle" justifyContent="flex-end">
-          <Button
-            size="sm"
-            colorPalette="brand"
-            aria-label="Apply filters"
-            onClick={() => setQ(qDraft.trim())}
+        <Collapsible.Root open={filtersOpen} onOpenChange={(d) => setFiltersOpen(d.open)} lazyMount unmountOnExit>
+          <Card.Header
+            px={5}
+            py={3}
+            borderBottomWidth={filtersOpen ? "1px" : "0px"}
+            borderColor="border.muted"
+            bg="bg.subtle"
           >
-            Apply filters
-          </Button>
-        </Card.Footer>
+            <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+              <HStack gap={2.5}>
+                <LuSlidersHorizontal size={15} aria-hidden="true" />
+                <Text fontSize="xs" fontWeight="semibold" textTransform="uppercase" letterSpacing="0.05em" color="fg.muted">
+                  Filter Policies
+                </Text>
+                {activeFilterCount > 0 ? (
+                  <Badge size="xs" variant="solid" colorPalette="brand" className="tabular-nums">
+                    {activeFilterCount} active
+                  </Badge>
+                ) : null}
+              </HStack>
+              <HStack gap={2}>
+                {activeFilterCount > 0 || q ? (
+                  <Button type="button" size="xs" variant="ghost" onClick={clearFilters}>
+                    Clear
+                  </Button>
+                ) : null}
+                <Collapsible.Trigger asChild>
+                  <Button type="button" size="xs" variant="outline" aria-label={filtersOpen ? "Hide filters" : "Show filters"}>
+                    {filtersOpen ? "Hide filters" : "Show filters"}
+                    {filtersOpen ? <LuChevronUp size={14} /> : <LuChevronDown size={14} />}
+                  </Button>
+                </Collapsible.Trigger>
+              </HStack>
+            </HStack>
+          </Card.Header>
+          <Collapsible.Content>
+            <Card.Body p={5}>
+              <SimpleGrid columns={{ base: 1, md: 3 }} gap={5}>
+                <Stack gap={2.5}>
+                  <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
+                    Project Types
+                  </Text>
+                  <Stack gap={2}>
+                    <Checkbox
+                      size="sm"
+                      checked={fixedOn}
+                      onCheckedChange={(d) => setFixedOn(Boolean(d.checked))}
+                    >
+                      <Text fontSize="sm">Fixed Price</Text>
+                    </Checkbox>
+                    <Checkbox
+                      size="sm"
+                      checked={hourlyOn}
+                      onCheckedChange={(d) => setHourlyOn(Boolean(d.checked))}
+                    >
+                      <Text fontSize="sm">Hourly</Text>
+                    </Checkbox>
+                  </Stack>
+                </Stack>
+
+                <Stack gap={2.5}>
+                  <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
+                    Match Decision
+                  </Text>
+                  <SegmentGroup.Root
+                    size="sm"
+                    colorPalette="brand"
+                    value={decision}
+                    onValueChange={(d) => setDecision(d.value ?? "all")}
+                    w="fit-content"
+                    maxW="full"
+                    overflowX="auto"
+                  >
+                    <SegmentGroup.Indicator />
+                    {DECISION_OPTS.map((opt) => (
+                      <SegmentGroup.Item key={opt.value} value={opt.value} cursor="pointer">
+                        <SegmentGroup.ItemText>{opt.label}</SegmentGroup.ItemText>
+                        <SegmentGroup.ItemHiddenInput aria-label={opt.ariaLabel} />
+                      </SegmentGroup.Item>
+                    ))}
+                  </SegmentGroup.Root>
+                </Stack>
+
+                <Stack gap={2.5}>
+                  <Text fontSize="xs" fontWeight="semibold" color="fg.muted">
+                    Listing Type
+                  </Text>
+                  <SimpleGrid columns={2} gap={2}>
+                    {LISTING_OPTS.map((opt) => (
+                      <Checkbox
+                        key={opt.id}
+                        size="sm"
+                        checked={listings.includes(opt.id)}
+                        onCheckedChange={() => toggleListing(opt.id)}
+                      >
+                        <Text fontSize="sm">{opt.label}</Text>
+                      </Checkbox>
+                    ))}
+                  </SimpleGrid>
+                </Stack>
+              </SimpleGrid>
+            </Card.Body>
+            <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle" justifyContent="flex-end">
+              <Button
+                size="sm"
+                colorPalette="brand"
+                aria-label="Apply filters"
+                onClick={() => setQ(qDraft.trim())}
+              >
+                Apply filters
+              </Button>
+            </Card.Footer>
+          </Collapsible.Content>
+        </Collapsible.Root>
       </Card.Root>
 
       {error ? (

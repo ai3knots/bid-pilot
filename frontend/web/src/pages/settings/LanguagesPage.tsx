@@ -1,4 +1,4 @@
-import { Text } from "@chakra-ui/react";
+import { Alert, Button, HStack, Text } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { CardSkeleton } from "@/components/ui/loading-skeleton";
@@ -7,8 +7,8 @@ import { useCatalogs } from "@/hooks/useCatalogs";
 import { useFilters } from "@/hooks/useFilters";
 
 export function LanguagesPage() {
-  const { catalogs } = useCatalogs();
-  const { accountId, form, patch, loading } = useFilters("bid");
+  const { catalogs, error: catalogError } = useCatalogs();
+  const { accountId, form, patch, loading, error, load } = useFilters("bid");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
 
@@ -17,6 +17,22 @@ export function LanguagesPage() {
   }, [form]);
 
   if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  const loadErr = error ?? catalogError;
+  if (loadErr && (!form || !catalogs)) {
+    return (
+      <Alert.Root status="error" variant="subtle" rounded="md">
+        <Alert.Indicator />
+        <Alert.Content>
+          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+            <Alert.Description fontSize="sm">{loadErr}</Alert.Description>
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              Retry
+            </Button>
+          </HStack>
+        </Alert.Content>
+      </Alert.Root>
+    );
+  }
   if (!form || !catalogs) return <CardSkeleton count={1} />;
 
   const items = catalogs.languages.map((c) => ({

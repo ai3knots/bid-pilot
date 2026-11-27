@@ -32,34 +32,48 @@ export function useFilters(kind: FilterKind = "bid") {
   const { accountId } = useAccount();
   const [form, setForm] = useState<FilterView | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (accountId == null) return;
+    if (accountId == null) {
+      setForm(null);
+      setError(null);
+      return;
+    }
     setLoading(true);
+    setError(null);
     try {
       const { data } = await api<FilterView>(`/accounts/${accountId}/filters/${kind}`);
       setForm(data);
     } catch (e) {
-      toaster.create({ title: e instanceof ApiError ? e.message : "Failed to load filters", type: "error" });
+      const msg = e instanceof ApiError ? e.message : "Failed to load filters";
+      setError(msg);
+      toaster.create({ title: msg, type: "error" });
     } finally {
       setLoading(false);
     }
   }, [accountId, kind]);
 
   useEffect(() => {
+    setForm(null);
     void load();
   }, [load]);
 
-  const patch = async (body: Record<string, unknown>) => {
-    if (accountId == null) return;
+  const patch = async (body: Record<string, unknown>): Promise<FilterView | null> => {
+    if (accountId == null) return null;
     try {
-      const { data } = await api<FilterView>(`/accounts/${accountId}/filters/${kind}`, { method: "PATCH", json: body });
+      const { data } = await api<FilterView>(`/accounts/${accountId}/filters/${kind}`, {
+        method: "PATCH",
+        json: body,
+      });
       setForm(data);
       toaster.create({ title: "Saved", type: "success" });
+      return data;
     } catch (e) {
       toaster.create({ title: e instanceof ApiError ? e.message : "Save failed", type: "error" });
+      return null;
     }
   };
 
-  return { accountId, form, setForm, loading, load, patch };
+  return { accountId, form, setForm, loading, error, load, patch };
 }

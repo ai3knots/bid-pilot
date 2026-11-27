@@ -70,7 +70,6 @@ export function ActivityPage() {
     <Stack gap={4}>
       <PageHeader
         title="Notifications"
-        description="Account events and setting changes for the selected month."
         actions={
           <HStack gap={2} align="flex-end" flexWrap="wrap">
             <Field label="Month" w="auto">

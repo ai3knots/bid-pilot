@@ -13,8 +13,7 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LuChevronDown, LuChevronUp, LuPlus, LuRefreshCw, LuSearch, LuSparkles } from "react-icons/lu";
-import { Link } from "react-router-dom";
+import { LuChevronDown, LuChevronUp, LuPlus, LuRefreshCw, LuSearch, LuSparkles, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill } from "@/api/types";
@@ -40,7 +39,7 @@ export function SkillsPage() {
   const [loading, setLoading] = useState(false);
   const [q, setQ] = useState("");
   const [catalog, setCatalog] = useState<CatalogSkill[]>([]);
-  const [showExcluded, setShowExcluded] = useState(true);
+  const [showAddExcluded, setShowAddExcluded] = useState(false);
   const [savingSearchFlag, setSavingSearchFlag] = useState(false);
   const [minType, setMinType] = useState<"N" | "P">("N");
   const [minValue, setMinValue] = useState(1);
@@ -215,6 +214,24 @@ export function SkillsPage() {
     }
   };
 
+  const removeExcluded = async (skill: AccountSkill) => {
+    if (accountId == null) return;
+    try {
+      if (skill.source === "profile") {
+        await api(`/accounts/${accountId}/skills/${skill.skillId}`, {
+          method: "PATCH",
+          json: { state: "included", enabled: false },
+        });
+      } else {
+        await api(`/accounts/${accountId}/skills/${skill.skillId}`, { method: "DELETE" });
+      }
+      await load();
+      toaster.create({ title: `Removed ${skill.name} from excluded skills`, type: "success" });
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Could not remove skill", type: "error" });
+    }
+  };
+
   const toggleSearchVisibility = async (checked: boolean) => {
     if (accountId == null) return;
     setSavingSearchFlag(true);
@@ -240,17 +257,11 @@ export function SkillsPage() {
     <Stack gap={4}>
       <PageHeader
         title="Skills"
-        description="Manage included skills, matching priority, and excluded skills."
         actions={
-          <HStack gap={2} flexWrap="wrap">
-            <Button asChild size="sm" variant="outline">
-              <Link to="/settings/skill-sets">Skill Sets</Link>
-            </Button>
-            <Button size="sm" colorPalette="brand" loading={syncing} onClick={() => void sync()}>
-              <LuRefreshCw size={14} />
-              Sync Skills
-            </Button>
-          </HStack>
+          <Button size="sm" colorPalette="brand" loading={syncing} onClick={() => void sync()}>
+            <LuRefreshCw size={14} />
+            Sync Skills
+          </Button>
         }
       />
 
@@ -279,40 +290,49 @@ export function SkillsPage() {
             {included.filter((s) => s.enabled).length} / {included.length || 0}. Use priority arrows to control tie-break order.
           </SettingsNotice>
 
-          <SimpleGrid columns={{ base: 1, sm: 2 }} gap={4} maxW="540px">
-            <Field label="Minimum matching mode">
+          <Field
+            label="Minimum matching skills"
+            helperText={
+              minType === "N"
+                ? "Project must include at least this many of your enabled skills."
+                : "At least this percentage of the project's skills must match your enabled skills."
+            }
+          >
+            <HStack gap={2.5} flexWrap="wrap" align="center">
               <SegmentGroup.Root
                 size="sm"
+                colorPalette="brand"
                 value={minType}
                 onValueChange={(d) => {
-                  if (d.value === "N" || d.value === "P") setMinType(d.value);
+                  if (d.value === "N" || d.value === "P") {
+                    setMinType(d.value);
+                    setMinValue(d.value === "N" ? Math.max(1, minValue) : Math.min(100, minValue));
+                  }
                 }}
                 w="fit-content"
               >
                 <SegmentGroup.Indicator />
-                <SegmentGroup.Item value="N">
+                <SegmentGroup.Item value="N" cursor="pointer">
                   <SegmentGroup.ItemText>Quantity</SegmentGroup.ItemText>
                   <SegmentGroup.ItemHiddenInput aria-label="Minimum skills type Quantity" />
                 </SegmentGroup.Item>
-                <SegmentGroup.Item value="P">
+                <SegmentGroup.Item value="P" cursor="pointer">
                   <SegmentGroup.ItemText>Percentage</SegmentGroup.ItemText>
                   <SegmentGroup.ItemHiddenInput aria-label="Minimum skills type Percentage" />
                 </SegmentGroup.Item>
               </SegmentGroup.Root>
-            </Field>
-
-            <Field label={minType === "N" ? "Minimum count" : "Minimum percent"}>
               <UnitNumberInput
                 id="min-skills-value"
                 aria-label="Minimum skills value"
+                w="145px"
                 min={minType === "N" ? 1 : 0}
                 max={minType === "P" ? 100 : 50}
                 value={minValue}
                 unit={minType === "P" ? "%" : "skills"}
                 onValueChange={(v) => setMinValue(v ?? (minType === "N" ? 1 : 0))}
               />
-            </Field>
-          </SimpleGrid>
+            </HStack>
+          </Field>
 
           {loading && prioritized.length === 0 ? (
             <CardSkeleton count={2} />
@@ -329,7 +349,7 @@ export function SkillsPage() {
               </EmptyState.Content>
             </EmptyState.Root>
           ) : (
-            <SimpleGrid columns={{ base: 1, lg: 2 }} gap={2}>
+            <SimpleGrid columns={{ base: 1, xl: 2 }} gap={2.5}>
               {prioritized.map((s, i) => (
                 <HStack
                   key={s.skillId}
@@ -393,33 +413,49 @@ export function SkillsPage() {
         </Stack>
       </SettingsCard>
 
-      <SettingsCard title="Excluded Skills">
+      <SettingsCard
+        title="Excluded Skills"
+        footerLeft={
+          <Button
+            size="xs"
+            variant={showAddExcluded ? "outline" : "solid"}
+            colorPalette="brand"
+            onClick={() => {
+              setShowAddExcluded((prev) => !prev);
+              if (showAddExcluded) {
+                setQ("");
+                setCatalog([]);
+              }
+            }}
+          >
+            {showAddExcluded ? (
+              "Cancel"
+            ) : (
+              <>
+                <LuPlus size={13} />
+                Add Excluded Skill
+              </>
+            )}
+          </Button>
+        }
+      >
         <Stack gap={4}>
           <SettingsNotice>Excluded skills are always ignored by autobidding.</SettingsNotice>
 
-          <Stack gap={2.5}>
-            <Switch
-              checked={account?.showExcludedSkillsInSearch ?? false}
-              disabled={savingSearchFlag}
-              onCheckedChange={(checked) => void toggleSearchVisibility(checked)}
-              aria-label="Show excluded-skill projects in Search Projects"
-            >
-              <Text fontSize="sm">
-                Show projects with excluded skills in Search Projects (highlighted in red)
-              </Text>
-            </Switch>
-            <Switch
-              checked={showExcluded}
-              onCheckedChange={setShowExcluded}
-              aria-label="Show excluded skills"
-            >
-              <Text fontSize="sm">Show excluded skills list below</Text>
-            </Switch>
-          </Stack>
+          <Switch
+            checked={account?.showExcludedSkillsInSearch ?? false}
+            disabled={savingSearchFlag}
+            onCheckedChange={(checked) => void toggleSearchVisibility(checked)}
+            aria-label="Show excluded-skill projects in Search Projects"
+          >
+            <Text fontSize="sm">
+              Show projects with excluded skills in Search Projects (highlighted in red)
+            </Text>
+          </Switch>
 
-          {showExcluded ? (
-            <Stack gap={3}>
-              <HStack gap={2}>
+          {showAddExcluded ? (
+            <Stack gap={3} p={4} rounded="md" borderWidth="1px" borderColor="border" bg="bg.subtle">
+              <HStack gap={2} flexWrap="wrap">
                 <InputGroup flex="1" maxW="340px" startElement={<LuSearch size={14} />}>
                   <Input
                     size="sm"
@@ -430,7 +466,7 @@ export function SkillsPage() {
                     bg="bg.panel"
                   />
                 </InputGroup>
-                <Button size="sm" variant="outline" loading={searchingCatalog} onClick={() => void searchCatalog()}>
+                <Button size="sm" colorPalette="brand" loading={searchingCatalog} onClick={() => void searchCatalog()}>
                   Search
                 </Button>
               </HStack>
@@ -446,7 +482,7 @@ export function SkillsPage() {
                       rounded="md"
                       borderWidth="1px"
                       borderColor="border.muted"
-                      bg="bg.subtle"
+                      bg="bg.panel"
                     >
                       <Text fontSize="sm" truncate>
                         {c.name}
@@ -464,36 +500,43 @@ export function SkillsPage() {
                   ))}
                 </SimpleGrid>
               ) : null}
-
-              {excluded.length === 0 ? (
-                <Text color="fg.muted" fontSize="sm">
-                  No excluded skills.
-                </Text>
-              ) : (
-                <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap={2}>
-                  {excluded.map((s) => (
-                    <HStack
-                      key={s.skillId}
-                      justify="space-between"
-                      px={3}
-                      py={2}
-                      rounded="md"
-                      borderWidth="1px"
-                      borderColor="red.200"
-                      bg="red.50"
-                    >
-                      <Tag.Root size="sm" variant="subtle" colorPalette="red">
-                        <Tag.Label>{s.name}</Tag.Label>
-                      </Tag.Root>
-                      <Button size="xs" variant="ghost" onClick={() => void setState(s.skillId, "included")}>
-                        Include
-                      </Button>
-                    </HStack>
-                  ))}
-                </SimpleGrid>
-              )}
             </Stack>
           ) : null}
+
+          {excluded.length === 0 ? (
+            <Text color="fg.muted" fontSize="sm">
+              No excluded skills.
+            </Text>
+          ) : (
+            <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap={2}>
+              {excluded.map((s) => (
+                <HStack
+                  key={s.skillId}
+                  justify="space-between"
+                  px={3}
+                  py={2}
+                  rounded="md"
+                  borderWidth="1px"
+                  borderColor="red.200"
+                  bg="red.50"
+                >
+                  <Tag.Root size="sm" variant="subtle" colorPalette="red">
+                    <Tag.Label>{s.name}</Tag.Label>
+                  </Tag.Root>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    colorPalette="red"
+                    aria-label={`Remove ${s.name}`}
+                    onClick={() => void removeExcluded(s)}
+                  >
+                    <LuTrash2 size={13} />
+                    Remove
+                  </Button>
+                </HStack>
+              ))}
+            </SimpleGrid>
+          )}
         </Stack>
       </SettingsCard>
 

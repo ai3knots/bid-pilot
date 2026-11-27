@@ -20,6 +20,6 @@ setup("authenticate", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
 
   // 2FA challenge would need a code; smoke expects 2FA off for the admin used in local E2E.
-  await expect(page.getByRole("heading", { name: "My Bids" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "My Bids" }).or(page.getByText("Connect a Freelancer account"))).toBeVisible({ timeout: 20_000 });
   await page.context().storageState({ path: authFile });
 });

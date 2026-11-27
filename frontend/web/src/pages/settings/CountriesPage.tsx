@@ -1,4 +1,4 @@
-import { Stack, Tabs, Text } from "@chakra-ui/react";
+import { Alert, Button, HStack, Stack, Tabs, Text } from "@chakra-ui/react";
 import { useEffect, useMemo, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsNotice } from "@/components/settings/SettingsNotice";
@@ -16,8 +16,8 @@ const TABS: { id: Tier; label: string }[] = [
 ];
 
 export function CountriesPage() {
-  const { catalogs } = useCatalogs();
-  const { accountId, form, patch, loading } = useFilters("bid");
+  const { catalogs, error: catalogError } = useCatalogs();
+  const { accountId, form, patch, loading, error, load } = useFilters("bid");
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<Tier>("most");
   const [saving, setSaving] = useState(false);
@@ -37,6 +37,22 @@ export function CountriesPage() {
   }, [catalogs, excluded]);
 
   if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  const loadErr = error ?? catalogError;
+  if (loadErr && (!form || !catalogs)) {
+    return (
+      <Alert.Root status="error" variant="subtle" rounded="md">
+        <Alert.Indicator />
+        <Alert.Content>
+          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+            <Alert.Description fontSize="sm">{loadErr}</Alert.Description>
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              Retry
+            </Button>
+          </HStack>
+        </Alert.Content>
+      </Alert.Root>
+    );
+  }
   if (!form || !catalogs) return <CardSkeleton count={1} />;
 
   const setOn = (id: string, on: boolean) => {
@@ -72,9 +88,9 @@ export function CountriesPage() {
             }
           }}
         >
-          <Tabs.List aria-label="Country activity" mb={3}>
+          <Tabs.List aria-label="Country activity" mb={3} flexWrap="wrap">
             {TABS.map((t) => (
-              <Tabs.Trigger key={t.id} value={t.id}>
+              <Tabs.Trigger key={t.id} value={t.id} cursor="pointer">
                 {t.label} ({byTier[t.id].length})
               </Tabs.Trigger>
             ))}

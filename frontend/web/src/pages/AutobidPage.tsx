@@ -1,6 +1,5 @@
 import {
   Alert,
-  Button,
   Card,
   HStack,
   SimpleGrid,
@@ -8,8 +7,6 @@ import {
   Text,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useState } from "react";
-import { LuCalendarClock } from "react-icons/lu";
-import { Link } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AutobidSettings } from "@/api/types";
@@ -80,18 +77,7 @@ export function AutobidPage() {
 
   return (
     <Stack gap={4}>
-      <PageHeader
-        title="Autobidding"
-        description="Safe defaults for delay, interval, and session limits. Schedules live on a separate page."
-        actions={
-          <Button asChild size="sm" variant="outline">
-            <Link to="/settings/schedules">
-              <LuCalendarClock size={14} />
-              Manage schedules
-            </Link>
-          </Button>
-        }
-      />
+      <PageHeader title="Autobidding" />
 
       <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
         <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
@@ -164,17 +150,6 @@ export function AutobidPage() {
             <SaveBar loading={busy} onSave={() => void persist(settings)} saveLabel="Save settings" />
           </Stack>
         </Card.Body>
-
-        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <HStack gap={2}>
-            <Text fontSize="sm" color="fg.muted">
-              Weekly start times →
-            </Text>
-            <Button asChild size="xs" variant="outline">
-              <Link to="/settings/schedules">Autobidding Schedules</Link>
-            </Button>
-          </HStack>
-        </Card.Footer>
       </Card.Root>
 
       <ConfirmDialog

@@ -16,7 +16,7 @@ export function Switch({
   checked,
   onCheckedChange,
   disabled,
-  size = "sm",
+  size = "md",
   colorPalette = "brand",
   children,
   "aria-label": ariaLabel,
@@ -24,18 +24,19 @@ export function Switch({
 }: SwitchProps) {
   return (
     <ChakraSwitch.Root
-      id={id}
+      ids={id ? { hiddenInput: id } : undefined}
       size={size}
       colorPalette={colorPalette}
       checked={checked}
       disabled={disabled}
+      cursor={disabled ? "not-allowed" : "pointer"}
       onCheckedChange={(details) => onCheckedChange(details.checked)}
     >
       <ChakraSwitch.HiddenInput aria-label={ariaLabel} />
       <ChakraSwitch.Control>
         <ChakraSwitch.Thumb />
       </ChakraSwitch.Control>
-      {children ? <ChakraSwitch.Label>{children}</ChakraSwitch.Label> : null}
+      {children ? <ChakraSwitch.Label cursor={disabled ? "not-allowed" : "pointer"}>{children}</ChakraSwitch.Label> : null}
     </ChakraSwitch.Root>
   );
 }

@@ -88,10 +88,7 @@ export function PeriodPage() {
 
   return (
     <Stack gap={4}>
-      <PageHeader
-        title="Project Period"
-        description="Map bid amount ranges to delivery period (days)."
-      />
+      <PageHeader title="Project Period" />
 
       <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
         <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
@@ -146,9 +143,9 @@ export function PeriodPage() {
               <Table.Root size="sm">
                 <Table.Header bg="bg.subtle">
                   <Table.Row>
-                    <Table.ColumnHeader>Lower price (USD)</Table.ColumnHeader>
-                    <Table.ColumnHeader>Higher price (USD)</Table.ColumnHeader>
-                    <Table.ColumnHeader>Delivery period</Table.ColumnHeader>
+                    <Table.ColumnHeader minW="145px">Lower price (USD)</Table.ColumnHeader>
+                    <Table.ColumnHeader minW="145px">Higher price (USD)</Table.ColumnHeader>
+                    <Table.ColumnHeader minW="150px">Delivery period</Table.ColumnHeader>
                     <Table.ColumnHeader w="56px" />
                   </Table.Row>
                 </Table.Header>

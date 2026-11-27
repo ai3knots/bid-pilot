@@ -1,5 +1,5 @@
 import { Box, Button, HStack, Input, InputGroup, Stack, Text, Wrap } from "@chakra-ui/react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { LuSearch } from "react-icons/lu";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -28,6 +28,7 @@ export function SkillMultiSelect({
   onChange: (ids: number[]) => void;
   maxHeight?: number;
 }) {
+  const uid = useId();
   const [q, setQ] = useState("");
   const selected = useMemo(() => new Set(value), [value]);
 
@@ -53,10 +54,10 @@ export function SkillMultiSelect({
   return (
     <Stack gap={2.5}>
       <HStack flexWrap="wrap" gap={2}>
-        <Button size="xs" variant="outline" onClick={() => onChange(skills.map((s) => s.skillId))} disabled={!skills.length}>
+        <Button type="button" size="xs" variant="outline" onClick={() => onChange(skills.map((s) => s.skillId))} disabled={!skills.length}>
           Check all
         </Button>
-        <Button size="xs" variant="outline" onClick={() => onChange([])} disabled={!value.length}>
+        <Button type="button" size="xs" variant="outline" onClick={() => onChange([])} disabled={!value.length}>
           Uncheck all
         </Button>
         <Text fontSize="xs" color="fg.muted" className="tabular-nums">
@@ -66,7 +67,7 @@ export function SkillMultiSelect({
       {skillSets.length > 0 ? (
         <Wrap gap={1.5}>
           {skillSets.map((set) => (
-            <Button key={set.id} size="xs" variant="subtle" colorPalette="brand" onClick={() => applySet(set)}>
+            <Button type="button" key={set.id} size="xs" variant="subtle" colorPalette="brand" onClick={() => applySet(set)}>
               {set.name} ({set.skills.length})
             </Button>
           ))}
@@ -74,6 +75,7 @@ export function SkillMultiSelect({
       ) : null}
       <InputGroup startElement={<LuSearch size={14} />}>
         <Input
+          id={`${uid}-search`}
           size="sm"
           placeholder="Filter skills…"
           aria-label="Filter skills"
@@ -109,7 +111,14 @@ export function SkillMultiSelect({
                   bg={checked ? "brand.subtle" : "transparent"}
                   _hover={{ bg: checked ? "brand.subtle" : "bg.subtle" }}
                 >
-                  <Checkbox size="sm" checked={checked} onCheckedChange={() => toggle(s.skillId)}>
+                  <Checkbox
+                    size="sm"
+                    w="full"
+                    cursor="pointer"
+                    ids={{ hiddenInput: `${uid}-skill-${s.skillId}` }}
+                    checked={checked}
+                    onCheckedChange={() => toggle(s.skillId)}
+                  >
                     <Text fontSize="sm" color="fg">
                       {s.name}
                     </Text>

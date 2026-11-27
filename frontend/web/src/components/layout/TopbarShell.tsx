@@ -9,6 +9,7 @@ import {
   Flex,
   HStack,
   IconButton,
+  Image,
   Link as ChakraLink,
   Menu,
   Portal,
@@ -195,20 +196,16 @@ function TopbarInner() {
               <LuMenu size={18} />
             </IconButton>
 
-            <ChakraLink asChild textDecoration="none" _hover={{ textDecoration: "none" }}>
-              <Link to="/">
-                <HStack gap={2}>
-                  <Box
-                    w={2.5}
-                    h={2.5}
-                    rounded="full"
-                    bg="brand.solid"
-                    flexShrink={0}
-                  />
-                  <Text fontSize="lg" fontWeight="bold" letterSpacing="-0.02em" color="fg">
-                    BidPilot
-                  </Text>
-                </HStack>
+            <ChakraLink asChild textDecoration="none" _hover={{ textDecoration: "none" }} flexShrink={0}>
+              <Link to="/" aria-label="BidPilot home">
+                <Image
+                  src="/logo.webp"
+                  alt="BidPilot"
+                  h={{ base: "38px", md: "44px" }}
+                  w="auto"
+                  objectFit="contain"
+                  display="block"
+                />
               </Link>
             </ChakraLink>
 

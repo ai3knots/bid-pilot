@@ -10,8 +10,7 @@ import {
   Textarea,
 } from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { LuFileText, LuPencil, LuTrash2 } from "react-icons/lu";
-import { Link } from "react-router-dom";
+import { LuFileText, LuPencil, LuPlus, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill, BidTemplate, SkillSet, TemplateCategory } from "@/api/types";
@@ -34,6 +33,7 @@ export function TemplatesPage() {
   const [content, setContent] = useState("");
   const [skillIds, setSkillIds] = useState<number[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [filterCategoryId, setFilterCategoryId] = useState<number | "">("");
   const [previewSkillId, setPreviewSkillId] = useState<number | "">("");
   const [preview, setPreview] = useState("");
@@ -77,6 +77,15 @@ export function TemplatesPage() {
     setContent("");
     setSkillIds([]);
     if (categories[0]) setCategoryId(categories[0].id);
+    setFormOpen(false);
+  };
+
+  const openNew = () => {
+    setEditingId(null);
+    setContent("");
+    setSkillIds([]);
+    if (categories[0]) setCategoryId(categories[0].id);
+    setFormOpen(true);
   };
 
   const startEdit = (t: BidTemplate) => {
@@ -84,6 +93,7 @@ export function TemplatesPage() {
     setContent(t.content);
     setSkillIds(t.skillIds);
     setCategoryId(t.categoryId);
+    setFormOpen(true);
   };
 
   const insertWildcard = (token: string) => {
@@ -177,74 +187,79 @@ export function TemplatesPage() {
     <Stack gap={4}>
       <PageHeader
         title="Templates"
-        description="Basic proposal fragments assembled by category and skill."
         actions={
           <HStack flexWrap="wrap" gap={2}>
-            <Button asChild size="sm" variant="outline">
-              <Link to="/settings/template-categories">Categories</Link>
-            </Button>
             <Button size="sm" variant="outline" loading={busy} onClick={() => void ensureDefaults()}>
               Ensure defaults
             </Button>
+            {!formOpen ? (
+              <Button size="sm" colorPalette="brand" onClick={openNew}>
+                <LuPlus size={14} />
+                Add Template
+              </Button>
+            ) : null}
           </HStack>
         }
       />
 
-      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-        <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <Card.Title fontSize="sm" fontWeight="semibold">
-            {editingId != null ? "Edit template" : "New template"}
-          </Card.Title>
-        </Card.Header>
-        <Card.Body p={5}>
-          <Stack gap={4}>
-            <Field label="Category" maxW="280px">
-              <AppNativeSelect
-                aria-label="Template category"
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : "")}
-              >
-                <option value="">Select…</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </AppNativeSelect>
-            </Field>
+      {formOpen || editingId != null ? (
+        <Card.Root variant="outline" bg="bg.panel" borderColor="brand.300" shadow="xs">
+          <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <Card.Title fontSize="sm" fontWeight="semibold">
+              {editingId != null ? "Edit template" : "New template"}
+            </Card.Title>
+          </Card.Header>
+          <Card.Body p={5}>
+            <Stack gap={4}>
+              <Field label="Category" maxW="280px">
+                <AppNativeSelect
+                  aria-label="Template category"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : "")}
+                >
+                  <option value="">Select…</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </AppNativeSelect>
+              </Field>
 
-            <WildcardChips onInsert={insertWildcard} />
+              <WildcardChips onInsert={insertWildcard} />
 
-            <Field label="Template content">
-              <Textarea
-                ref={textareaRef}
-                rows={5}
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="Hi {{owner_first_name}}, …"
-                aria-label="Template content"
-                bg="bg.panel"
-              />
-            </Field>
+              <Field label="Template content">
+                <Textarea
+                  ref={textareaRef}
+                  rows={5}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  placeholder="Hi {{owner_first_name}}, …"
+                  aria-label="Template content"
+                  bg="bg.panel"
+                />
+              </Field>
 
-            <Field label="Skills">
-              <SkillMultiSelect skills={included} skillSets={skillSets} value={skillIds} onChange={setSkillIds} />
-            </Field>
-          </Stack>
-        </Card.Body>
-        <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
-          <HStack gap={2}>
-            <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
-              {editingId != null ? "Update template" : "Create template"}
-            </Button>
-            {editingId != null ? (
+              <Stack gap={1.5}>
+                <Text fontSize="sm" fontWeight="medium" color="fg">
+                  Skills
+                </Text>
+                <SkillMultiSelect skills={included} skillSets={skillSets} value={skillIds} onChange={setSkillIds} />
+              </Stack>
+            </Stack>
+          </Card.Body>
+          <Card.Footer px={5} py={3} borderTopWidth="1px" borderColor="border.muted" bg="bg.subtle">
+            <HStack gap={2}>
+              <Button size="sm" colorPalette="brand" loading={busy} onClick={() => void save()}>
+                {editingId != null ? "Update template" : "Create template"}
+              </Button>
               <Button size="sm" variant="outline" onClick={resetForm} disabled={busy}>
                 Cancel
               </Button>
-            ) : null}
-          </HStack>
-        </Card.Footer>
-      </Card.Root>
+            </HStack>
+          </Card.Footer>
+        </Card.Root>
+      ) : null}
 
       <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
         <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">

@@ -8,11 +8,11 @@ import {
   InputGroup,
   SimpleGrid,
   Stack,
+  Switch as ChakraSwitch,
   Text,
 } from "@chakra-ui/react";
 import { useMemo, useState } from "react";
 import { LuSearch } from "react-icons/lu";
-import { Switch } from "./switch";
 
 export interface ToggleItem {
   id: string;
@@ -84,49 +84,53 @@ export function ToggleGrid({
             </Badge>
             {bulk ? (
               <ButtonGroup size="xs" variant="outline">
-                <Button onClick={() => setAll(true)}>Activate all</Button>
-                <Button onClick={() => setAll(false)}>Deactivate all</Button>
+                <Button type="button" onClick={() => setAll(true)}>
+                  Activate all
+                </Button>
+                <Button type="button" onClick={() => setAll(false)}>
+                  Deactivate all
+                </Button>
               </ButtonGroup>
             ) : null}
           </HStack>
         </HStack>
       ) : null}
 
-      <SimpleGrid columns={{ base: 1, sm: 2, lg: 3 }} gap={2.5}>
+      <SimpleGrid columns={{ base: 1, sm: 2, xl: 3 }} gap={2.5}>
         {visible.map((it) => (
-          <HStack
+          <ChakraSwitch.Root
             key={it.id}
-            justify="space-between"
+            size="md"
+            colorPalette="brand"
+            checked={it.on}
+            onCheckedChange={(d) => onChange(it.id, d.checked)}
+            w="full"
+            justifyContent="space-between"
             gap={3}
-            px={3}
+            px={3.5}
             py={2.5}
             rounded="md"
             borderWidth="1px"
             borderColor={it.on ? "brand.300" : "border.muted"}
             bg={it.on ? "brand.subtle" : "bg.panel"}
+            cursor="pointer"
             transition="background 0.15s ease, border-color 0.15s ease"
           >
-            <Stack gap={0} minW="0">
-              <Text
-                fontSize="sm"
-                fontWeight="medium"
-                color="fg"
-                truncate
-              >
-                {it.label}
-              </Text>
+            <ChakraSwitch.HiddenInput aria-label={it.label} />
+            <Stack gap={0} minW="0" flex="1">
+              <ChakraSwitch.Label fontSize="sm" fontWeight="medium" color="fg" cursor="pointer">
+                <Text truncate>{it.label}</Text>
+              </ChakraSwitch.Label>
               {it.sub ? (
                 <Text fontSize="xs" color="fg.muted" truncate>
                   {it.sub}
                 </Text>
               ) : null}
             </Stack>
-            <Switch
-              checked={it.on}
-              onCheckedChange={(next) => onChange(it.id, next)}
-              aria-label={it.label}
-            />
-          </HStack>
+            <ChakraSwitch.Control flexShrink={0}>
+              <ChakraSwitch.Thumb />
+            </ChakraSwitch.Control>
+          </ChakraSwitch.Root>
         ))}
       </SimpleGrid>
     </Stack>

@@ -1,15 +1,12 @@
-import { Flex, Heading, HStack, Stack, Text } from "@chakra-ui/react";
+import { Flex, Heading, HStack } from "@chakra-ui/react";
 import type { ReactNode } from "react";
 
 export interface PageHeaderProps {
   title: string;
-  subtitle?: string;
-  description?: string;
   actions?: ReactNode;
 }
 
-export function PageHeader({ title, subtitle, description, actions }: PageHeaderProps) {
-  const sub = subtitle ?? description;
+export function PageHeader({ title, actions }: PageHeaderProps) {
   return (
     <Flex
       direction={{ base: "column", md: "row" }}
@@ -18,16 +15,9 @@ export function PageHeader({ title, subtitle, description, actions }: PageHeader
       gap={4}
       pb={1}
     >
-      <Stack gap={1} minW="0">
-        <Heading as="h1" size="xl" fontWeight="semibold" letterSpacing="-0.02em" color="fg">
-          {title}
-        </Heading>
-        {sub ? (
-          <Text fontSize="sm" color="fg.muted">
-            {sub}
-          </Text>
-        ) : null}
-      </Stack>
+      <Heading as="h1" size="xl" fontWeight="semibold" letterSpacing="-0.02em" color="fg" minW="0">
+        {title}
+      </Heading>
       {actions ? (
         <HStack gap={2} flexWrap="wrap" flexShrink={0}>
           {actions}

@@ -1,4 +1,4 @@
-import { List, SimpleGrid, Stack, Text } from "@chakra-ui/react";
+import { Alert, Button, HStack, List, SimpleGrid, Stack, Text } from "@chakra-ui/react";
 import { useEffect, useState } from "react";
 import { SettingsCard } from "@/components/settings/SettingsCard";
 import { SettingsNotice } from "@/components/settings/SettingsNotice";
@@ -8,7 +8,7 @@ import { UnitNumberInput } from "@/components/ui/number-input";
 import { useFilters } from "@/hooks/useFilters";
 
 export function BudgetPage() {
-  const { accountId, form, patch, loading } = useFilters("bid");
+  const { accountId, form, patch, loading, error, load } = useFilters("bid");
   const [minFixed, setMinFixed] = useState(30);
   const [minHourly, setMinHourly] = useState(10);
   const [saving, setSaving] = useState(false);
@@ -20,6 +20,21 @@ export function BudgetPage() {
   }, [form]);
 
   if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  if (error && !form) {
+    return (
+      <Alert.Root status="error" variant="subtle" rounded="md">
+        <Alert.Indicator />
+        <Alert.Content>
+          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+            <Alert.Description fontSize="sm">{error}</Alert.Description>
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              Retry
+            </Button>
+          </HStack>
+        </Alert.Content>
+      </Alert.Root>
+    );
+  }
   if (!form) return <CardSkeleton count={1} />;
 
   return (

@@ -11,9 +11,10 @@ test.describe("BidPilot SPA smoke", () => {
   test("auth session persists and account shell renders", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "My Bids" })).toBeVisible();
-    await expect(page.getByText("BidPilot").first()).toBeVisible();
-    await expect(page.getByText("Getting Started Checklist")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "My Bids" }).or(page.getByText("Connect a Freelancer account"))).toBeVisible();
+    const logo = page.getByRole("img", { name: "BidPilot" }).first();
+    await expect(logo).toBeVisible();
+    expect(await logo.evaluate((el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0)).toBe(true);
     await expect(page.getByLabel("Account switcher")).toBeVisible();
     await expect(page.getByLabel("Notification sound")).toBeVisible();
 

@@ -151,7 +151,6 @@ export function DashboardPage() {
     <Stack gap={5}>
       <PageHeader
         title="My Bids"
-        description="Bids placed for the selected date range."
         actions={
           <HStack flexWrap="wrap" gap={2} align="flex-end">
             <Field label="From" w="auto">
@@ -179,9 +178,6 @@ export function DashboardPage() {
             <Button size="sm" colorPalette="brand" loading={loading} onClick={() => void load()}>
               <LuRefreshCw size={14} />
               Refresh
-            </Button>
-            <Button asChild size="sm" variant="outline">
-              <Link to="/bids">Bid History</Link>
             </Button>
           </HStack>
         }

@@ -1,6 +1,8 @@
 import {
+  Alert,
   Button,
   EmptyState,
+  HStack,
   IconButton,
   Input,
   Stack,
@@ -21,7 +23,7 @@ interface Row {
 }
 
 export function KeywordsPage() {
-  const { accountId, form, patch, loading } = useFilters("bid");
+  const { accountId, form, patch, loading, error, load } = useFilters("bid");
   const [rows, setRows] = useState<Row[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -36,6 +38,21 @@ export function KeywordsPage() {
   }, [form]);
 
   if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
+  if (error && !form) {
+    return (
+      <Alert.Root status="error" variant="subtle" rounded="md">
+        <Alert.Indicator />
+        <Alert.Content>
+          <HStack justify="space-between" w="full" flexWrap="wrap" gap={2}>
+            <Alert.Description fontSize="sm">{error}</Alert.Description>
+            <Button size="xs" variant="outline" onClick={() => void load()}>
+              Retry
+            </Button>
+          </HStack>
+        </Alert.Content>
+      </Alert.Root>
+    );
+  }
   if (!form) return <CardSkeleton count={1} />;
 
   const update = (i: number, patchRow: Partial<Row>) => {
@@ -90,8 +107,8 @@ export function KeywordsPage() {
               <Table.Header bg="bg.subtle">
                 <Table.Row>
                   <Table.ColumnHeader w="56px">No.</Table.ColumnHeader>
-                  <Table.ColumnHeader>Keyword</Table.ColumnHeader>
-                  <Table.ColumnHeader w="220px">Scope</Table.ColumnHeader>
+                  <Table.ColumnHeader minW="200px">Keyword</Table.ColumnHeader>
+                  <Table.ColumnHeader minW="210px" w="220px">Scope</Table.ColumnHeader>
                   <Table.ColumnHeader w="56px" />
                 </Table.Row>
               </Table.Header>
@@ -128,7 +145,7 @@ export function KeywordsPage() {
                         size="xs"
                         variant="ghost"
                         colorPalette="red"
-                        aria-label={`Remove keyword ${i + 1}`}
+                        aria-label={`Delete row ${i + 1}`}
                         onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}
                       >
                         <LuTrash2 size={14} />
