@@ -369,18 +369,166 @@ test.describe("BidPilot SPA smoke", () => {
     guards.assertClean();
   });
 
-  test("pricing settings save round-trip", async ({ page }) => {
+  test("bid price: order strip, default formula save with live example, cards present", async ({ page }) => {
     const guards = attachErrorGuards(page);
     await gotoNav(page, "Pricing");
-    await expect(page.getByRole("heading", { name: /Bid Price/i })).toBeVisible();
-    const saveWait = page.waitForResponse(
-      (r) => r.url().includes("/pricing") && r.request().method() === "PUT" && r.ok(),
-    );
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Bid Price", exact: true })).toBeVisible();
+    await expect(page.getByTestId("price-order")).toContainText("Skill price");
+    await expect(page.getByTestId("price-order")).toContainText("Category price");
+    await expect(page.getByTestId("price-order")).toContainText("Fixed price");
+    await expect(page.getByTestId("price-order")).toContainText("Default formula");
+
+    const lower = page.getByLabel("Lower percentage").first();
+    const higher = page.getByLabel("Higher percentage").first();
+    await expect(lower).toBeVisible();
+    const before = { lower: await lower.inputValue(), higher: await higher.inputValue() };
+    await lower.fill("80");
+    await higher.fill("120");
+    await expect(page.getByTestId("formula-example")).toContainText("$240 – $360"); // midpoint 300 of a $100–$500 project
+    const saveWait = page.waitForResponse((r) => /\/pricing$/.test(r.url()) && r.request().method() === "PUT" && r.ok());
+    await page.getByTestId("formula-card").getByRole("button", { name: "Save", exact: true }).click();
     await saveWait;
-    await expect(page.getByText(/Budget tiers \(USD\)/i)).toBeVisible();
-    await expect(page.getByText(/Quick-fill from Freelancer budget tiers/i)).toBeVisible();
-    await expect(page.getByText(/Currency-specific price rules/i)).toBeVisible();
+
+    await lower.fill(before.lower); // leave the account as it was found
+    await higher.fill(before.higher);
+    const restore = page.waitForResponse((r) => /\/pricing$/.test(r.url()) && r.request().method() === "PUT" && r.ok());
+    await page.getByTestId("formula-card").getByRole("button", { name: "Save", exact: true }).click();
+    await restore;
+
+    await expect(page.getByTestId("scoped-price-rules")).toBeVisible();
+    await expect(page.getByTestId("fixed-prices")).toBeVisible();
+    guards.assertClean();
+  });
+
+  test("skill and category prices: a target gets the same price grid, saved as you leave each field", async ({ page }) => {
+    const guards = attachErrorGuards(page);
+    await gotoNav(page, "Pricing");
+    const card = page.getByTestId("scoped-price-rules");
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId("scoped-rule-form")).toBeHidden();
+    const savedPut = () => page.waitForResponse((r) => r.url().includes("/pricing/scoped-rules") && r.request().method() === "PUT" && r.ok());
+
+    await card.getByRole("button", { name: "Add skill or category" }).click();
+    const form = page.getByTestId("scoped-rule-form");
+    await expect(form).toBeVisible();
+    await form.getByRole("combobox", { name: "Skill" }).click();
+    const option = page.getByRole("listbox").getByRole("option").filter({ hasNot: page.locator("[data-disabled]") }).first();
+    const name = (await option.innerText()).split("\n")[0]!.trim();
+    await option.click();
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(form).toBeHidden();
+
+    const target = card.getByTestId("scoped-target").filter({ hasText: name }).first();
+    await expect(target).toBeVisible();
+    await expect(target.getByTestId("tier-grid")).toBeVisible();
+
+    // A price typed into the grid saves when the field is left; a preset fills a tier; removing the skill removes its prices.
+    const cell = target.getByRole("spinbutton").first();
+    await cell.fill("9999");
+    const typed = savedPut();
+    await cell.press("Enter");
+    await typed;
+    await expect(page.getByTestId("scoped-prices-status")).toContainText("All changes saved");
+    await expect(target).toContainText(/\d+ prices?/);
+
+    const preset = savedPut();
+    await target.getByRole("button", { name: /set every price to the average/ }).first().click();
+    await preset;
+
+    const removed = savedPut();
+    await target.getByRole("button", { name: /^Remove .* and its prices$/ }).click();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await removed;
+    await expect(card.getByTestId("scoped-target").filter({ hasText: name })).toHaveCount(0);
+    guards.assertClean();
+  });
+
+  test("fixed prices: tier grid saves a price when you leave the field, presets and currency tabs work, own ranges add, edit and remove", async ({ page }) => {
+    const guards = attachErrorGuards(page);
+    await gotoNav(page, "Pricing");
+    const card = page.getByTestId("fixed-prices");
+    await expect(card).toBeVisible();
+    await expect(page.getByTestId("tier-grid")).toBeVisible();
+    await expect(page.getByTestId("fixed-price-form")).toBeHidden();
+    const savedPut = () => page.waitForResponse((r) => /\/pricing\/(price-rules|currency-price-rules)$/.test(r.url()) && r.request().method() === "PUT" && r.ok());
+
+    // A price typed into a tier saves as soon as the field is left (Enter leaves it); clearing it removes the price.
+    const cell = card.getByTestId("tier-card").first().getByRole("spinbutton").first();
+    const before = await cell.inputValue();
+    await cell.fill("7777");
+    const saved = savedPut();
+    await cell.press("Enter");
+    await saved;
+    await expect(page.getByTestId("fixed-prices-status")).toContainText("All changes saved");
+    await expect(cell).toHaveValue("7777");
+    await cell.fill(before);
+    const restored = savedPut();
+    await cell.press("Enter");
+    await restored;
+
+    // The currency tabs narrow every tier to one input, and the hourly tab shows the hourly tiers.
+    await card.getByRole("radio", { name: "USD", exact: true }).check({ force: true });
+    await expect(card.getByTestId("tier-card").first().getByRole("spinbutton")).toHaveCount(1);
+    await card.getByRole("radio", { name: "Hourly projects" }).check({ force: true });
+    await expect(card.getByTestId("tier-card").first()).toBeVisible();
+    await card.getByRole("radio", { name: "Fixed price projects" }).check({ force: true });
+    await card.getByRole("radio", { name: "All currencies" }).check({ force: true });
+
+    // Your own ranges: hidden form, add, edit, remove.
+    await card.getByRole("button", { name: "Add range" }).click();
+    const form = page.getByTestId("fixed-price-form");
+    await form.getByLabel("Budget from", { exact: true }).fill("123450");
+    await form.getByLabel("Budget to", { exact: true }).fill("123460");
+    await form.getByLabel("Bid price", { exact: true }).fill("123455");
+    const added = savedPut();
+    await form.getByRole("button", { name: "Save range" }).click();
+    await added;
+    await expect(form).toBeHidden();
+    const row = card.getByTestId("fixed-price-row").filter({ hasText: "$123,450 – $123,460" });
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("$123,455");
+
+    await row.getByRole("button", { name: /^Edit / }).click();
+    await row.getByLabel(/bid price$/).fill("123456");
+    const edited = savedPut();
+    await row.getByRole("button", { name: /^Save / }).click();
+    await edited;
+    await expect(row).toContainText("$123,456");
+
+    await row.getByRole("button", { name: /^Remove / }).click();
+    const removed = savedPut();
+    await page.getByRole("button", { name: "Remove price", exact: true }).click();
+    await removed;
+    await expect(row).toHaveCount(0);
+    guards.assertClean();
+  });
+
+  test("sealed bids setting: warning shown, one switch, saves and restores", async ({ page }) => {
+    const guards = attachErrorGuards(page);
+    await gotoNav(page, "Sealed Bids");
+    await expect(page.getByRole("heading", { name: "Sealed Bids", exact: true })).toBeVisible();
+    const warning = page.getByTestId("sealed-bids-warning");
+    await expect(warning).toContainText("ATTENTION!");
+    await expect(warning).toContainText("BidPilot cannot check your sealed bids status");
+    await expect(warning).toContainText("BidPilot is not responsible for any warning from Freelancer");
+    await expect(page.getByText("Do you have unlimited sealed bids?", { exact: true })).toBeVisible();
+
+    const toggle = page.locator('input[aria-label="Do you have unlimited sealed bids?"]');
+    const label = page.locator('[data-scope="switch"] [data-part="label"]');
+    const before = await toggle.isChecked();
+    await expect(label).toHaveText(before ? "Yes, I have" : "No, I don't");
+    await label.click();
+    await expect(toggle).toHaveJSProperty("checked", !before);
+    await expect(label).toHaveText(before ? "No, I don't" : "Yes, I have");
+    const saved = page.waitForResponse((r) => r.url().includes("/bids/settings") && r.request().method() === "PUT" && r.ok());
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await saved;
+
+    await label.click(); // put it back, so the account is left as it was found
+    const restored = page.waitForResponse((r) => r.url().includes("/bids/settings") && r.request().method() === "PUT" && r.ok());
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await restored;
+    await expect(toggle).toHaveJSProperty("checked", before);
     guards.assertClean();
   });
 

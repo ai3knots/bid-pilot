@@ -240,6 +240,34 @@ export interface CurrencyPriceRule {
   price: number;
 }
 
+/** Settings that apply to every bid the account makes (`/bids/settings`). */
+export interface BidSettings {
+  /** The person says they have unlimited sealed bids, so every bid is sent sealed. */
+  sealedBids: boolean;
+}
+
+/**
+ * A fixed price for one skill or one Freelancer category, for a budget range in one currency (`/pricing/scoped-rules`). Tried before
+ * the account-wide fixed prices and the formula: the skill's first, then its category's. `label` is the skill or category name.
+ */
+export interface ScopedPriceRule {
+  scope: "skill" | "category";
+  skillId: number | null;
+  categoryId: number | null;
+  label: string;
+  projectType: "fixed" | "hourly";
+  currencyCode: string;
+  budgetMin: number;
+  budgetMax: number;
+  price: number;
+}
+
+/** The Freelancer categories BidPilot has loaded (`/pricing/categories`); empty, with `syncedAt` null, until they are loaded. */
+export interface PriceCategories {
+  syncedAt: string | null;
+  categories: { id: number; name: string; skillCount: number }[];
+}
+
 export interface BudgetTier {
   key: string;
   projectType: "fixed" | "hourly";

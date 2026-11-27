@@ -25,6 +25,20 @@ export interface PriceSettings {
   higherPct: number;
 }
 
+/** Fixed prices of one kind (a skill's, a category's), in the two forms the account-wide ones take. */
+export interface FixedPriceSet {
+  /** Ranges written in USD: they match a project of any currency by converting its budget. */
+  usd: readonly FixedPriceRule[];
+  /** Ranges written in one currency: they match only a project in that currency, and the price is used as written. */
+  currency: readonly CurrencyPriceRule[];
+}
+
+/** The fixed prices set for the skill a bid is built around, and for that skill's category. Either may be absent. */
+export interface ScopedPriceSets {
+  skill?: FixedPriceSet | undefined;
+  category?: FixedPriceSet | undefined;
+}
+
 export interface ProjectBudget {
   type: "fixed" | "hourly";
   /** In the project's own currency. */
@@ -42,11 +56,14 @@ export interface BidBounds {
   maximum: number;
 }
 
+/** Where a price came from, in the order they are tried. */
+export type PriceSource = "skill_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula";
+
 export interface PriceResult {
   /** Amount to bid, in the project's currency, rounded to 2 decimals and inside the allowed bounds. */
   amount: number;
   amountUsd: number;
-  source: "currency_rule" | "fixed_rule" | "formula";
+  source: PriceSource;
   /** True when the computed price had to be moved into the allowed range. */
   clamped: boolean;
 }
@@ -62,16 +79,34 @@ const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 1
 const EPS = 1e-6;
 
 /**
- * Picks the price for a project.
- *  0. A fixed price written in the project's own currency, for a range in that currency that contains the budget, wins over
- *     everything (the narrowest such range if several). It is used as written: no conversion, so a rupee price stays the
- *     rupee price.
- *  1. A fixed price for a budget range wins over the formula. A rule matches when the project's budget (in USD) lies
- *     inside the rule's range; the narrowest matching rule wins. (The PRD does not define how a project's range is
- *     matched to a predefined range; containment is the assumption.)
- *  2. Otherwise the formula: base is the average of the budget range, and the bid is drawn between
- *     base x lowerPct and base x higherPct (equal percentages give one exact price).
- *  3. The result is converted back to the project's currency and clamped into the allowed bid range (FR-105).
+ * The fixed price a set holds for this project, in USD, or null when none applies. A price written in the project's own
+ * currency, for a range in that currency that contains the budget, comes first (the narrowest such range if several) and is
+ * used as written: no conversion, so a rupee price stays the rupee price. Otherwise a USD price whose range contains the
+ * project's budget in USD (again the narrowest). A rule applies only to the same type of project.
+ */
+function fixedPriceIn(set: FixedPriceSet, budget: ProjectBudget, minUsd: number, maxUsd: number): { amountUsd: number; own: boolean } | null {
+  const own = budget.currencyCode?.toUpperCase();
+  const ownRule = own
+    ? set.currency
+        .filter((r) => r.projectType === budget.type && r.currencyCode.toUpperCase() === own && r.budgetMin <= budget.min + EPS && budget.max <= r.budgetMax + EPS)
+        .sort((a, b) => a.budgetMax - a.budgetMin - (b.budgetMax - b.budgetMin) || a.budgetMin - b.budgetMin)[0]
+    : undefined;
+  if (ownRule) return { amountUsd: ownRule.price * budget.exchangeRate, own: true };
+  const usdRule = set.usd
+    .filter((r) => r.projectType === budget.type && r.budgetMinUsd <= minUsd + EPS && maxUsd <= r.budgetMaxUsd + EPS)
+    .sort((a, b) => a.budgetMaxUsd - a.budgetMinUsd - (b.budgetMaxUsd - b.budgetMinUsd) || a.budgetMinUsd - b.budgetMinUsd)[0];
+  return usdRule ? { amountUsd: usdRule.priceUsd, own: false } : null;
+}
+
+/**
+ * Picks the price for a project, trying these in order and using the first that applies:
+ *  1. A fixed price set for the skill the bid is built around (`scoped.skill`), for a range that contains the project's budget.
+ *  2. A fixed price set for that skill's category (`scoped.category`).
+ *  3. The account-wide fixed prices: first one written in the project's own currency, then one written in USD.
+ *     (The PRD does not define how a project's range is matched to a predefined range; containment is the assumption.)
+ *  4. The formula: base is the average of the budget range, and the bid is drawn between base x lowerPct and base x
+ *     higherPct (equal percentages give one exact price).
+ * The result is converted back to the project's currency and clamped into the allowed bid range (FR-105).
  */
 export function computeBidPrice(
   budget: ProjectBudget,
@@ -80,6 +115,7 @@ export function computeBidPrice(
   bounds: BidBounds = { minimum: budget.min, maximum: budget.max },
   rng: Rng = Math.random,
   currencyRules: readonly CurrencyPriceRule[] = [],
+  scoped: ScopedPriceSets = {},
 ): PriceResult {
   if (!(budget.exchangeRate > 0) || !Number.isFinite(budget.exchangeRate)) throw new PricingError("project has no usable exchange rate");
   if (!Number.isFinite(budget.min) || !Number.isFinite(budget.max) || budget.min > budget.max) throw new PricingError("project budget is invalid");
@@ -88,26 +124,21 @@ export function computeBidPrice(
   const minUsd = budget.min * budget.exchangeRate;
   const maxUsd = budget.max * budget.exchangeRate;
 
-  const own = budget.currencyCode?.toUpperCase();
-  const ownRule = own
-    ? currencyRules
-        .filter((r) => r.projectType === budget.type && r.currencyCode.toUpperCase() === own && r.budgetMin <= budget.min + EPS && budget.max <= r.budgetMax + EPS)
-        .sort((a, b) => a.budgetMax - a.budgetMin - (b.budgetMax - b.budgetMin) || a.budgetMin - b.budgetMin)[0]
-    : undefined;
-
-  const matching = rules
-    .filter((r) => r.projectType === budget.type && r.budgetMinUsd <= minUsd + EPS && maxUsd <= r.budgetMaxUsd + EPS)
-    .sort((a, b) => a.budgetMaxUsd - a.budgetMinUsd - (b.budgetMaxUsd - b.budgetMinUsd) || a.budgetMinUsd - b.budgetMinUsd);
+  const viaSkill = scoped.skill ? fixedPriceIn(scoped.skill, budget, minUsd, maxUsd) : null;
+  const viaCategory = viaSkill || !scoped.category ? null : fixedPriceIn(scoped.category, budget, minUsd, maxUsd);
+  const global = viaSkill || viaCategory ? null : fixedPriceIn({ usd: rules, currency: currencyRules }, budget, minUsd, maxUsd);
 
   let amountUsd: number;
-  let source: PriceResult["source"];
-  const rule = matching[0];
-  if (ownRule) {
-    amountUsd = ownRule.price * budget.exchangeRate;
-    source = "currency_rule";
-  } else if (rule) {
-    amountUsd = rule.priceUsd;
-    source = "fixed_rule";
+  let source: PriceSource;
+  if (viaSkill) {
+    amountUsd = viaSkill.amountUsd;
+    source = "skill_rule";
+  } else if (viaCategory) {
+    amountUsd = viaCategory.amountUsd;
+    source = "category_rule";
+  } else if (global) {
+    amountUsd = global.amountUsd;
+    source = global.own ? "currency_rule" : "fixed_rule";
   } else {
     const base = (minUsd + maxUsd) / 2;
     const lower = (base * settings.lowerPct) / 100;

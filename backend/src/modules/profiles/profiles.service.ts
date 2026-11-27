@@ -151,8 +151,8 @@ export class ProfilesService implements ProfileLinker, ProfileNames, AiProjectMa
   }
 
   /** The profile a bid on a project with these skills is linked to (see `pickProfileLink`), or null. */
-  async linkFor(accountId: number, projectSkillIds: readonly number[]): Promise<ProfileLink | null> {
-    return pickProfileLink(projectSkillIds, await this.repo.list(this.db, accountId));
+  async linkFor(accountId: number, projectSkillIds: readonly number[], focusSkillId?: number): Promise<ProfileLink | null> {
+    return pickProfileLink(projectSkillIds, await this.repo.list(this.db, accountId), focusSkillId);
   }
 
   /**

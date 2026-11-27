@@ -254,6 +254,24 @@ describe("linking a bid to a profile", () => {
     expect(apps.id).not.toBe(APPS.id); // BidPilot's row id is not what Freelancer is given
   });
 
+  it("steers the link by the skill the bid is built around: a Customize skill link picks the profile that has it", async () => {
+    const ZED = { ...sub(14, "Zed Python", "Python scripts", [14]), name: "Zed Python" };
+    subs(WEB, MODELS, APPS, ZED);
+    await sync();
+    const m = await w.match({ project: { jobs: [{ id: 3, name: "PHP" }, { id: 9, name: "MySQL" }, { id: 14, name: "Python" }] } });
+    // No focus: Apps covers two of the project's skills, Zed Python one.
+    expect((await w.api.post(`${A()}/projects/${m.projectId}/preview-bid`).send({ skillId: 3 })).body.data.profile).toMatchObject({ name: "Apps" });
+    // Focus on Python: the profile that has it wins although it covers fewer.
+    const shown = await w.api.post(`${A()}/projects/${m.projectId}/preview-bid`).send({ skillId: 14 });
+    expect(shown.body.data.profile).toEqual({ freelancerProfileId: ZED.id, name: "Zed Python" });
+    const res = await w.api.post(`${A()}/projects/${m.projectId}/bids`).send({ skillId: 14 });
+    expect(res.status).toBe(201);
+    expect(res.body.data.bid.profile).toEqual({ freelancerProfileId: ZED.id, name: "Zed Python" });
+    expect(gateway.recorded.at(-1)?.bid.profileId).toBe(ZED.id);
+    subs(WEB, MODELS, APPS);
+    await sync();
+  });
+
   it("links nothing, and sends no profile, when no sub-profile has any of the project's skills", async () => {
     const m = await w.match({ project: { jobs: [{ id: 14, name: "Python" }] } });
     const res = await w.api.post(`${A()}/projects/${m.projectId}/bids`).send({});
@@ -297,14 +315,22 @@ describe("autobid asks the AI whether the project matches a profile (when switch
     await aiMatch(true);
   });
 
-  it("bids when the model names a profile, links it by skill, and never lets the model's choice override the alphabetical rule", async () => {
-    const m = await w.match(); // PHP + MySQL
-    llm.script = ["4"]; // Web (General is 1, then 3D, Apps, Web): the skill rule still picks Apps
+  it("bids when the model names a profile, and the model's choice wins over the skill rule", async () => {
+    const m = await w.match(); // PHP + MySQL: by skills this would be Apps
+    llm.script = ["4"]; // Web (General is 1, then 3D, Apps, Web)
     const result = await processJob(await autobidJob(m));
     expect(result).toEqual({ done: true });
-    expect(await bidRow(m.freelancerId)).toMatchObject({ status: "simulated", profile_name: "Apps" });
+    expect(await bidRow(m.freelancerId)).toMatchObject({ status: "simulated", profile_name: "Web" });
     expect(gateway.recorded).toHaveLength(1);
-    expect(gateway.recorded[0]?.bid.profileId).toBe(APPS.id);
+    expect(gateway.recorded[0]?.bid.profileId).toBe(WEB.id);
+  });
+
+  it("sends no profile when the model names the general one, even though a sub-profile covers the project's skills", async () => {
+    const m = await w.match(); // PHP + MySQL: by skills this would be Apps
+    llm.script = ["1"];
+    await processJob(await autobidJob(m));
+    expect(await bidRow(m.freelancerId)).toMatchObject({ status: "simulated", freelancer_profile_id: null, profile_name: null });
+    expect(gateway.recorded[0]?.bid.profileId ?? null).toBeNull();
   });
 
   it("falls back to the profile the model named when no sub-profile has the project's skills", async () => {

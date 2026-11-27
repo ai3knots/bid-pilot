@@ -39,6 +39,13 @@ export class FakeFreelancer {
   /** The raw body of `GET /users/0.1/profiles/` (shape verified live 2026-11-26: result.profiles with profile_name, description, skill_ids, is_default). */
   subProfilesBody: unknown = { status: "success", result: { profiles: [] } };
   subProfilesFailure: Error | null = null;
+  /**
+   * The raw body of `GET /projects/0.1/categories/?job_details=true`. Shape verified live 2026-11-27: result.categories is a list
+   * of { id, name } and result.jobs maps each category id to the jobs ({ id, name, ... }) in it.
+   */
+  categoriesBody: unknown = { status: "success", result: { categories: [], jobs: {} } };
+  categoriesFailure: Error | null = null;
+  categoryCalls = 0;
   /** Number of upcoming details calls to fail with a 500 (a transient upstream error). */
   failDetailsTimes = 0;
 
@@ -87,6 +94,11 @@ export class FakeFreelancer {
           return ok({ status: "success", result: { projects: ids.flatMap((id) => (this.details.has(id) ? [this.details.get(id)] : [])) } });
         }
         if (path === "/api/projects/0.1/bids/") return ok({ status: "success", result: { bids: this.myBids, projects: this.myBidProjects } });
+        if (path === "/api/projects/0.1/categories/") {
+          this.categoryCalls += 1;
+          if (this.categoriesFailure) return Promise.reject(this.categoriesFailure);
+          return ok(this.categoriesBody);
+        }
         if (path === "/api/projects/0.1/jobs/search/") {
           if (this.catalogFailure) return Promise.reject(this.catalogFailure);
           const names = ((p?.["job_names"] as string[] | undefined) ?? []).map((n) => n.toLowerCase());

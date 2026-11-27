@@ -1,8 +1,14 @@
 import { Group, InputAddon, NumberInput as ChakraNumberInput } from "@chakra-ui/react";
+import { useRef, useState } from "react";
 
 export interface UnitNumberInputProps {
   value: number | null | undefined;
   onValueChange: (value: number | null) => void;
+  /**
+   * Called once when the person leaves the field (or presses Enter) after changing it, with the final value (null when cleared).
+   * For fields that save by themselves instead of waiting for a Save button.
+   */
+  onCommit?: (value: number | null) => void;
   min?: number;
   max?: number;
   step?: number;
@@ -19,6 +25,7 @@ export interface UnitNumberInputProps {
 export function UnitNumberInput({
   value,
   onValueChange,
+  onCommit,
   min,
   max,
   step = 1,
@@ -33,12 +40,18 @@ export function UnitNumberInput({
 }: UnitNumberInputProps) {
   const strValue =
     value === null || value === undefined || Number.isNaN(value) ? "" : String(value);
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState<string>("");
+  /** The last value typed since the field was entered, kept so it can be reported once when the field is left. */
+  const pending = useRef<{ value: number | null } | null>(null);
+
+  const addonHeight = size === "xs" ? "8" : size === "sm" ? "9" : "10";
 
   const root = (
     <ChakraNumberInput.Root
-      id={id}
+      ids={id ? { input: id } : undefined}
       size={size}
-      value={strValue}
+      value={focused ? draft : strValue}
       min={min}
       max={max}
       step={step}
@@ -46,12 +59,34 @@ export function UnitNumberInput({
       allowMouseWheel={false}
       flex="1"
       minW="0"
+      onFocusCapture={() => {
+        if (!focused) {
+          setFocused(true);
+          setDraft(strValue);
+        }
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setFocused(false);
+          if (pending.current) {
+            const { value: finalValue } = pending.current;
+            pending.current = null;
+            onCommit?.(finalValue);
+          }
+        }
+      }}
+      onKeyDown={(e) => {
+        if (onCommit && e.key === "Enter") (e.target as HTMLElement).blur();
+      }}
       onValueChange={(details) => {
+        setDraft(details.value);
         if (details.value.trim() === "") {
+          pending.current = { value: null };
           onValueChange(null);
           return;
         }
         if (Number.isFinite(details.valueAsNumber)) {
+          pending.current = { value: details.valueAsNumber };
           onValueChange(details.valueAsNumber);
         }
       }}
@@ -88,7 +123,7 @@ export function UnitNumberInput({
           bg="bg.subtle"
           borderColor="border"
           px={2.5}
-          h={size === "xs" ? "7" : size === "sm" ? "8" : "9"}
+          h={addonHeight}
         >
           {prefix}
         </InputAddon>
@@ -102,7 +137,7 @@ export function UnitNumberInput({
           bg="bg.subtle"
           borderColor="border"
           px={2.5}
-          h={size === "xs" ? "7" : size === "sm" ? "8" : "9"}
+          h={addonHeight}
         >
           {unit}
         </InputAddon>

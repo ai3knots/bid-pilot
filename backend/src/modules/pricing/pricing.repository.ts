@@ -1,8 +1,20 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { numberToNumeric, numericToNumber } from "../../shared/domain/money.js";
-import { currencyPriceRules, periodRules, priceRules, pricingSettings } from "./pricing.schema.js";
-import type { CurrencyPriceRuleView, PeriodRuleView, PriceRuleView, PricingSettingsView } from "./pricing.types.js";
+import { currencyPriceRules, periodRules, priceRules, pricingSettings, scopedPriceRules, skillCategories } from "./pricing.schema.js";
+import type { CategoriesView, CurrencyPriceRuleView, PeriodRuleView, PriceRuleView, PricingSettingsView, ScopedPriceRuleView } from "./pricing.types.js";
+
+const toScopedView = (r: typeof scopedPriceRules.$inferSelect): ScopedPriceRuleView => ({
+  scope: r.scope,
+  skillId: r.skillId,
+  categoryId: r.categoryId,
+  label: r.label,
+  projectType: r.projectType,
+  currencyCode: r.currencyCode,
+  budgetMin: numericToNumber(r.budgetMin) ?? 0,
+  budgetMax: numericToNumber(r.budgetMax) ?? 0,
+  price: numericToNumber(r.price) ?? 0,
+});
 
 export class PricingRepository {
   async getOrCreateSettings(exec: Executor, accountId: number): Promise<PricingSettingsView> {
@@ -87,5 +99,77 @@ export class PricingRepository {
         rules.map((r) => ({ accountId, lowerPriceUsd: numberToNumeric(r.lowerPriceUsd), higherPriceUsd: numberToNumeric(r.higherPriceUsd), days: r.days })),
       );
     }
+  }
+
+  async listScopedRules(exec: Executor, accountId: number): Promise<ScopedPriceRuleView[]> {
+    const rows = await exec
+      .select()
+      .from(scopedPriceRules)
+      .where(eq(scopedPriceRules.accountId, accountId))
+      .orderBy(asc(scopedPriceRules.scope), sql`lower(${scopedPriceRules.label})`, asc(scopedPriceRules.projectType), asc(scopedPriceRules.currencyCode), asc(scopedPriceRules.budgetMin), asc(scopedPriceRules.budgetMax));
+    return rows.map(toScopedView);
+  }
+
+  /** Only the rules for these skills and these categories: what pricing a bid (or a feed page) needs, however many rules the account has. */
+  async listScopedRulesFor(exec: Executor, accountId: number, skillIds: readonly number[], categoryIds: readonly number[]): Promise<ScopedPriceRuleView[]> {
+    const wanted = [skillIds.length ? and(eq(scopedPriceRules.scope, "skill"), inArray(scopedPriceRules.skillId, [...skillIds])) : undefined, categoryIds.length ? and(eq(scopedPriceRules.scope, "category"), inArray(scopedPriceRules.categoryId, [...categoryIds])) : undefined].filter((c): c is SQL => c !== undefined);
+    if (!wanted.length) return [];
+    const rows = await exec.select().from(scopedPriceRules).where(and(eq(scopedPriceRules.accountId, accountId), or(...wanted)));
+    return rows.map(toScopedView);
+  }
+
+  async replaceScopedRules(exec: Executor, accountId: number, rules: readonly ScopedPriceRuleView[]): Promise<void> {
+    await exec.delete(scopedPriceRules).where(eq(scopedPriceRules.accountId, accountId));
+    for (let i = 0; i < rules.length; i += 500) {
+      await exec.insert(scopedPriceRules).values(
+        rules.slice(i, i + 500).map((r) => ({
+          accountId,
+          scope: r.scope,
+          skillId: r.skillId,
+          categoryId: r.categoryId,
+          label: r.label,
+          projectType: r.projectType,
+          currencyCode: r.currencyCode,
+          budgetMin: numberToNumeric(r.budgetMin),
+          budgetMax: numberToNumeric(r.budgetMax),
+          price: numberToNumeric(r.price),
+        })),
+      );
+    }
+  }
+
+  /** The category of each of these skills, for the skills whose category is known. */
+  async categoriesOfSkills(exec: Executor, skillIds: readonly number[]): Promise<Map<number, number>> {
+    if (!skillIds.length) return new Map();
+    const rows = await exec.select({ skillId: skillCategories.skillId, categoryId: skillCategories.categoryId }).from(skillCategories).where(inArray(skillCategories.skillId, [...skillIds]));
+    return new Map(rows.map((r) => [r.skillId, r.categoryId]));
+  }
+
+  async listCategories(exec: Executor): Promise<CategoriesView> {
+    const rows = await exec
+      .select({ id: skillCategories.categoryId, name: sql<string>`min(${skillCategories.categoryName})`, skillCount: sql<number>`count(*)::int`, syncedAt: sql<string>`max(${skillCategories.syncedAt})` })
+      .from(skillCategories)
+      .groupBy(skillCategories.categoryId)
+      .orderBy(sql`lower(min(${skillCategories.categoryName}))`);
+    const latest = rows.reduce<Date | null>((a, r) => (a === null || new Date(r.syncedAt) > a ? new Date(r.syncedAt) : a), null);
+    return { syncedAt: latest ? latest.toISOString() : null, categories: rows.map((r) => ({ id: Number(r.id), name: r.name, skillCount: r.skillCount })) };
+  }
+
+  /**
+   * Replaces the whole skill-to-category cache. One transaction, serialised by an advisory lock so two refreshes at once
+   * cannot interleave (the second waits, then replaces the first's rows).
+   */
+  async replaceCategories(exec: Executor, rows: readonly { skillId: number; categoryId: number; categoryName: string }[], now: Date): Promise<void> {
+    await exec.execute(sql`select pg_advisory_xact_lock(hashtext('skill_categories'))`);
+    await exec.delete(skillCategories);
+    for (let i = 0; i < rows.length; i += 1000) {
+      await exec.insert(skillCategories).values(rows.slice(i, i + 1000).map((r) => ({ skillId: r.skillId, categoryId: r.categoryId, categoryName: r.categoryName, syncedAt: now })));
+    }
+  }
+
+  /** The name of a cached category, or null when there is no such category in the cache. */
+  async categoryName(exec: Executor, categoryId: number): Promise<string | null> {
+    const [row] = await exec.select({ name: skillCategories.categoryName }).from(skillCategories).where(eq(skillCategories.categoryId, categoryId)).limit(1);
+    return row?.name ?? null;
   }
 }

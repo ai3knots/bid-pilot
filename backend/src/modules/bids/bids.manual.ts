@@ -125,6 +125,7 @@ export class ManualBidService {
     let ai: AiUsage | undefined;
     let amount = input.amount;
     let periodDays = input.periodDays;
+    let focusSkillId = input.skillId; // the skill the proposal is written around: it steers which profile the bid is linked to
     if (text === undefined) {
       const plan = await this.d.planner.plan(account, project, client, this.rng, { ...(input.skillId !== undefined ? { skillId: input.skillId } : {}), ...(input.mode ? { mode: input.mode } : {}), bidInfo });
       if (!plan.ok) throw new PreconditionFailedError(`A proposal could not be built: ${plan.detail}`, { code: plan.reason, detail: plan.detail });
@@ -133,6 +134,7 @@ export class ManualBidService {
       templateIds = plan.templateIds;
       kind = plan.kind;
       ai = plan.ai;
+      focusSkillId = plan.skill.id;
       amount ??= plan.amount;
       periodDays ??= plan.periodDays;
     } else {
@@ -140,7 +142,7 @@ export class ManualBidService {
       const check = checkProposalQuality(text, { minWords: 1, maxWords: 1000, allowedLinks: text.match(URL_PATTERN) ?? [], recentBids: [] });
       if (!check.ok) throw new ValidationError(check.issues.map((i) => ({ path: "text", message: i.message })));
       if (amount === undefined || periodDays === undefined) {
-        const quote = await this.d.planner.quote(account, project, bidInfo, this.rng);
+        const quote = await this.d.planner.quote(account, project, bidInfo, this.rng, input.skillId);
         if ("ok" in quote) throw new PreconditionFailedError(`A price could not be worked out: ${quote.detail}`, { code: quote.reason });
         amount ??= quote.amount;
         periodDays ??= quote.periodDays;
@@ -152,7 +154,8 @@ export class ManualBidService {
     }
 
     const source: BidSource = input.text !== undefined ? "custom_ui" : "quick";
-    const profile = await this.d.bids.profileLinkFor(account.id, project);
+    const profile = await this.d.bids.profileLinkFor(account.id, project, focusSkillId);
+    const sealed = await this.d.bids.sealedFor(account.id);
     const reserved = await this.d.bids.reserve({
       accountId: account.id,
       projectId: project.id,
@@ -173,10 +176,11 @@ export class ManualBidService {
       templateIds,
       ai,
       profile,
+      sealed,
     });
     if (!reserved) throw new ConflictError("You have already bid on this project.", { code: "BID_EXISTS" });
 
-    const sent = await this.d.sender.send(account, reserved.id, { freelancerProjectId: project.freelancerProjectId, amount, periodDays, description: text, profileId: profile?.freelancerProfileId ?? null });
+    const sent = await this.d.sender.send(account, reserved.id, { freelancerProjectId: project.freelancerProjectId, amount, periodDays, description: text, profileId: profile?.freelancerProfileId ?? null, sealed });
     if (sent.kind === "failed") {
       // Protecting the account must not hide the answer the person is waiting for: if the policy itself fails, say so in the
       // log and still tell them what Freelancer said.

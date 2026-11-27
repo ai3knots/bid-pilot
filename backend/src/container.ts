@@ -6,6 +6,7 @@ import { TokenVault } from "./infra/crypto/tokenVault.js";
 import { createDb, type Db } from "./infra/db/client.js";
 import { createPool } from "./infra/db/pool.js";
 import { LiveBidGateway, RecordingBidGateway, type BidGateway } from "./infra/freelancer/bidGateway.js";
+import { fetchCategories } from "./infra/freelancer/categoriesApi.js";
 import { RateLimitedReader } from "./infra/freelancer/rateLimited.js";
 import { createReaderFactory, type ReaderFactory } from "./infra/freelancer/reader.js";
 import { createLlmGateway } from "./infra/llm/factory.js";
@@ -181,7 +182,8 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
   late.skills = skills;
 
   const filters = new FiltersService(db, new FiltersRepository(), audit);
-  const pricing = new PricingService(db, new PricingRepository(), audit);
+  // Freelancer's skill-to-category list, read with the person's own token through the rate-limited reader (never by the poller).
+  const pricing = new PricingService(db, new PricingRepository(), audit, { load: async (accountId) => fetchCategories(await accounts.readerFor(accountId)) }, now);
   const templates = new TemplatesService(db, new TemplatesRepository(), skills);
   const autobid = new AutobidService(db, new AutobidRepository(), audit, now);
   const projects = new ProjectsService(db, new ProjectsRepository());
@@ -198,7 +200,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     callLimiter: limiter,
     ...clock,
   });
-  const bids = new BidsService(db, bidsRepo, planner, projects, matching, now);
+  const bids = new BidsService(db, bidsRepo, planner, projects, matching, audit, now);
   // The account's Freelancer profiles: a bid is linked to one by skill, and autobid can ask the AI whether a project fits one.
   const profiles = new ProfilesService(db, new ProfilesRepository(), accounts, skills, audit, { llm, maxLlmCallsPerHour: env.LLM_MAX_CALLS_PER_HOUR, limiter, ...clock });
   bids.bindProfiles(profiles);

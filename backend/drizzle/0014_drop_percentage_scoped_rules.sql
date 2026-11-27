@@ -1,0 +1,1 @@
+DROP TABLE "price_scope_rules" CASCADE;

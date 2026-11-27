@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, index, integer, numeric, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 import { freelancerAccounts } from "../accounts/accounts.schema.js";
 
@@ -88,4 +88,56 @@ export const currencyPriceRules = pgTable(
     check("currency_price_rules_code_chk", sql`${t.currencyCode} ~ '^[A-Z]{3}$'`),
     check("currency_price_rules_range_chk", sql`${t.budgetMin} >= 0 and ${t.budgetMin} <= ${t.budgetMax} and ${t.price} > 0`),
   ],
+);
+
+/**
+ * A fixed price for one skill or one category, for a budget range in one currency: the same kind of rule as the account-wide
+ * fixed prices, but for bids built around that skill (or around any skill of that category). These are tried before the
+ * account-wide fixed prices and the formula, the skill's own first and then its category's. A USD row matches a project of any
+ * currency by converting its budget; a row in another currency matches only a project in that currency and is used as written.
+ * `label` is the skill or category name when the rule was saved, so the page can show it without a lookup.
+ */
+export const scopedPriceRules = pgTable(
+  "scoped_price_rules",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    accountId: bigint("account_id", { mode: "number" })
+      .notNull()
+      .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
+    scope: text("scope", { enum: ["skill", "category"] }).notNull(),
+    skillId: bigint("skill_id", { mode: "number" }),
+    categoryId: bigint("category_id", { mode: "number" }),
+    label: text("label").notNull(),
+    projectType: text("project_type", { enum: ["fixed", "hourly"] }).notNull(),
+    currencyCode: text("currency_code").notNull(),
+    budgetMin: numeric("budget_min", { precision: 14, scale: 2 }).notNull(),
+    budgetMax: numeric("budget_max", { precision: 14, scale: 2 }).notNull(),
+    price: numeric("price", { precision: 14, scale: 2 }).notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("scoped_price_rules_skill_uq").on(t.accountId, t.skillId, t.projectType, t.currencyCode, t.budgetMin, t.budgetMax).where(sql`${t.scope} = 'skill'`),
+    uniqueIndex("scoped_price_rules_category_uq").on(t.accountId, t.categoryId, t.projectType, t.currencyCode, t.budgetMin, t.budgetMax).where(sql`${t.scope} = 'category'`),
+    index("scoped_price_rules_account_idx").on(t.accountId, t.scope),
+    check("scoped_price_rules_scope_chk", sql`(${t.scope} = 'skill' and ${t.skillId} is not null and ${t.categoryId} is null) or (${t.scope} = 'category' and ${t.categoryId} is not null and ${t.skillId} is null)`),
+    check("scoped_price_rules_type_chk", sql`${t.projectType} in ('fixed', 'hourly')`),
+    check("scoped_price_rules_code_chk", sql`${t.currencyCode} ~ '^[A-Z]{3}$'`),
+    check("scoped_price_rules_range_chk", sql`${t.budgetMin} >= 0 and ${t.budgetMin} <= ${t.budgetMax} and ${t.price} > 0`),
+  ],
+);
+
+/**
+ * Which Freelancer category each skill belongs to, read from Freelancer's categories list and kept here so a bid is priced
+ * without a network call. The same for every account (it is Freelancer's catalogue), so it has no account id. Empty until
+ * someone loads it from the Bid Price page; category rules simply do not apply until then.
+ */
+export const skillCategories = pgTable(
+  "skill_categories",
+  {
+    skillId: bigint("skill_id", { mode: "number" }).primaryKey(),
+    categoryId: bigint("category_id", { mode: "number" }).notNull(),
+    categoryName: text("category_name").notNull(),
+    syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("skill_categories_category_idx").on(t.categoryId)],
 );

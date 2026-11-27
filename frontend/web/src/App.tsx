@@ -29,6 +29,7 @@ import { FreelancerProfilesPage } from "@/pages/settings/FreelancerProfilesPage"
 import { KeywordsPage } from "@/pages/settings/KeywordsPage";
 import { LanguagesPage } from "@/pages/settings/LanguagesPage";
 import { PeriodPage } from "@/pages/settings/PeriodPage";
+import { SealedBidsPage } from "@/pages/settings/SealedBidsPage";
 import { SchedulesPage } from "@/pages/settings/SchedulesPage";
 import { SkillSetsPage } from "@/pages/settings/SkillSetsPage";
 import { TemplateCategoriesPage } from "@/pages/settings/TemplateCategoriesPage";
@@ -90,6 +91,7 @@ export default function App() {
           <Route path="budget" element={<BudgetPage />} />
           <Route path="period" element={<PeriodPage />} />
           <Route path="bid-price" element={<BidPricePage />} />
+          <Route path="sealed-bids" element={<SealedBidsPage />} />
           <Route path="autobid" element={<AutobidPage />} />
           <Route path="schedules" element={<SchedulesPage />} />
           <Route path="notifications" element={<ActivityPage />} />

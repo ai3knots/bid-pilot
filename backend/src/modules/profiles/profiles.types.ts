@@ -79,7 +79,8 @@ export interface MatchableProject {
 
 /** Implemented by the profiles module and bound into bids and the orchestrator by the container. */
 export interface ProfileLinker {
-  linkFor(accountId: number, projectSkillIds: readonly number[]): Promise<ProfileLink | null>;
+  /** `focusSkillId` is the skill the proposal is written around; a profile that has it is preferred (see `pickProfileLink`). */
+  linkFor(accountId: number, projectSkillIds: readonly number[], focusSkillId?: number): Promise<ProfileLink | null>;
 }
 
 /** The names of an account's synced sub-profiles by Freelancer profile id. Implemented by the profiles module. */
@@ -100,15 +101,21 @@ const byName = (a: LinkableProfile, b: LinkableProfile): number => {
 };
 
 /**
- * Which sub-profile a bid is linked to: the first, in alphabetical order of name, whose selected skills include any of the
- * project's skills. So when a skill is on several profiles the alphabetically first of them wins, and the same project always
- * gets the same profile. The general profile is never chosen this way: a project that no sub-profile covers is linked to nothing.
+ * Which sub-profile a bid is linked to. Only sub-profiles whose selected skills include any of the project's skills are
+ * candidates. Among them, in this order:
+ *   1. the one that has the focus skill (the skill the proposal is written around), when there is one;
+ *   2. the one that covers more of the project's skills;
+ *   3. the first by name, ignoring case, then the lowest profile id, so the same project always gets the same profile.
+ * The general profile is never chosen this way: a project that no sub-profile covers is linked to nothing, and Freelancer
+ * then uses the account's default.
  */
-export function pickProfileLink(projectSkillIds: readonly number[], profiles: readonly LinkableProfile[]): ProfileLink | null {
+export function pickProfileLink(projectSkillIds: readonly number[], profiles: readonly LinkableProfile[], focusSkillId?: number): ProfileLink | null {
   const wanted = new Set(projectSkillIds);
   if (!wanted.size) return null;
-  const hit = profiles
-    .filter((p) => p.kind === "sub" && p.skillIds.some((id) => wanted.has(id)))
-    .sort(byName)[0];
+  const covered = (p: LinkableProfile): number => new Set(p.skillIds.filter((id) => wanted.has(id))).size;
+  const candidates = profiles
+    .filter((p) => p.kind === "sub" && covered(p) > 0)
+    .map((p) => ({ p, focus: focusSkillId !== undefined && p.skillIds.includes(focusSkillId) ? 1 : 0, covered: covered(p) }));
+  const hit = candidates.sort((a, b) => b.focus - a.focus || b.covered - a.covered || byName(a.p, b.p))[0]?.p;
   return hit ? { freelancerProfileId: hit.freelancerProfileId, name: hit.name } : null;
 }

@@ -55,6 +55,7 @@ const routes: Record<string, string> = {
   "Freelancer Profiles": "/settings/freelancer-profiles",
   Pricing: "/settings/bid-price",
   Period: "/settings/period",
+  "Sealed Bids": "/settings/sealed-bids",
   Autobid: "/settings/autobid",
   Schedules: "/settings/schedules",
   Activity: "/settings/notifications",

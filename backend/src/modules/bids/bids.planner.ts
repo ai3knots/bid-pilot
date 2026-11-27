@@ -8,7 +8,7 @@ import { UpstreamError } from "../../shared/errors/appError.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
 import type { AiTemplatesService } from "../ai-templates/index.js";
 import type { MatchingService } from "../matching/index.js";
-import { PricingError, computeBidPrice, resolvePeriod, type PricingService } from "../pricing/index.js";
+import { PricingError, computeBidPrice, resolvePeriod, type PriceSource, type PricingService } from "../pricing/index.js";
 import type { ClientFacts, ProjectFacts, SuggestedBid } from "../projects/index.js";
 import { assembleProposal, buildAiPrompt, checkAiProposal, checkProposalQuality, cleanModelOutput, selectSkill, type AccountSkill } from "../proposals/index.js";
 import type { SkillsService } from "../skills/index.js";
@@ -25,7 +25,8 @@ export interface Quote {
   amount: number;
   amountUsd: number;
   periodDays: number;
-  priceSource: "currency_rule" | "fixed_rule" | "formula";
+  /** Which step of the price order decided it: a skill's price, its category's price, an account-wide fixed price, or the formula. */
+  priceSource: PriceSource;
   periodSource: "rule" | "default";
   clamped: boolean;
 }
@@ -96,12 +97,22 @@ export class BidPlanner {
    * every time the feed is read; the person can edit it, and the front end sends the edited amount back.
    */
   async estimateMany(accountId: number, list: readonly ProjectFacts[]): Promise<(SuggestedBid | null)[]> {
-    const [settings, priceRules, currencyRules, periodRules] = await Promise.all([this.pricing.getSettings(accountId), this.pricing.listPriceRules(accountId), this.pricing.listCurrencyPriceRules(accountId), this.pricing.listPeriodRules(accountId)]);
+    // The skill a bid on each project would be built around decides which skill or category pricing rule applies. It is the
+    // same pick the real bid makes, seeded by the project so a card shows the same price every time; an account with no
+    // priority order picks at random when it really bids, so this is an estimate.
+    const accountSkills = (await this.skills.list(accountId)).map((s): AccountSkill => ({ id: s.skillId, name: s.name, state: s.state, enabled: s.enabled, priority: s.priority }));
+    const focusOf = new Map<number, number | undefined>();
+    for (const project of list) {
+      const picked = selectSkill(project.skills, accountSkills, seededRng(project.freelancerProjectId));
+      focusOf.set(project.freelancerProjectId, picked.ok ? picked.skill.id : undefined);
+    }
+    const [scoped, priceRules, currencyRules, periodRules] = await Promise.all([this.pricing.scopedFor(accountId, [...focusOf.values()].filter((v): v is number => v !== undefined)), this.pricing.listPriceRules(accountId), this.pricing.listCurrencyPriceRules(accountId), this.pricing.listPeriodRules(accountId)]);
     return list.map((project) => {
       if (project.budgetMin === null || project.budgetMax === null || project.exchangeRate === null || (project.type !== "fixed" && project.type !== "hourly")) return null;
+      const sets = scoped.of(focusOf.get(project.freelancerProjectId));
       try {
-        const price = computeBidPrice({ type: project.type, min: project.budgetMin, max: project.budgetMax, exchangeRate: project.exchangeRate, currencyCode: project.currencyCode }, settings, priceRules, undefined, seededRng(project.freelancerProjectId), currencyRules);
-        return { amount: price.amount, currency: project.currencyCode, periodDays: resolvePeriod(price.amountUsd, periodRules, settings.defaultPeriodDays).days };
+        const price = computeBidPrice({ type: project.type, min: project.budgetMin, max: project.budgetMax, exchangeRate: project.exchangeRate, currencyCode: project.currencyCode }, scoped.settings, priceRules, undefined, seededRng(project.freelancerProjectId), currencyRules, sets);
+        return { amount: price.amount, currency: project.currencyCode, periodDays: resolvePeriod(price.amountUsd, periodRules, scoped.settings.defaultPeriodDays).days };
       } catch (err) {
         if (err instanceof PricingError) return null;
         throw err;
@@ -109,22 +120,28 @@ export class BidPlanner {
     });
   }
 
-  /** Price and period from the account's rules, clamped into the allowed range (PRD FR-100 to FR-112). No proposal needed. */
-  async quote(account: AccountRecord, project: ProjectFacts, bidInfo: FlnBidInfo, rng: Rng = Math.random): Promise<Quote | BidPlanRefusal> {
+  /**
+   * Price and period from the account's rules, clamped into the allowed range (PRD FR-100 to FR-112). No proposal needed.
+   * `focusSkillId` is the skill the bid is built around. The price is the first that applies of: a fixed price for that skill,
+   * a fixed price for its category, an account-wide fixed price for the budget range, then the formula.
+   */
+  async quote(account: AccountRecord, project: ProjectFacts, bidInfo: FlnBidInfo, rng: Rng = Math.random, focusSkillId?: number): Promise<Quote | BidPlanRefusal> {
     if (project.budgetMin === null || project.budgetMax === null || project.exchangeRate === null || (project.type !== "fixed" && project.type !== "hourly")) {
       return { ok: false, reason: "BUDGET_UNUSABLE", detail: "the project has no usable budget or exchange rate" };
     }
-    const [settings, priceRules, currencyRules, periodRules] = await Promise.all([this.pricing.getSettings(account.id), this.pricing.listPriceRules(account.id), this.pricing.listCurrencyPriceRules(account.id), this.pricing.listPeriodRules(account.id)]);
+    const [scoped, priceRules, currencyRules, periodRules] = await Promise.all([this.pricing.scopedFor(account.id, focusSkillId === undefined ? [] : [focusSkillId]), this.pricing.listPriceRules(account.id), this.pricing.listCurrencyPriceRules(account.id), this.pricing.listPeriodRules(account.id)]);
+    const sets = scoped.of(focusSkillId);
     try {
       const price = computeBidPrice(
         { type: project.type, min: project.budgetMin, max: project.budgetMax, exchangeRate: project.exchangeRate, currencyCode: project.currencyCode },
-        settings,
+        scoped.settings,
         priceRules,
         { minimum: bidInfo.minimum, maximum: bidInfo.maximum },
         rng,
         currencyRules,
+        sets,
       );
-      const period = resolvePeriod(price.amountUsd, periodRules, settings.defaultPeriodDays);
+      const period = resolvePeriod(price.amountUsd, periodRules, scoped.settings.defaultPeriodDays);
       return { amount: price.amount, amountUsd: price.amountUsd, periodDays: period.days, priceSource: price.source, periodSource: period.source, clamped: price.clamped };
     } catch (err) {
       if (err instanceof PricingError) return { ok: false, reason: "BUDGET_UNUSABLE", detail: err.message };
@@ -182,7 +199,7 @@ export class BidPlanner {
     }
 
     const bidInfo = opts.bidInfo ?? (await this.readBidInfo(account, project));
-    const quote = await this.quote(account, project, bidInfo, rng);
+    const quote = await this.quote(account, project, bidInfo, rng, selection.skill.id);
     if ("ok" in quote) return quote;
 
     return {

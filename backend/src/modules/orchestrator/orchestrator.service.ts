@@ -153,9 +153,11 @@ export class Orchestrator implements DecisionListener {
       return DONE;
     }
 
-    // The profile the bid is linked to: by the skills of the sub-profiles (alphabetical when several share one), otherwise the
-    // sub-profile the AI matched.
-    const profile = (await this.d.bids.profileLinkFor(account.id, project)) ?? match.profile;
+    // The profile the bid is linked to. When the account's AI project match answered, its answer wins, and "the general
+    // profile" means no profile id at all. Otherwise the skills decide, steered by the skill the proposal is written around.
+    const profile = match.decided ? match.profile : await this.d.bids.profileLinkFor(account.id, project, plan.skill.id);
+    // Read now, not when the job was queued, so a change to the Sealed Bids setting during the autobid delay applies.
+    const sealed = await this.d.bids.sealedFor(account.id);
 
     // Reserve the one bid this account may have on the project. A duplicate (redelivery, or a manual bid) ends here.
     const bid = await this.d.bids.reserve({
@@ -178,6 +180,7 @@ export class Orchestrator implements DecisionListener {
       templateIds: plan.templateIds,
       ai: plan.ai,
       profile,
+      sealed,
     });
     if (!bid) {
       await this.d.matching.setBidState(evaluationId, "done");
@@ -206,6 +209,7 @@ export class Orchestrator implements DecisionListener {
       periodDays: plan.periodDays,
       description: plan.text,
       profileId: profile?.freelancerProfileId ?? null,
+      sealed,
     });
     if (sent.kind === "failed") return this.handleFailure(sent, account, project, evaluationId);
 
@@ -226,14 +230,14 @@ export class Orchestrator implements DecisionListener {
    * The AI project match for one bid. `stop` means no bid is made now. When the check is off or cannot apply (no provider, no
    * profiles synced) the bid goes ahead, and the profiles page says so; the answer, when there is one, is audited.
    */
-  private async aiMatch(account: AccountRecord, project: ProjectFacts, evaluationId: number): Promise<{ stop: true } | { stop: false; profile: ProfileLink | null }> {
-    if (!this.d.matcher) return { stop: false, profile: null };
+  private async aiMatch(account: AccountRecord, project: ProjectFacts, evaluationId: number): Promise<{ stop: true } | { stop: false; decided: boolean; profile: ProfileLink | null }> {
+    if (!this.d.matcher) return { stop: false, decided: false, profile: null };
     const outcome = await this.d.matcher.evaluate(account.id, { title: project.title, description: project.description, skills: project.skills });
     switch (outcome.status) {
       case "inactive":
-        return { stop: false, profile: null };
+        return { stop: false, decided: false, profile: null };
       case "matched":
-        return { stop: false, profile: outcome.profile.kind === "sub" ? { freelancerProfileId: outcome.profile.freelancerProfileId, name: outcome.profile.name } : null };
+        return { stop: false, decided: true, profile: outcome.profile.kind === "sub" ? { freelancerProfileId: outcome.profile.freelancerProfileId, name: outcome.profile.name } : null };
       case "no_match":
         await this.d.matching.overrideSkip(evaluationId, [{ code: REASON.AI_NO_PROFILE_MATCH, message: "AI found no profile that fits this project" }]);
         await this.d.audit.record({ accountId: account.id, action: "bid.refused", details: { freelancerProjectId: project.freelancerProjectId, reason: "AI_NO_PROFILE_MATCH" } });

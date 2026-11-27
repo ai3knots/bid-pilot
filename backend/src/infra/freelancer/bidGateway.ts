@@ -17,6 +17,12 @@ export interface BidRequest {
   description: string;
   /** The Freelancer profile to bid with. Sent as `profile_id` only when set. Verified live 2026-11-26: Freelancer accepts it on creation and the stored bid keeps it. */
   profileId?: number | null | undefined;
+  /**
+   * Send the bid sealed (the amount is hidden from other bidders). Sent as `sealed: true` and left out otherwise. UNVERIFIED:
+   * Freelancer's documentation lists `sealed` as a field of a bid and says "Create a Bid" takes the bid struct, but no real bid
+   * has been sent with it, so whether Freelancer accepts it, ignores it or charges for it is not known.
+   */
+  sealed?: boolean | undefined;
 }
 
 export type BidOutcome = { kind: "placed"; freelancerBidId: number | null } | { kind: "simulated" };
@@ -76,6 +82,7 @@ export class LiveBidGateway implements BidGateway {
       milestone_percentage: 100,
       description: bid.description,
       ...(bid.profileId ? { profile_id: bid.profileId } : {}),
+      ...(bid.sealed === true ? { sealed: true } : {}),
     });
     const id = (created as { result?: { id?: unknown } } | null)?.result?.id;
     return { kind: "placed", freelancerBidId: typeof id === "number" ? id : null };

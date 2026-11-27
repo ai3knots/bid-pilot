@@ -3,7 +3,7 @@ import { getAuth } from "../../shared/http/authContext.js";
 import { sendData } from "../../shared/http/envelope.js";
 import { getValid } from "../../shared/http/validate.js";
 import { getAccount } from "../accounts/index.js";
-import type { PricingService } from "./pricing.service.js";
+import type { PricingService, ScopedRuleInput } from "./pricing.service.js";
 import { BUDGET_TIERS, type CurrencyPriceRuleView, type PeriodRuleView, type PriceRuleView, type PricingSettingsView } from "./pricing.types.js";
 
 export class PricingController {
@@ -31,6 +31,20 @@ export class PricingController {
   replaceCurrencyPriceRules = async (_req: Request, res: Response): Promise<void> => {
     const { body } = getValid<unknown, unknown, { rules: CurrencyPriceRuleView[] }>(res);
     sendData(res, await this.service.replaceCurrencyPriceRules(getAuth(res).userId, getAccount(res).id, body.rules));
+  };
+
+  listScopedRules = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.listScopedRules(getAccount(res).id));
+  };
+  replaceScopedRules = async (_req: Request, res: Response): Promise<void> => {
+    const { body } = getValid<unknown, unknown, { rules: ScopedRuleInput[] }>(res);
+    sendData(res, await this.service.replaceScopedRules(getAuth(res).userId, getAccount(res).id, body.rules));
+  };
+  listCategories = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.listCategories());
+  };
+  refreshCategories = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.refreshCategories(getAuth(res).userId, getAccount(res).id));
   };
 
   budgetTiers = (_req: Request, res: Response): void => {

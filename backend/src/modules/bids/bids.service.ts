@@ -6,6 +6,7 @@ import { addDays, dateIn, datesBetween } from "../../shared/domain/timezone.js";
 import { NotFoundError, PreconditionFailedError } from "../../shared/errors/appError.js";
 import { decodeKeyset, encodeKeyset } from "../../shared/http/cursor.js";
 import type { AccountRecord } from "../accounts/index.js";
+import type { AuditService } from "../audit/index.js";
 import type { EvaluationRow, MatchingService } from "../matching/index.js";
 import type { ProfileLink, ProfileLinker } from "../profiles/index.js";
 import { projectLink, type ClientFacts, type ProjectFacts, type ProjectsService } from "../projects/index.js";
@@ -13,7 +14,7 @@ import { allowanceStatus, allowanceWindowStart, type AllowanceStatus } from "./b
 import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidsRepository, DayStats } from "./bids.repository.js";
-import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidStats, type BidView, type DateRange, type NewBid } from "./bids.types.js";
+import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidSettings, type BidStats, type BidView, type DateRange, type NewBid } from "./bids.types.js";
 
 /** The most bids one spreadsheet holds. */
 export const EXPORT_MAX_ROWS = 5000;
@@ -71,6 +72,8 @@ export interface Preview {
   alreadyBid: boolean;
   /** The Freelancer profile a bid on this project would be linked to, or null (no sub-profile covers its skills). */
   profile: ProfileLink | null;
+  /** Whether a bid made now would be sent sealed (the account's setting). */
+  sealed: boolean;
 }
 
 export class BidsService {
@@ -81,9 +84,25 @@ export class BidsService {
     private readonly planner: BidPlanner,
     private readonly projects: ProjectsService,
     private readonly matching: MatchingService,
+    private readonly audit: AuditService,
     now?: () => Date,
   ) {
     this.now = now ?? (() => new Date());
+  }
+
+  getSettings(accountId: number): Promise<BidSettings> {
+    return this.repo.getSettings(this.db, accountId);
+  }
+
+  async updateSettings(actorUserId: number, accountId: number, settings: BidSettings): Promise<BidSettings> {
+    await this.repo.saveSettings(this.db, accountId, settings);
+    await this.audit.record({ actorUserId, accountId, action: "bid_settings.updated", details: { sealedBids: settings.sealedBids } });
+    return this.getSettings(accountId);
+  }
+
+  /** Whether a bid made now is sent sealed. Read at the moment of bidding, so a change made during an autobid delay applies. */
+  async sealedFor(accountId: number): Promise<boolean> {
+    return (await this.getSettings(accountId)).sealedBids;
   }
 
   private linker: ProfileLinker | undefined;
@@ -93,9 +112,13 @@ export class BidsService {
     this.linker = linker;
   }
 
-  /** The profile a bid on this project is linked to: the alphabetically first sub-profile that has one of its skills. */
-  profileLinkFor(accountId: number, project: Pick<ProjectFacts, "skills">): Promise<ProfileLink | null> {
-    return this.linker ? this.linker.linkFor(accountId, project.skills.map((s) => s.id)) : Promise.resolve(null);
+  /**
+   * The profile a bid on this project is linked to by its skills (see `pickProfileLink`): a sub-profile that has the focus
+   * skill, then the one covering most of the project's skills, then the first by name. `focusSkillId` is the skill the
+   * proposal is written around, when there is one.
+   */
+  profileLinkFor(accountId: number, project: Pick<ProjectFacts, "skills">, focusSkillId?: number): Promise<ProfileLink | null> {
+    return this.linker ? this.linker.linkFor(accountId, project.skills.map((s) => s.id), focusSkillId) : Promise.resolve(null);
   }
 
   /**
@@ -110,7 +133,9 @@ export class BidsService {
       this.repo.find(this.db, account.id, project.freelancerProjectId),
     ]);
     const plan = await this.planner.plan(account, project, client, Math.random, opts);
-    return { project, client, evaluation, sent: false, plan, alreadyBid: existing !== null && existing.status !== "failed", profile: await this.profileLinkFor(account.id, project) };
+    const focusSkillId = plan.ok ? plan.skill.id : opts.skillId;
+    const [profile, sealed] = await Promise.all([this.profileLinkFor(account.id, project, focusSkillId), this.sealedFor(account.id)]);
+    return { project, client, evaluation, sent: false, plan, alreadyBid: existing !== null && existing.status !== "failed", profile, sealed };
   }
 
   /** The bid history, newest first. `total` counts every bid in the range (not just this page). */

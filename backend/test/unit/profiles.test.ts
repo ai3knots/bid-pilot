@@ -28,6 +28,21 @@ describe("which profile a bid is linked to", () => {
     expect(pickProfileLink([1, 2, 3], [sub("Web", [3]), sub("Audio", [2])])?.name).toBe("Audio");
   });
 
+  it("prefers the profile that covers more of the project's skills over one that sorts earlier", () => {
+    expect(pickProfileLink([1, 2, 3], [sub("Apps", [1]), sub("Web", [1, 2, 3])])?.name).toBe("Web");
+  });
+
+  it("prefers the profile that has the focus skill, even over one that covers more of the project", () => {
+    const profiles = [sub("Web", [1, 2, 3]), sub("Python", [9, 1])];
+    expect(pickProfileLink([1, 2, 3, 9], profiles, 9)?.name).toBe("Python");
+    expect(pickProfileLink([1, 2, 3, 9], profiles)?.name).toBe("Web"); // no focus skill: the most covered wins
+  });
+
+  it("ignores a focus skill that no candidate has, and one that is not on the project", () => {
+    expect(pickProfileLink([1, 2], [sub("Web", [1, 2]), sub("Apps", [1])], 77)?.name).toBe("Web");
+    expect(pickProfileLink([1], [sub("Web", [1]), sub("Apps", [1])], 77)?.name).toBe("Apps");
+  });
+
   it("never links the general profile, and links nothing when no sub-profile covers the project", () => {
     expect(pickProfileLink([3], [{ kind: "general", freelancerProfileId: 1, name: "General", skillIds: [3] }])).toBeNull();
     expect(pickProfileLink([4], [sub("Web", [3])])).toBeNull();
@@ -188,6 +203,17 @@ describe("the live bid gateway and the profile", () => {
       sent.length = 0;
       await gateway.place(1, { ...bid, ...(profileId === undefined ? {} : { profileId }) });
       expect(Object.keys(sent.find((s) => s.method === "POST")?.body ?? {})).not.toContain("profile_id");
+    }
+  });
+
+  it("sends sealed: true only when the bid is to be sealed, and no sealed field otherwise", async () => {
+    sent.length = 0;
+    await gateway.place(1, { ...bid, sealed: true });
+    expect(sent.find((s) => s.method === "POST")?.body).toMatchObject({ project_id: 5, sealed: true });
+    for (const sealed of [undefined, false]) {
+      sent.length = 0;
+      await gateway.place(1, { ...bid, ...(sealed === undefined ? {} : { sealed }) });
+      expect(Object.keys(sent.find((s) => s.method === "POST")?.body ?? {})).not.toContain("sealed");
     }
   });
 });

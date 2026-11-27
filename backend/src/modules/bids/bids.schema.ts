@@ -44,7 +44,10 @@ export const bids = pgTable(
     clientRating: numeric("client_rating", { precision: 4, scale: 2 }),
     /** Employer review count (entire history) at bid time; null when Freelancer did not send one. */
     clientReviewCount: integer("client_review_count"),
-    /** A sealed bid (Freelancer hides its amount from other bidders). Read from Freelancer for imported bids; never set by us. */
+    /**
+     * A sealed bid (Freelancer hides its amount from other bidders). For bids BidPilot makes it records what was asked for
+     * when the bid was made (the account's `bid_settings.sealed_bids`); for imported bids it is what Freelancer says.
+     */
     sealed: boolean("sealed").notNull().default(false),
     /**
      * The Freelancer profile the bid was linked to (see the profiles module) and its name then. Kept by value, with no foreign
@@ -85,6 +88,19 @@ export const bids = pgTable(
     check("bids_amount_chk", sql`${t.amount} > 0 and ${t.periodDays} between 1 and 365`),
   ],
 );
+
+/**
+ * Settings that apply to every bid an account makes, by autobid or by hand. One row per account; no row means the defaults
+ * (nothing sealed). `sealedBids` is the person's answer to "Do you have unlimited sealed bids?": when true, each bid is sent
+ * as a sealed bid. BidPilot cannot check Freelancer's allowance, so it takes the person's word for it.
+ */
+export const bidSettings = pgTable("bid_settings", {
+  accountId: bigint("account_id", { mode: "number" })
+    .primaryKey()
+    .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
+  sealedBids: boolean("sealed_bids").notNull().default(false),
+  ...timestamps,
+});
 
 /** One row per try at sending a bid, for retries and diagnosis. */
 export const bidAttempts = pgTable(

@@ -245,6 +245,28 @@ export const catalog: Record<string, OperationDoc> = {
       "The whole list is replaced. A rule applies to a project priced in the same currency, of the same type, whose whole budget range lies inside the rule's range (the narrowest rule wins). The price is used as written, then held inside the range Freelancer allows. It beats a USD rule and the formula. The same range twice for one currency is refused.",
     returns: "The saved rules.",
   },
+  "GET /accounts/{accountId}/pricing/scoped-rules": {
+    summary: "List the fixed prices set for skills and categories",
+    description:
+      "Fixed bid prices for a budget range, set for one skill or one Freelancer category, for bids built around that skill or around any skill of that category. Each row has a project type, a currency, a budget range (`budgetMin` to `budgetMax`, in that currency) and a `price`. `label` is the skill or category name saved with the row.",
+    returns: "The rows, by skill or category, then project type, currency and range.",
+  },
+  "PUT /accounts/{accountId}/pricing/scoped-rules": {
+    summary: "Replace the fixed prices set for skills and categories",
+    description:
+      "The whole list is replaced. The price of a bid is the first that applies of: (1) a price for the skill the bid is built around, (2) a price for that skill's category, (3) an account-wide fixed price for the budget range (`/price-rules`, `/currency-price-rules`), (4) the formula. A row applies when the project is of its type and its whole budget lies inside the row's range; the narrowest range wins. A row in the project's own currency is used as written; a USD row also matches a project in another currency, by converting its budget with the project's exchange rate. A skill row carries `skillId` and its name as `label`; a category row carries `categoryId`, which must be in the loaded category list (its name is taken from there). The same range twice for one skill or category, project type and currency, a maximum below the minimum, or a price of 0 is refused.",
+    returns: "The saved rows.",
+  },
+  "GET /accounts/{accountId}/pricing/categories": {
+    summary: "The Freelancer categories BidPilot knows",
+    description: "Each category with how many skills it holds, from the list loaded from Freelancer. `syncedAt` is null and the list is empty until the categories were loaded with the refresh call; category pricing rules do not apply until then.",
+    returns: "The categories and when they were loaded.",
+  },
+  "POST /accounts/{accountId}/pricing/categories/refresh": {
+    summary: "Load the Freelancer categories",
+    description: "Reads Freelancer's category list with the account's token (one call, from the small catalogue budget that is separate from the poller's) and replaces the stored list of which skill belongs to which category. Nothing is changed when Freelancer's answer holds no skills. 429 when BidPilot is close to its Freelancer rate limit, 502 when Freelancer could not be reached.",
+    returns: "The categories, when they were loaded, and how many entries could not be read.",
+  },
   "GET /accounts/{accountId}/pricing/budget-tiers": {
     summary: "The predefined budget ranges",
     description:
@@ -336,6 +358,18 @@ export const catalog: Record<string, OperationDoc> = {
     returns: "The bid with its text and attempts.",
   },
   "GET /accounts/{accountId}/bids/allowance": { summary: "Remaining monthly bid allowance", description: "Counted locally from the bids BidPilot placed since the account's reset day, against the allowance set on the account. Freelancer does not expose this number.", returns: "The allowance and how many bids remain." },
+
+  "GET /accounts/{accountId}/bids/settings": {
+    summary: "Bid settings (Sealed Bids)",
+    description: "What applies to every bid the account makes, by autobid or by hand. `sealedBids` is the person's answer to \"Do you have unlimited sealed bids?\". An account that never saved the setting has `sealedBids: false`.",
+    returns: "The settings.",
+  },
+  "PUT /accounts/{accountId}/bids/settings": {
+    summary: "Turn Sealed Bids on or off",
+    description:
+      "`sealedBids: true` sends every bid as a sealed bid (its amount is hidden from other bidders). BidPilot cannot see Freelancer's sealed-bid allowance and takes the person's word for it: turn it on only with free sealed bids, and off when they run out, or Freelancer may warn the account. The setting is read at the moment of each bid, so a change applies to bids still waiting out the autobid delay. Sending `sealed` on a new bid is not yet verified against the live API.",
+    returns: "The saved settings.",
+  },
 
   // Activity
   "GET /accounts/{accountId}/activity": {

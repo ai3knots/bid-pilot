@@ -35,7 +35,7 @@ export const snapshotOf = (project: ProjectFacts, client: ClientFacts | null): B
 });
 
 export interface NewBid extends BidSnapshot {
-  /** Only ever true for a bid read back from Freelancer (an imported one). */
+  /** True when the bid is sent as a sealed bid (the account's setting at the moment of bidding), or when an imported bid is sealed on Freelancer. */
   sealed?: boolean | undefined;
   /** The profile the bid is linked to, when a sub-profile covers one of the project's skills. */
   profile?: ProfileLink | null | undefined;
@@ -57,6 +57,12 @@ export interface NewBid extends BidSnapshot {
   templateIds: number[];
   /** For an AI bid: which AI template and model produced the text, and what it cost. */
   ai?: AiUsage | undefined;
+}
+
+/** What an account has chosen for all its bids. */
+export interface BidSettings {
+  /** Send every bid as a sealed bid. The person's own statement that they have free sealed bids: BidPilot cannot check. */
+  sealedBids: boolean;
 }
 
 export interface AiUsage {
@@ -158,7 +164,8 @@ export interface BidPlan {
   ai?: AiUsage;
   /** Present when AI was tried and the bid fell back to templates (PRD FR-060): why, in words and as a code. */
   fallback?: { reason: string; detail: string };
-  priceSource: "currency_rule" | "fixed_rule" | "formula";
+  /** Which step of the price order decided it: a skill's price, its category's price, an account-wide fixed price (own currency, then USD), or the formula. */
+  priceSource: "skill_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula";
   periodSource: "rule" | "default";
   clamped: boolean;
   allowedRange: { minimum: number; maximum: number };

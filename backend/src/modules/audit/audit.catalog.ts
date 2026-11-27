@@ -86,9 +86,12 @@ const RULES: Record<string, Rule> = {
 
   // Settings
   "filters.updated": { importance: "other", kind: "setting", message: (d) => `${kindLabel(d)} filters changed` },
+  "bid_settings.updated": { importance: "other", kind: "setting", message: (d) => (d["sealedBids"] === true ? "Sealed bids turned on" : "Sealed bids turned off") },
   "pricing.updated": { importance: "other", kind: "setting", message: () => "Pricing settings changed" },
   "price_rules.replaced": { importance: "other", kind: "setting", message: () => "Price rules changed" },
   "currency_price_rules.replaced": { importance: "other", kind: "setting", message: () => "Prices in other currencies changed" },
+  "scoped_price_rules.replaced": { importance: "other", kind: "setting", message: () => "Skill and category prices changed" },
+  "categories.refreshed": { importance: "other", kind: "setting", message: () => "Freelancer categories loaded" },
   "period_rules.replaced": { importance: "other", kind: "setting", message: () => "Project period rules changed" },
   "skills.synced": { importance: "other", kind: "setting", message: (d) => `Skills synced from Freelancer${num(d["added"]) || num(d["removed"]) ? ` (${num(d["added"]) ?? 0} added, ${num(d["removed"]) ?? 0} removed)` : ""}` },
   "skills.bulk_updated": { importance: "other", kind: "setting", message: (d) => `${plural(num(d["count"]) ?? 0, "skill")} ${d["state"] === "excluded" ? "excluded" : d["state"] === "included" ? "included" : d["enabled"] === false ? "switched off" : "switched on"}` },

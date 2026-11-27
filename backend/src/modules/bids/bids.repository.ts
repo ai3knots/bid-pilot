@@ -2,9 +2,9 @@ import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { compact } from "../../shared/domain/object.js";
 import { numberToNumeric } from "../../shared/domain/money.js";
-import { bidAttempts, bids } from "./bids.schema.js";
+import { bidAttempts, bidSettings, bids } from "./bids.schema.js";
 import { withinRange } from "../../infra/db/dateRange.js";
-import type { BidRecord, BidStatus, DateRange, NewBid } from "./bids.types.js";
+import type { BidRecord, BidSettings, BidStatus, DateRange, NewBid } from "./bids.types.js";
 
 const num = (v: number | null): string | null => (v === null ? null : numberToNumeric(v));
 
@@ -45,6 +45,19 @@ export interface DayStats {
 }
 
 export class BidsRepository {
+  /** The account's bid settings; the defaults (nothing sealed) when none were ever saved. */
+  async getSettings(exec: Executor, accountId: number): Promise<BidSettings> {
+    const [row] = await exec.select({ sealedBids: bidSettings.sealedBids }).from(bidSettings).where(eq(bidSettings.accountId, accountId)).limit(1);
+    return { sealedBids: row?.sealedBids ?? false };
+  }
+
+  async saveSettings(exec: Executor, accountId: number, settings: BidSettings): Promise<void> {
+    await exec
+      .insert(bidSettings)
+      .values({ accountId, sealedBids: settings.sealedBids })
+      .onConflictDoUpdate({ target: bidSettings.accountId, set: { sealedBids: settings.sealedBids, updatedAt: new Date() } });
+  }
+
   /**
    * Reserves the one bid an account may have on a project. Returns null when a bid that is pending, placed or simulated
    * already exists, which is how a redelivered job or a manual-plus-auto race is stopped: the unique index decides, not

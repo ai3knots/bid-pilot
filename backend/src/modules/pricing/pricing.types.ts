@@ -26,6 +26,33 @@ export interface CurrencyPriceRuleView {
   price: number;
 }
 
+/**
+ * A fixed price for one skill or one category, for a budget range in one currency (amounts are in `currencyCode`; a USD row also
+ * matches projects in other currencies by conversion). `label` is the skill or category name.
+ */
+export interface ScopedPriceRuleView {
+  scope: "skill" | "category";
+  skillId: number | null;
+  categoryId: number | null;
+  label: string;
+  projectType: "fixed" | "hourly";
+  currencyCode: string;
+  budgetMin: number;
+  budgetMax: number;
+  price: number;
+}
+
+/** The cached categories, with how many skills each holds. `syncedAt` is null until they were loaded from Freelancer. */
+export interface CategoriesView {
+  syncedAt: string | null;
+  categories: { id: number; name: string; skillCount: number }[];
+}
+
+/** Reads Freelancer's categories with an account's token. Bound in the container, so this module never touches the accounts module. */
+export interface CategorySource {
+  load(accountId: number): Promise<{ categories: { id: number; name: string; skillIds: number[] }[]; unreadable: number }>;
+}
+
 /** One of the budget ranges Freelancer groups projects into, with the range in each currency it is shown in. */
 export interface BudgetTier {
   key: string;

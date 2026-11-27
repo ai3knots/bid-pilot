@@ -85,6 +85,27 @@
       "when": 1795705565734,
       "tag": "0011_user_management",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795783090497,
+      "tag": "0012_sealed_bids_and_scoped_pricing",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795788179203,
+      "tag": "0013_skill_category_fixed_prices",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795788184776,
+      "tag": "0014_drop_percentage_scoped_rules",
+      "breakpoints": true
     }
   ]
 }

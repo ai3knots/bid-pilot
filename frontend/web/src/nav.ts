@@ -43,6 +43,7 @@ export const settingsGroups: { title?: string; items: SettingsLink[] }[] = [
     items: [
       { to: "/settings/bid-price", label: "Bid Price" },
       { to: "/settings/period", label: "Project Period" },
+      { to: "/settings/sealed-bids", label: "Sealed Bids" },
     ],
   },
   {

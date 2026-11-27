@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PricingError, computeBidPrice, resolvePeriod, type CurrencyPriceRule, type FixedPriceRule, type ProjectBudget } from "../../src/modules/pricing/index.js";
+import { PricingError, computeBidPrice, resolvePeriod, type CurrencyPriceRule, type FixedPriceRule, type FixedPriceSet, type ProjectBudget, type ScopedPriceSets } from "../../src/modules/pricing/index.js";
 import { seededRng } from "../../src/shared/domain/random.js";
 
 const usd = (min: number, max: number, type: "fixed" | "hourly" = "fixed"): ProjectBudget => ({ type, min, max, exchangeRate: 1 });
@@ -183,5 +183,81 @@ describe("computeBidPrice: prices written in the project's own currency", () => 
   it("is still held inside the range Freelancer allows", () => {
     const r = computeBidPrice(inr(12_500, 37_500), s, [], { minimum: 25_000, maximum: 30_000 }, zero, [rule()]);
     expect(r).toMatchObject({ amount: 25_000, clamped: true, source: "currency_rule" });
+  });
+});
+
+describe("computeBidPrice: the price order (skill price, category price, account-wide fixed price, formula)", () => {
+  const settings = { lowerPct: 100, higherPct: 100 };
+  const bounds = { minimum: 0, maximum: 1_000_000 };
+  const fixedType = "fixed" as const;
+  const usdRow = (min: number, max: number, price: number, projectType: "fixed" | "hourly" = fixedType): FixedPriceRule => ({ projectType, budgetMinUsd: min, budgetMaxUsd: max, priceUsd: price });
+  const curRow = (currencyCode: string, min: number, max: number, price: number, projectType: "fixed" | "hourly" = fixedType): CurrencyPriceRule => ({ projectType, currencyCode, budgetMin: min, budgetMax: max, price });
+  const set = (usd: FixedPriceRule[] = [], currency: CurrencyPriceRule[] = []): FixedPriceSet => ({ usd, currency });
+  const global = [usdRow(250, 750, 450)];
+
+  const price = (budget: ProjectBudget, scoped: ScopedPriceSets, rules: readonly FixedPriceRule[] = global, currencyRules: readonly CurrencyPriceRule[] = []) => computeBidPrice(budget, settings, rules, bounds, zero, currencyRules, scoped);
+
+  it("uses the skill's price first, whatever the category and the account-wide prices say", () => {
+    const r = price(usd(250, 750), { skill: set([usdRow(0, 1000, 900)]), category: set([usdRow(0, 1000, 700)]) });
+    expect(r).toMatchObject({ amount: 900, source: "skill_rule" });
+  });
+
+  it("falls to the category's price when the skill has none that applies", () => {
+    expect(price(usd(250, 750), { skill: set(), category: set([usdRow(0, 1000, 700)]) })).toMatchObject({ amount: 700, source: "category_rule" });
+    // a skill price for another range, another project type or another currency does not apply, so the category's does
+    expect(price(usd(250, 750), { skill: set([usdRow(1000, 2000, 900)]), category: set([usdRow(0, 1000, 700)]) })).toMatchObject({ source: "category_rule" });
+    expect(price(usd(250, 750), { skill: set([usdRow(0, 1000, 900, "hourly")]), category: set([usdRow(0, 1000, 700)]) })).toMatchObject({ source: "category_rule" });
+    const eur: ProjectBudget = { type: "fixed", min: 250, max: 750, exchangeRate: 1.1, currencyCode: "EUR" };
+    expect(price(eur, { skill: set([], [curRow("GBP", 0, 1000, 900)]), category: set([usdRow(0, 1000, 700)]) })).toMatchObject({ source: "category_rule" });
+  });
+
+  it("falls to the account-wide fixed price, then the formula, when neither a skill nor a category price applies", () => {
+    expect(price(usd(250, 750), { skill: set(), category: set() })).toMatchObject({ amount: 450, source: "fixed_rule" });
+    expect(price(usd(250, 750), {})).toMatchObject({ amount: 450, source: "fixed_rule" });
+    expect(price(usd(250, 750), { skill: set([usdRow(1000, 2000, 900)]) }, [])).toMatchObject({ amount: 500, source: "formula" });
+  });
+
+  it("an account-wide price in the project's own currency still comes before the account-wide USD price", () => {
+    const inr: ProjectBudget = { type: "fixed", min: 12_500, max: 37_500, exchangeRate: 0.012, currencyCode: "INR" };
+    const r = price(inr, {}, [usdRow(100, 1000, 300)], [curRow("INR", 10_000, 40_000, 30_000)]);
+    expect(r).toMatchObject({ amount: 30_000, source: "currency_rule" });
+  });
+
+  it("matches by whole-budget containment and the narrowest range wins within a skill's own prices", () => {
+    const rows = set([usdRow(0, 2000, 800), usdRow(200, 800, 600)]);
+    expect(price(usd(250, 750), { skill: rows })).toMatchObject({ amount: 600, source: "skill_rule" });
+    expect(price(usd(100, 750), { skill: rows })).toMatchObject({ amount: 800, source: "skill_rule" }); // only the wide range contains it
+    expect(price(usd(250, 2500), { skill: rows })).toMatchObject({ source: "formula" }); // no skill range and no account-wide range contains it
+    expect(price(usd(250, 750), { skill: set([usdRow(1000, 2000, 900)]) })).toMatchObject({ source: "fixed_rule" }); // the skill has none that applies: the account-wide price
+  });
+
+  it("a skill price written in the project's own currency is used as written, and beats the skill's USD price", () => {
+    const inr: ProjectBudget = { type: "fixed", min: 12_500, max: 37_500, exchangeRate: 0.012, currencyCode: "INR" };
+    const r = price(inr, { skill: set([usdRow(0, 5000, 100)], [curRow("INR", 10_000, 40_000, 31_000)]) });
+    expect(r).toMatchObject({ amount: 31_000, source: "skill_rule" });
+  });
+
+  it("a skill price written in USD matches a project in another currency by converting its budget", () => {
+    const inr: ProjectBudget = { type: "fixed", min: 12_500, max: 37_500, exchangeRate: 0.012, currencyCode: "INR" }; // 150 to 450 USD
+    const r = price(inr, { skill: set([usdRow(100, 500, 300)]) });
+    expect(r).toMatchObject({ source: "skill_rule", amountUsd: 300 });
+    expect(r.amount).toBe(25_000); // 300 USD back in rupees
+    expect(price(inr, { skill: set([usdRow(200, 500, 300)]) }, [])).toMatchObject({ source: "formula" }); // 150 USD is below that range
+  });
+
+  it("a skill price in another currency never applies to a project in a different one", () => {
+    const eur: ProjectBudget = { type: "fixed", min: 250, max: 750, exchangeRate: 1.1, currencyCode: "EUR" };
+    expect(price(eur, { skill: set([], [curRow("GBP", 0, 1000, 999)]) }, [])).toMatchObject({ source: "formula" });
+    expect(price(usd(250, 750), { skill: set([], [curRow("GBP", 0, 1000, 999)]) }, [])).toMatchObject({ source: "formula" });
+  });
+
+  it("holds the price inside the range Freelancer allows, and says so", () => {
+    const r = computeBidPrice(usd(250, 750), settings, [], { minimum: 300, maximum: 600 }, zero, [], { skill: set([usdRow(0, 1000, 900)]) });
+    expect(r).toMatchObject({ amount: 600, source: "skill_rule", clamped: true });
+  });
+
+  it("the formula is unchanged when there are no skill or category prices (PRD example 250 to 750 at 70 and 90 gives 350 to 450)", () => {
+    expect(computeBidPrice(usd(250, 750), { lowerPct: 70, higherPct: 90 }, [], undefined, zero).amount).toBe(350);
+    expect(computeBidPrice(usd(250, 750), { lowerPct: 70, higherPct: 90 }, [], undefined, nearOne).amount).toBeCloseTo(450, 1);
   });
 });

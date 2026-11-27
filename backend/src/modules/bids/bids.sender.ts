@@ -19,6 +19,8 @@ export interface SendRequest {
   description: string;
   /** The Freelancer profile the bid is linked to, if any. */
   profileId?: number | null | undefined;
+  /** Send the bid as a sealed bid. Only ever true when the account's Sealed Bids setting is on. */
+  sealed?: boolean | undefined;
 }
 
 export type SendResult =

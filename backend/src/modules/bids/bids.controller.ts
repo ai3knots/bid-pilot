@@ -9,7 +9,7 @@ import { idempotencyKey } from "./bids.dto.js";
 import type { ManualBidInput, ManualBidService } from "./bids.manual.js";
 import type { ProposalMode } from "./bids.planner.js";
 import type { BidsService, Preview } from "./bids.service.js";
-import type { DateRange } from "./bids.types.js";
+import type { BidSettings, DateRange } from "./bids.types.js";
 
 function presentPreview(p: Preview) {
   const { project, client, evaluation, plan } = p;
@@ -18,6 +18,8 @@ function presentPreview(p: Preview) {
     alreadyBid: p.alreadyBid,
     /** The Freelancer profile a bid on this project would be linked to, or null. */
     profile: p.profile,
+    /** True when a bid made now would be sent as a sealed bid (the account's Sealed Bids setting). */
+    sealed: p.sealed,
     project: {
       id: project.id,
       freelancerProjectId: project.freelancerProjectId,
@@ -97,6 +99,15 @@ export class BidsController {
   detail = async (_req: Request, res: Response): Promise<void> => {
     const { params } = getValid<{ id: number }>(res);
     sendData(res, await this.service.detail(getAccount(res).id, params.id));
+  };
+
+  getSettings = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, await this.service.getSettings(getAccount(res).id));
+  };
+
+  updateSettings = async (_req: Request, res: Response): Promise<void> => {
+    const { body } = getValid<unknown, unknown, BidSettings>(res);
+    sendData(res, await this.service.updateSettings(getAuth(res).userId, getAccount(res).id, body));
   };
 
   allowance = async (_req: Request, res: Response): Promise<void> => {
