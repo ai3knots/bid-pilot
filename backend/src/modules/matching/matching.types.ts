@@ -34,6 +34,8 @@ export const REASON = {
   COUNTRY_NOT_ALLOWED: "COUNTRY_NOT_ALLOWED",
   // decided at bid time, by the AI project match (the account's profiles)
   AI_NO_PROFILE_MATCH: "AI_NO_PROFILE_MATCH",
+  // decided at bid time, by Freelancer's answer
+  PROJECT_DELETED: "PROJECT_DELETED",
   // housekeeping
   EXPIRED_BEFORE_DETAILS: "EXPIRED_BEFORE_DETAILS",
 } as const;

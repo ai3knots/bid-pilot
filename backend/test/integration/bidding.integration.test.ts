@@ -7,7 +7,7 @@ import { createApp } from "../../src/app.js";
 import { createContainer, type Container } from "../../src/container.js";
 import { runMigrations } from "../../src/infra/db/migrate.js";
 import { LiveBidGateway, RecordingBidGateway, type BidOutcome, type BidRequest } from "../../src/infra/freelancer/bidGateway.js";
-import { UNLISTED_NOT_PREFERRED } from "../../src/infra/freelancer/classify.js";
+import { PROJECT_DELETED, UNLISTED_NOT_PREFERRED } from "../../src/infra/freelancer/classify.js";
 import { LocalRateLimitError } from "../../src/infra/freelancer/rateLimited.js";
 import { FlnError } from "../../src/infra/freelancer/reader.js";
 import { AttemptLimiter } from "../../src/infra/redis/attemptLimiter.js";
@@ -373,6 +373,23 @@ describe("when Freelancer says no", () => {
     expect((await autobidRow()).bids_placed).toBe(slots);
   });
 
+  it("a project Freelancer says was deleted is skipped like any other: slot given back, reason recorded, and it never counts toward restricting the account", async () => {
+    await clearKeys("bp:rl:*");
+    const slots = (await autobidRow()).bids_placed;
+    for (let i = 0; i < 3; i++) { // more than the unrecognised errors an account tolerates in an hour
+      const m = await match();
+      gateway.script = [http(400, PROJECT_DELETED)];
+      expect(await orchestrator.process(m.job)).toEqual({ done: true });
+      expect(await bidFor(m.freelancerId)).toMatchObject({ status: "failed", error_code: "PROJECT_DELETED" });
+      expect(await evaluation(m.evaluationId)).toMatchObject({ decision: "skip", bid_state: "failed" });
+      expect((await evaluation(m.evaluationId)).reasons.map((r) => r.code)).toEqual(["PROJECT_DELETED"]);
+    }
+    expect((await autobidRow()).bids_placed).toBe(slots);
+    expect((await container.services.accounts.findById(accountId))?.status).toBe("active");
+    expect(await autobidRow()).toMatchObject({ enabled: true });
+    expect(await count("SELECT count(*) n FROM audit_log WHERE action = 'bid.unrecognised_error' AND details->>'code' LIKE '%PROJECT_DELETED%'")).toBe(0);
+  });
+
   it("a transient error is retried after a minute and then succeeds, on the same bid with both attempts kept (PRD FR-072)", async () => {
     const m = await match();
     gateway.script = [http(500, null, true), "ok"];
@@ -468,6 +485,52 @@ describe("repairing what a crash leaves behind", () => {
     expect((await orchestrator.reconcile()).expiredLimits).toBe(1);
     expect(await autobidRow()).toMatchObject({ enabled: false, stopped_reason: "time limit reached" });
     await enableAutobid();
+  });
+});
+
+describe("turning autobidding on never works through a backlog", () => {
+  const firstSeen = (projectId: number, at: Date) => pool.query("UPDATE projects SET first_seen_at = $2 WHERE id = $1", [projectId, at]);
+  const enabledAt = async () => (await one<{ enabled_at: Date | null }>("SELECT enabled_at FROM autobid_settings WHERE account_id = $1", [accountId])).enabled_at;
+
+  it("only projects that arrived after it was turned on are bid on: not scheduled, not re-created by the reconciler, and a stale job ends without a bid", async () => {
+    await container.bidding!.queue.clear();
+    await pool.query("UPDATE autobid_settings SET enabled = false WHERE account_id = $1", [accountId]);
+    const early = await match(); // matches while autobidding is off: recorded, not scheduled
+    expect((await evaluation(early.evaluationId)).bid_state).toBe("none");
+
+    advance(30);
+    await enableAutobid();
+    expect((await enabledAt())?.getTime()).toBe(clock.ms);
+    await firstSeen(early.projectId, new Date(clock.ms - 120_000)); // it arrived two minutes before the switch-on
+
+    await container.bidding!.queue.clear();
+    await orchestrator.reconcile(); // matches left over from earlier tests did arrive after the switch-on, so they may be re-created
+    expect((await evaluation(early.evaluationId)).bid_state).toBe("none"); // the backlog project got no job: "scheduled" would show one
+
+    // A job queued in an earlier session is refused when it runs.
+    expect(await orchestrator.process(early.job)).toEqual({ done: true });
+    expect(await count("SELECT count(*) n FROM bids WHERE freelancer_project_id = $1", [early.freelancerId])).toBe(0);
+    expect((await evaluation(early.evaluationId)).bid_state).toBe("none");
+    expect(log.text()).toContain("the project arrived before autobidding was turned on");
+
+    // A project that arrives now is scheduled and bid on as usual.
+    const late = await match();
+    await firstSeen(late.projectId, new Date(clock.ms + 5_000));
+    expect((await evaluation(late.evaluationId)).bid_state).toBe("scheduled");
+    expect(await orchestrator.process(late.job)).toEqual({ done: true });
+    expect(await bidFor(late.freelancerId)).toMatchObject({ status: "simulated", source: "autobid" });
+    await container.bidding!.queue.clear();
+  });
+
+  it("saving the settings while autobidding is already on does not move the cut-off; turning it off and on again does", async () => {
+    const first = await enabledAt();
+    advance(600);
+    await enableAutobid({ delaySeconds: 0 });
+    expect(await enabledAt()).toEqual(first);
+    await container.services.autobid.update(userId, { id: accountId, status: "active", executionMode: "auto" } as never, { enabled: false });
+    advance(60);
+    await enableAutobid();
+    expect((await enabledAt())?.getTime()).toBe(clock.ms);
   });
 });
 

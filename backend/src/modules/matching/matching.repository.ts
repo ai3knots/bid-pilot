@@ -97,9 +97,9 @@ export class MatchingRepository {
   }
 
   /** Matched projects that no bid has been made or finally refused for yet, on accounts set up to bid by themselves. */
-  async dueForBidding(exec: Executor, postedSince: Date): Promise<{ evaluationId: number; accountId: number; projectId: number; postedAt: Date }[]> {
+  async dueForBidding(exec: Executor, postedSince: Date): Promise<{ evaluationId: number; accountId: number; projectId: number; postedAt: Date; firstSeenAt: Date }[]> {
     return exec
-      .select({ evaluationId: projectEvaluations.id, accountId: projectEvaluations.accountId, projectId: projectEvaluations.projectId, postedAt: projects.postedAt })
+      .select({ evaluationId: projectEvaluations.id, accountId: projectEvaluations.accountId, projectId: projectEvaluations.projectId, postedAt: projects.postedAt, firstSeenAt: projects.firstSeenAt })
       .from(projectEvaluations)
       .innerJoin(projects, eq(projects.id, projectEvaluations.projectId))
       .innerJoin(freelancerAccounts, eq(freelancerAccounts.id, projectEvaluations.accountId))

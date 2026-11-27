@@ -38,6 +38,15 @@ export class AutobidService {
   }
 
   /**
+   * When autobidding was last turned on, or null when it is off or predates this record. Autobid only bids on projects that
+   * first reached BidPilot after this moment. Internal to the bidding pipeline, so it is not part of the API view.
+   */
+  async enabledSince(accountId: number): Promise<Date | null> {
+    const row = await this.repo.getOrCreate(this.db, accountId);
+    return row.enabled ? row.enabledAt : null;
+  }
+
+  /**
    * Updates the settings (PRD FR-070 to FR-079). A time limit or bids limit that is sent starts afresh, even if it
    * equals the current one (FR-079): the clock restarts and the placed-bids counter returns to zero. Sending `null`
    * removes the limit; leaving a field out keeps it (FR-076). Nothing places a bid yet, and real bids stay off
@@ -72,6 +81,7 @@ export class AutobidService {
       }
       patch.enabled = true;
       patch.stoppedReason = null;
+      if (!current.enabled) patch.enabledAt = now; // turning it on starts a new session; saving while it is already on does not
     } else if (input.enabled === false) {
       patch.enabled = false;
     }
@@ -138,6 +148,7 @@ export class AutobidService {
       const hours = schedule.stopAfterHours;
       await this.repo.update(this.db, schedule.accountId, {
         enabled: true,
+        enabledAt: now,
         stoppedReason: null,
         timeLimitMinutes: hours === null ? null : hours * 60,
         timeLimitUntil: hours === null ? null : new Date(now.getTime() + hours * 3_600_000),

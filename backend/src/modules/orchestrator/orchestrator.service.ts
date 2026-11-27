@@ -88,11 +88,21 @@ export class Orchestrator implements DecisionListener {
     if (!settings.enabled) return false;
     const [project] = await this.d.projects.facts([projectId]);
     if (!project || project.type !== "fixed") return false; // hourly bids are unverified: manual only
+    if (await this.arrivedBeforeAutobid(accountId, project.firstSeenAt)) return false;
 
     const runAt = Math.max(this.now().getTime(), postedAt.getTime() + settings.delaySeconds * 1000);
     await this.d.queue.enqueue({ accountId, projectId, evaluationId }, runAt - this.now().getTime());
     await this.d.matching.setBidState(evaluationId, "scheduled", new Date(runAt));
     return true;
+  }
+
+  /**
+   * Autobid only bids on projects that first reached BidPilot after it was turned on. Turning it on (or a schedule starting it)
+   * never works through the matches that piled up while it was off, which would be bids on projects that are already crowded.
+   */
+  private async arrivedBeforeAutobid(accountId: number, firstSeenAt: Date): Promise<boolean> {
+    const since = await this.d.autobid.enabledSince(accountId);
+    return since !== null && firstSeenAt.getTime() < since.getTime();
   }
 
   // ---- processing ---------------------------------------------------------------------------------------------
@@ -274,7 +284,12 @@ export class Orchestrator implements DecisionListener {
 
     switch (failure.action) {
       case "skip":
-        await this.d.matching.overrideSkip(evaluationId, [{ code: REASON.PREFERRED_ONLY, message: "Freelancer refused the bid: only Preferred Freelancers can bid" }]);
+        await this.d.matching.overrideSkip(
+          evaluationId,
+          failure.code === "PROJECT_DELETED"
+            ? [{ code: REASON.PROJECT_DELETED, message: "Freelancer says the project was removed" }]
+            : [{ code: REASON.PREFERRED_ONLY, message: "Freelancer refused the bid: only Preferred Freelancers can bid" }],
+        );
         return DONE;
       case "retry":
         if (attempts >= MAX_ATTEMPTS) {
@@ -301,6 +316,8 @@ export class Orchestrator implements DecisionListener {
 
     const settings = await this.d.autobid.get(account.id);
     if (!settings.enabled) return { bidState: "none", note: "autobidding is off" };
+    // A job queued in an earlier session survives a switch off and on; its project still arrived before the current session.
+    if (await this.arrivedBeforeAutobid(account.id, project.firstSeenAt)) return { bidState: "none", note: "the project arrived before autobidding was turned on" };
     if (settings.timeLimitUntil && new Date(settings.timeLimitUntil).getTime() <= now.getTime()) {
       await this.d.autobid.stop(account.id, "time limit reached");
       return { bidState: "none", note: "time limit reached" };
@@ -351,11 +368,16 @@ export class Orchestrator implements DecisionListener {
   async reconcile(): Promise<{ enqueued: number; abandoned: number; expiredLimits: number }> {
     const now = this.now();
     const since = new Date(now.getTime() - this.d.maxProjectAgeSeconds * 2000);
-    const enabled = new Map<number, boolean>();
+    // Per account: null when autobidding is off, else the moment it was turned on (or the epoch for settings that predate that).
+    const sessionStart = new Map<number, Date | null>();
     let enqueued = 0;
     for (const due of await this.d.matching.dueForBidding(since)) {
-      if (!enabled.has(due.accountId)) enabled.set(due.accountId, (await this.d.autobid.get(due.accountId)).enabled);
-      if (!enabled.get(due.accountId)) continue;
+      if (!sessionStart.has(due.accountId)) {
+        const settings = await this.d.autobid.get(due.accountId);
+        sessionStart.set(due.accountId, settings.enabled ? ((await this.d.autobid.enabledSince(due.accountId)) ?? new Date(0)) : null);
+      }
+      const start = sessionStart.get(due.accountId) ?? null;
+      if (start === null || due.firstSeenAt.getTime() < start.getTime()) continue;
       if (await this.schedule(due.accountId, due.projectId, due.evaluationId, due.postedAt)) enqueued++;
     }
 

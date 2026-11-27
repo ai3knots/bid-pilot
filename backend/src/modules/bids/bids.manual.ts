@@ -205,6 +205,7 @@ export class ManualBidService {
   private fail(failure: Extract<Awaited<ReturnType<BidSender["send"]>>, { kind: "failed" }>["failure"]): never {
     switch (failure.action) {
       case "skip":
+        if (failure.code === "PROJECT_DELETED") throw new PreconditionFailedError("Freelancer says this project was removed, so it can no longer be bid on.", { code: "PROJECT_DELETED" });
         throw new PreconditionFailedError("Only Preferred Freelancers can bid on this project.", { code: "PREFERRED_ONLY" });
       case "token_expired":
         throw new PreconditionFailedError("Freelancer no longer accepts this account's token. Enter a new token.", { code: "TOKEN_EXPIRED" });

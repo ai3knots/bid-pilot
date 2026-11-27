@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNLISTED_NOT_PREFERRED, classifyBidError } from "../../src/infra/freelancer/classify.js";
+import { PROJECT_DELETED, UNLISTED_NOT_PREFERRED, classifyBidError } from "../../src/infra/freelancer/classify.js";
 import { LiveBidGateway, RecordingBidGateway } from "../../src/infra/freelancer/bidGateway.js";
 import { LocalRateLimitError } from "../../src/infra/freelancer/rateLimited.js";
 import { FlnError } from "../../src/infra/freelancer/reader.js";
@@ -14,6 +14,12 @@ const REQUEST = { freelancerProjectId: 40_833_189, bidderId: 95_650_018, amount:
 describe("classifyBidError", () => {
   it("a Preferred-only refusal is a skip, not a failure (seen live)", () => {
     expect(classifyBidError(new FlnError("HTTP 403", { status: 403, errorCode: UNLISTED_NOT_PREFERRED }))).toEqual({ action: "skip", code: "PREFERRED_ONLY" });
+  });
+  it("a project removed after it was posted is a skip, not a failure (seen live 2026-11-27)", () => {
+    expect(classifyBidError(new FlnError("HTTP 400", { status: 400, errorCode: PROJECT_DELETED }))).toEqual({ action: "skip", code: "PROJECT_DELETED" });
+    // Only that exact answer: another 400, or the same code on another status, still fails closed.
+    expect(classifyBidError(new FlnError("HTTP 400", { status: 400, errorCode: "ProjectExceptionCodes.SOMETHING_ELSE" })).action).toBe("unrecognised");
+    expect(classifyBidError(new FlnError("HTTP 403", { status: 403, errorCode: PROJECT_DELETED })).action).toBe("unrecognised");
   });
   it("401 means the token no longer works", () => {
     expect(classifyBidError(new FlnError("HTTP 401", { status: 401, fatal: true }))).toEqual({ action: "token_expired" });

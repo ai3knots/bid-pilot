@@ -11,7 +11,7 @@ const toRecord = (r: typeof autobidSchedules.$inferSelect): ScheduleRecord => ({
 
 const valuesOf = (s: ScheduleInput) => ({ days: s.days, startTime: s.startTime, timezone: s.timezone, stopAfterHours: s.stopAfterHours, stopAfterBids: s.stopAfterBids, enabled: s.enabled });
 
-export type AutobidPatch = Partial<Pick<AutobidRecord, "enabled" | "delaySeconds" | "intervalSeconds" | "timeLimitMinutes" | "timeLimitUntil" | "bidsLimit" | "bidsPlaced" | "stoppedReason">>;
+export type AutobidPatch = Partial<Pick<AutobidRecord, "enabled" | "enabledAt" | "delaySeconds" | "intervalSeconds" | "timeLimitMinutes" | "timeLimitUntil" | "bidsLimit" | "bidsPlaced" | "stoppedReason">>;
 
 export class AutobidRepository {
   // ---- schedules ---------------------------------------------------------------------------------------------

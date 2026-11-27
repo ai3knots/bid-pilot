@@ -318,7 +318,7 @@ export const catalog: Record<string, OperationDoc> = {
     headers: [idempotency],
     errors: {
       409: "`BID_EXISTS` (already bid on this project), `BID_IN_FLIGHT` (another bid for this account is being placed) or `IN_PROGRESS` (the same Idempotency-Key is still running). See `error.details.code`.",
-      412: "A precondition failed. `error.details.code` is one of `TOKEN_EXPIRED`, `RESTRICTED`, `HOURLY_UNVERIFIED`, `ALLOWANCE_USED`, `PREFERRED_ONLY`, `QUALITY_FAILED`, or the reason a proposal or price could not be built.",
+      412: "A precondition failed. `error.details.code` is one of `TOKEN_EXPIRED`, `RESTRICTED`, `HOURLY_UNVERIFIED`, `ALLOWANCE_USED`, `PREFERRED_ONLY`, `PROJECT_DELETED`, `QUALITY_FAILED`, or the reason a proposal or price could not be built.",
       429: "BidPilot is close to Freelancer's rate limit. `Retry-After` says when to retry. Nothing was sent.",
       502: "Freelancer could not be reached (`TRANSIENT`, nothing was sent) or refused the bid for a reason BidPilot does not recognise (`REFUSED`, recorded).",
     },

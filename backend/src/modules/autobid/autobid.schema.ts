@@ -14,6 +14,11 @@ export const autobidSettings = pgTable(
       .primaryKey()
       .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
     enabled: boolean("enabled").notNull().default(false),
+    /**
+     * When autobidding was last turned on (by a person or a schedule). Only projects that first reached BidPilot after this
+     * moment are bid on, so switching it on never works through a backlog of older matches. Null for settings that predate it.
+     */
+    enabledAt: timestamp("enabled_at", { withTimezone: true }),
     /** Seconds between a project's posting and the first bid attempt (FR-071; 60 recommended). */
     delaySeconds: integer("delay_seconds").notNull().default(60),
     /** Seconds between consecutive automatic bids (FR-073). */
