@@ -1,13 +1,14 @@
 import { Router } from "express";
 import { validate } from "../../shared/http/validate.js";
 import type { BidsController } from "./bids.controller.js";
-import { bidIdParam, bidSettingsBody, exportQuery, historyQuery, placeBidBody, previewBody, projectParams, statsQuery } from "./bids.dto.js";
+import { bidIdParam, bidSettingsBody, exportQuery, historyQuery, placeBidBody, previewBody, projectParams, statsQuery, summaryQuery } from "./bids.dto.js";
 
 /** Mounted at /accounts/:accountId/bids: the bid history (My Projects) and the monthly allowance. */
 export function bidsRoutes(controller: BidsController): Router {
   const router = Router({ mergeParams: true });
   router.get("/", validate({ query: historyQuery }), controller.history);
   router.get("/allowance", controller.allowance);
+  router.get("/summary", validate({ query: summaryQuery }), controller.summary);
   router.get("/stats", validate({ query: statsQuery }), controller.stats);
   router.get("/export", validate({ query: exportQuery }), controller.export);
   router.get("/settings", controller.getSettings);

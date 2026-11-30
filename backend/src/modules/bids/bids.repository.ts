@@ -1,15 +1,48 @@
-import { and, desc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { compact } from "../../shared/domain/object.js";
 import { numberToNumeric } from "../../shared/domain/money.js";
+import { likePattern } from "../../shared/http/pagination.js";
 import { bidAttempts, bidSettings, bids } from "./bids.schema.js";
 import { withinRange } from "../../infra/db/dateRange.js";
-import type { BidRecord, BidSettings, BidStatus, DateRange, NewBid } from "./bids.types.js";
+import { BID_STATES, SOURCES_OF_MODE, type BidFilter, type BidState } from "./bids.state.js";
+import type { BidRecord, BidSettings, BidStatus, BidSummary, DateRange, NewBid } from "./bids.types.js";
 
 const num = (v: number | null): string | null => (v === null ? null : numberToNumeric(v));
 
 /** The bids created on those calendar dates in that time zone. */
 const within = (r: DateRange): SQL => withinRange(bids.createdAt, r);
+
+/** The rows that are in one state (see `stateOf`: placed, withdrawn and vanished are all `status = 'placed'`). */
+const inState = (s: BidState): SQL => {
+  switch (s) {
+    case "placed":
+      return sql`(${bids.status} = 'placed' and ${bids.vanishedAt} is null and ${bids.withdrawnAt} is null)`;
+    case "vanished":
+      return sql`(${bids.status} = 'placed' and ${bids.vanishedAt} is not null)`;
+    case "withdrawn":
+      return sql`(${bids.status} = 'placed' and ${bids.withdrawnAt} is not null and ${bids.vanishedAt} is null)`;
+    default:
+      return sql`${bids.status} = ${s}`;
+  }
+};
+
+/** A word of the title, or (for digits only) the Freelancer project number. */
+const matchesSearch = (q: string): SQL => {
+  const title = sql`${bids.projectTitle} ilike ${likePattern(q)} escape '\\'`;
+  return /^\d{1,15}$/.test(q) ? (or(title, eq(bids.freelancerProjectId, Number(q))) as SQL) : title;
+};
+
+/** The conditions a filter stands for. `ignoreState` leaves the state out, for the summary that counts every state. */
+const conditions = (f: BidFilter, ignoreState = false): (SQL | undefined)[] => [
+  f.range ? within(f.range) : undefined,
+  f.state && !ignoreState ? inState(f.state) : undefined,
+  f.mode ? inArray(bids.source, [...SOURCES_OF_MODE[f.mode]]) : undefined,
+  f.q ? matchesSearch(f.q) : undefined,
+];
+
+/** Bids that were actually sent: placed, then perhaps withdrawn or gone; or simulated. */
+const SENT = sql`${bids.status} in ('placed', 'simulated')`;
 
 /** A bid read back from Freelancer that BidPilot did not place. */
 export interface ExternalBidRow {
@@ -96,6 +129,10 @@ export class BidsRepository {
       aiModel: b.ai?.model ?? null,
       aiInputTokens: b.ai?.inputTokens ?? null,
       aiOutputTokens: b.ai?.outputTokens ?? null,
+      priceSource: b.priceSource ?? null,
+      skillId: b.skill?.id ?? null,
+      skillName: b.skill?.name ?? null,
+      aiFallback: b.aiFallback ?? null,
       status: "pending" as const,
     };
     const [row] = await exec
@@ -205,17 +242,23 @@ export class BidsRepository {
   }
 
   /** The bids BidPilot placed (not read back from Freelancer) since a moment that have a Freelancer bid id, to check they still exist there. */
-  async placedWithFreelancerIdSince(exec: Executor, accountId: number, since: Date): Promise<{ id: number; freelancerBidId: number; placedAt: Date; vanishedAt: Date | null }[]> {
+  async placedWithFreelancerIdSince(exec: Executor, accountId: number, since: Date): Promise<{ id: number; freelancerBidId: number; placedAt: Date; vanishedAt: Date | null; withdrawnAt: Date | null }[]> {
     const rows = await exec
-      .select({ id: bids.id, freelancerBidId: bids.freelancerBidId, placedAt: bids.placedAt, vanishedAt: bids.vanishedAt })
+      .select({ id: bids.id, freelancerBidId: bids.freelancerBidId, placedAt: bids.placedAt, vanishedAt: bids.vanishedAt, withdrawnAt: bids.withdrawnAt })
       .from(bids)
       .where(and(eq(bids.accountId, accountId), eq(bids.status, "placed"), sql`${bids.source} <> 'external'`, isNotNull(bids.freelancerBidId), isNotNull(bids.placedAt), gte(bids.placedAt, since)));
-    return rows.flatMap((r) => (r.freelancerBidId !== null && r.placedAt !== null ? [{ id: r.id, freelancerBidId: r.freelancerBidId, placedAt: r.placedAt, vanishedAt: r.vanishedAt }] : []));
+    return rows.flatMap((r) => (r.freelancerBidId !== null && r.placedAt !== null ? [{ id: r.id, freelancerBidId: r.freelancerBidId, placedAt: r.placedAt, vanishedAt: r.vanishedAt, withdrawnAt: r.withdrawnAt }] : []));
   }
 
   async markVanished(exec: Executor, ids: readonly number[], at: Date | null): Promise<void> {
     if (!ids.length) return;
     await exec.update(bids).set({ vanishedAt: at }).where(inArray(bids.id, [...ids]));
+  }
+
+  /** Marks (or, with null, clears) the bids the bidder retracted. */
+  async markWithdrawn(exec: Executor, ids: readonly number[], at: Date | null): Promise<void> {
+    if (!ids.length) return;
+    await exec.update(bids).set({ withdrawnAt: at }).where(inArray(bids.id, [...ids]));
   }
 
   /** Bids really placed since a moment, for the monthly allowance. Simulated bids never count: they used nothing. */
@@ -228,23 +271,63 @@ export class BidsRepository {
     return row?.n ?? 0;
   }
 
-  /** Newest first, keyset-paginated on (created_at, id), optionally only the bids made on some calendar dates. */
-  async list(exec: Executor, accountId: number, limit: number, after?: { createdAt: Date; id: number }, range?: DateRange): Promise<BidRecord[]> {
+  /** Newest first, keyset-paginated on (created_at, id), narrowed by the filter (dates, state, who made it, a search). */
+  async list(exec: Executor, accountId: number, limit: number, after?: { createdAt: Date; id: number }, filter: BidFilter = {}): Promise<BidRecord[]> {
     return exec
       .select()
       .from(bids)
-      .where(and(eq(bids.accountId, accountId), range ? within(range) : undefined, after ? sql`(${bids.createdAt}, ${bids.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined))
+      .where(and(eq(bids.accountId, accountId), ...conditions(filter), after ? sql`(${bids.createdAt}, ${bids.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined))
       .orderBy(desc(bids.createdAt), desc(bids.id))
       .limit(limit + 1);
   }
 
-  /** How many rows the history has for the account (every status, as the list does), optionally only those made on some calendar dates. */
-  async count(exec: Executor, accountId: number, range?: DateRange): Promise<number> {
+  /** How many rows the history has for the account under the filter (every status, as the list does). */
+  async count(exec: Executor, accountId: number, filter: BidFilter = {}): Promise<number> {
     const [row] = await exec
       .select({ n: sql<number>`count(*)::int` })
       .from(bids)
-      .where(and(eq(bids.accountId, accountId), range ? within(range) : undefined));
+      .where(and(eq(bids.accountId, accountId), ...conditions(filter)));
     return row?.n ?? 0;
+  }
+
+  /**
+   * The numbers above the history. They follow the dates, who made the bid and the search, but not the state, so each state's count
+   * is what choosing it would show. The average is per currency: amounts in different currencies are never mixed.
+   */
+  async summary(exec: Executor, accountId: number, filter: BidFilter = {}): Promise<BidSummary> {
+    const where = and(eq(bids.accountId, accountId), ...conditions(filter, true));
+    const counted = (cond: SQL) => sql<number>`(count(*) filter (where ${cond}))::int`;
+    const [row] = await exec
+      .select({
+        total: sql<number>`count(*)::int`,
+        placed: counted(inState("placed")),
+        simulated: counted(inState("simulated")),
+        failed: counted(inState("failed")),
+        pending: counted(inState("pending")),
+        withdrawn: counted(inState("withdrawn")),
+        vanished: counted(inState("vanished")),
+        sent: counted(SENT),
+        sealed: counted(sql`${SENT} and ${bids.sealed}`),
+        ai: counted(sql`${SENT} and ${bids.source} <> 'external' and ${bids.kind} = 'ai'`),
+        template: counted(sql`${SENT} and ${bids.source} <> 'external' and ${bids.kind} = 'basic'`),
+        external: counted(sql`${SENT} and ${bids.source} = 'external'`),
+      })
+      .from(bids)
+      .where(where);
+    const averages = await exec
+      .select({ currency: bids.currencyCode, count: sql<number>`count(*)::int`, average: sql<string>`avg(${bids.amount})` })
+      .from(bids)
+      .where(and(where, SENT))
+      .groupBy(bids.currencyCode)
+      .orderBy(desc(sql`count(*)`), bids.currencyCode);
+    const n = (v: number | undefined): number => v ?? 0;
+    const states = Object.fromEntries(BID_STATES.map((s) => [s, n(row?.[s])])) as Record<BidState, number>;
+    return {
+      total: n(row?.total),
+      states,
+      sent: { count: n(row?.sent), sealed: n(row?.sealed), ai: n(row?.ai), template: n(row?.template), external: n(row?.external) },
+      averages: averages.map((a) => ({ currency: a.currency, count: a.count, average: Math.round(Number(a.average) * 100) / 100 })),
+    };
   }
 
   /** Per calendar day (in the range's time zone): bids by kind and source, and AI tokens. Days with no bids are absent. */
@@ -283,12 +366,15 @@ export class BidsRepository {
     return rows.map((r) => ({ ...r, model: r.model ?? "unknown" }));
   }
 
-  /** The bids made on some calendar dates (placed or simulated), newest first, for the spreadsheet. Fetches one more than `limit` so a caller can tell it was too many. */
-  async listForExport(exec: Executor, accountId: number, range: DateRange, limit: number): Promise<BidRecord[]> {
+  /**
+   * The bids under the filter, newest first, for the spreadsheet. `onlySent` leaves out failed and pending ones (the spreadsheet's
+   * original meaning, kept when the person does not choose a state). Fetches one more than `limit` so a caller can tell it was too many.
+   */
+  async listForExport(exec: Executor, accountId: number, filter: BidFilter & { range: DateRange }, limit: number, onlySent: boolean): Promise<BidRecord[]> {
     return exec
       .select()
       .from(bids)
-      .where(and(eq(bids.accountId, accountId), sql`${bids.status} in ('placed', 'simulated')`, within(range)))
+      .where(and(eq(bids.accountId, accountId), onlySent ? SENT : undefined, ...conditions(filter)))
       .orderBy(desc(bids.createdAt), desc(bids.id))
       .limit(limit + 1);
   }

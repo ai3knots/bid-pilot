@@ -133,6 +133,50 @@ export interface BidRow {
   profile: { freelancerProfileId: number; name: string } | null;
   /** When BidPilot found this placed bid gone from Freelancer (its project was deleted); null while it still exists. */
   vanishedAt: string | null;
+  /** When BidPilot found the bidder retracted this placed bid; null while it stands. */
+  withdrawnAt: string | null;
+  /** What the bid is now: the status, refined by `vanishedAt` and `withdrawnAt`. */
+  state: BidState;
+  /** In plain words, why a failed bid did not go out. */
+  reason: string | null;
+  /** What set the amount; null for bids made before this was kept and for bids placed on Freelancer directly. */
+  priceSource: BidPriceSource | null;
+  /** The skill the proposal was written around. */
+  skill: { id: number; name: string } | null;
+  /** Why an AI proposal became a template one (a code), or null. */
+  aiFallback: string | null;
+}
+
+export type BidState = "placed" | "simulated" | "failed" | "pending" | "withdrawn" | "vanished";
+export type BidMode = "auto" | "manual" | "external";
+export type BidPriceSource = "skill_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula" | "manual";
+
+export interface BidAttempt {
+  attemptNo: number;
+  startedAt: string;
+  durationMs: number;
+  httpStatus: number | null;
+  errorCode: string | null;
+  /** What Freelancer said, in plain words; null for a success. */
+  message: string | null;
+  retryable: boolean;
+  outcome: "success" | "simulated" | "retry" | "skip" | "failed" | string;
+}
+
+/** One bid in full (`GET /bids/:id`). */
+export interface BidDetail extends BidRow {
+  text: string;
+  templateIds: number[];
+  ai: { templateId: number | null; model: string | null; inputTokens: number | null; outputTokens: number | null } | null;
+  attempts: BidAttempt[];
+}
+
+/** The numbers above the history (`GET /bids/summary`); every state is counted whatever state is chosen. */
+export interface BidSummary {
+  total: number;
+  states: Record<BidState, number>;
+  sent: { count: number; sealed: number; ai: number; template: number; external: number };
+  averages: { currency: string; count: number; average: number }[];
 }
 
 export interface SetupChecks {

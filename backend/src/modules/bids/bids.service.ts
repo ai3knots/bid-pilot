@@ -1,4 +1,5 @@
 import type { Db } from "../../infra/db/client.js";
+import { describeErrorCode } from "../../infra/freelancer/classify.js";
 import { numericToNumber } from "../../shared/domain/money.js";
 import type { Rng } from "../../shared/domain/random.js";
 import { toXlsx } from "../../infra/files/xlsx.js";
@@ -14,7 +15,8 @@ import { allowanceStatus, allowanceWindowStart, chooseAllowance, type AllowanceV
 import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidsRepository, DayStats } from "./bids.repository.js";
-import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidSettings, type BidStats, type BidView, type DateRange, type NewBid } from "./bids.types.js";
+import { stateOf, type BidFilter } from "./bids.state.js";
+import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidSettings, type BidStats, type BidSummary, type BidView, type DateRange, type NewBid } from "./bids.types.js";
 
 /** The most bids one spreadsheet holds. */
 export const EXPORT_MAX_ROWS = 5000;
@@ -65,6 +67,12 @@ const toView = (b: BidRecord): BidView => {
     aiModel: b.aiModel,
     profile: b.freelancerProfileId !== null && b.profileName !== null ? { freelancerProfileId: b.freelancerProfileId, name: b.profileName } : null,
     vanishedAt: b.vanishedAt?.toISOString() ?? null,
+    withdrawnAt: b.withdrawnAt?.toISOString() ?? null,
+    state: stateOf(b),
+    reason: b.status === "failed" ? describeErrorCode(b.errorCode) : null,
+    priceSource: b.priceSource,
+    skill: b.skillId !== null && b.skillName !== null ? { id: b.skillId, name: b.skillName } : null,
+    aiFallback: b.aiFallback,
   };
 };
 
@@ -144,25 +152,33 @@ export class BidsService {
     return { project, client, evaluation, sent: false, plan, alreadyBid: existing !== null && existing.status !== "failed", profile, sealed };
   }
 
-  /** The bid history, newest first. `total` counts every bid in the range (not just this page). */
-  async history(accountId: number, opts: { limit: number; cursor?: string | undefined; range?: DateRange | undefined }): Promise<{ items: BidView[]; nextCursor: string | null; total: number }> {
+  /** The bid history, newest first. `total` counts every bid under the filter (not just this page). */
+  async history(accountId: number, opts: { limit: number; cursor?: string | undefined; filter?: BidFilter | undefined }): Promise<{ items: BidView[]; nextCursor: string | null; total: number }> {
     const after = opts.cursor ? decodeKeyset(opts.cursor) : undefined;
-    const [rows, total] = await Promise.all([this.repo.list(this.db, accountId, opts.limit, after ? { createdAt: after.at, id: after.id } : undefined, opts.range), this.repo.count(this.db, accountId, opts.range)]);
+    const filter = opts.filter ?? {};
+    const [rows, total] = await Promise.all([this.repo.list(this.db, accountId, opts.limit, after ? { createdAt: after.at, id: after.id } : undefined, filter), this.repo.count(this.db, accountId, filter)]);
     const page = rows.slice(0, opts.limit);
     const last = page.at(-1);
     return { items: page.map(toView), nextCursor: rows.length > opts.limit && last ? encodeKeyset(last.createdAt, last.id) : null, total };
   }
 
+  /** The numbers above the history: bids per state, how many were sealed or written by AI, and the average amount per currency. Follows every filter but the state. */
+  summary(accountId: number, filter: BidFilter = {}): Promise<BidSummary> {
+    return this.repo.summary(this.db, accountId, filter);
+  }
+
   /**
-   * The bids made on some calendar dates (placed or simulated; never failed or pending ones) as a spreadsheet. Times are in
-   * the person's time zone. A range with more bids than a sheet should hold is refused rather than cut short.
+   * The bids made on some calendar dates as a spreadsheet, optionally narrowed like the history. Times are in the person's time
+   * zone. Without a `state` it holds the bids that were sent (placed, simulated, withdrawn or gone), as it always has; `state: "all"`
+   * adds the failed and pending ones. A range with more bids than a sheet should hold is refused rather than cut short.
    */
-  async exportSpreadsheet(accountId: number, range: DateRange): Promise<{ bytes: Buffer; rows: number }> {
-    const rows = await this.repo.listForExport(this.db, accountId, range, EXPORT_MAX_ROWS);
+  async exportSpreadsheet(accountId: number, filter: BidFilter & { range: DateRange }, state: BidFilter["state"] | "all" | undefined): Promise<{ bytes: Buffer; rows: number }> {
+    const narrowed = { ...filter, state: state === "all" ? undefined : state };
+    const rows = await this.repo.listForExport(this.db, accountId, narrowed, EXPORT_MAX_ROWS, state === undefined);
     if (rows.length > EXPORT_MAX_ROWS) {
       throw new PreconditionFailedError(`That range has more than ${EXPORT_MAX_ROWS} bids. Choose a shorter range.`, { code: "TOO_MANY_ROWS", limit: EXPORT_MAX_ROWS });
     }
-    return { bytes: await toXlsx(EXPORT_HEADERS, exportRows(rows, range.tz), EXPORT_WIDTHS), rows: rows.length };
+    return { bytes: await toXlsx(EXPORT_HEADERS, exportRows(rows, filter.range.tz), EXPORT_WIDTHS), rows: rows.length };
   }
 
   /** One of the account's bids in full. Another account's bid answers 404, like a bid that does not exist. */
@@ -175,7 +191,7 @@ export class BidsService {
       text: bid.description,
       templateIds: bid.templateIds,
       ai: bid.kind === "ai" ? { templateId: bid.aiTemplateId, model: bid.aiModel, inputTokens: bid.aiInputTokens, outputTokens: bid.aiOutputTokens } : null,
-      attempts: attempts.map((a) => ({ attemptNo: a.attemptNo, startedAt: a.startedAt.toISOString(), durationMs: a.durationMs, httpStatus: a.httpStatus, errorCode: a.errorCode, retryable: a.retryable, outcome: a.outcome })),
+      attempts: attempts.map((a) => ({ attemptNo: a.attemptNo, startedAt: a.startedAt.toISOString(), durationMs: a.durationMs, httpStatus: a.httpStatus, errorCode: a.errorCode, message: describeErrorCode(a.errorCode), retryable: a.retryable, outcome: a.outcome })),
     };
   }
 

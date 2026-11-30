@@ -19,6 +19,7 @@ import { Link } from "react-router-dom";
 import { useAccount } from "@/account/AccountContext";
 import { api, API_BASE, ApiError } from "@/api/client";
 import type { BidRow } from "@/api/types";
+import { BidDrawer } from "@/components/bids/BidDrawer";
 import { MyBidsTable } from "@/components/bids/MyBidsTable";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Field } from "@/components/ui/field";
@@ -37,7 +38,7 @@ export function DashboardPage() {
   const [to, setTo] = useState(isoDaysAgo(0));
   const [rows, setRows] = useState<BidRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [detail, setDetail] = useState<{ id: number; text: string } | null>(null);
+  const [openBid, setOpenBid] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<{ totals: { count: number; ai: number; basic: number; external: number } } | null>(null);
   const [allowance, setAllowance] = useState<{ used: number; limit: number | null; remaining: number | null } | null>(null);
@@ -68,20 +69,6 @@ export function DashboardPage() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  const openDetail = async (id: number) => {
-    if (accountId == null) return;
-    if (detail?.id === id) {
-      setDetail(null);
-      return;
-    }
-    try {
-      const { data } = await api<{ text: string }>(`/accounts/${accountId}/bids/${id}`);
-      setDetail({ id, text: data.text });
-    } catch (e) {
-      toaster.create({ title: e instanceof ApiError ? e.message : "Could not load bid", type: "error" });
-    }
-  };
 
   if (accountId == null) {
     return (
@@ -362,9 +349,10 @@ export function DashboardPage() {
             </Card.Body>
           </Card.Root>
         ) : (
-          <MyBidsTable rows={rows} onViewBid={(id) => void openDetail(id)} detail={detail} />
+          <MyBidsTable rows={rows} onViewBid={setOpenBid} />
         )}
       </Stack>
+      <BidDrawer accountId={accountId} bidId={openBid} onClose={() => setOpenBid(null)} />
     </Stack>
   );
 }

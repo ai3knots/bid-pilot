@@ -328,13 +328,25 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /accounts/{accountId}/bids": {
     summary: "Bid history (My Projects)",
     description: [
-      "Bids recorded for the account, newest first, including failed and pending ones (their `status` and `errorCode` say what happened). Cursor paging: pass `meta.nextCursor` back as `cursor`. `meta.total` counts every row in the range, not just this page.",
+      "Bids recorded for the account, newest first, including failed and pending ones (their `status` and `errorCode` say what happened). Cursor paging: pass `meta.nextCursor` back as `cursor`. `meta.total` counts every row under the filter, not just this page.",
+      "",
+      "Narrow it with `status` (one of `placed`, `simulated`, `failed`, `pending`, `withdrawn`, `vanished`), `mode` (`auto` for autobid, `manual` for a person using BidPilot, `external` for a bid placed directly on freelancer.com) and `q` (a word of the project title, or a Freelancer project number). `state` on each row is `status` refined: a placed bid that Freelancer later deleted with its project is `vanished`, and one the bidder retracted is `withdrawn`. `reason` says in plain words why a failed bid did not go out.",
       "",
       "`from` and `to` are calendar dates (YYYY-MM-DD, inclusive, both or neither) read in the time zone `tz` (an IANA name such as Asia/Karachi, default UTC), so \"today\" means the person's today. A range may cover at most 92 days.",
       "",
-      "Each row carries what was copied from the project when the bid was made: type, a short summary, skills, `seoUrl`/`link`, the client's country, city, rating and review count, plus `periodUnit` (`days` for fixed, `hr_week` for hourly — Freelancer's bid `period` means hours/week on hourly projects). Bids made before these were captured show null for the newer fields. The proposal text is not in the list; open one bid for it.",
+      "Each row carries what was copied from the project when the bid was made: type, a short summary, skills, `seoUrl`/`link`, the client's country, city, rating and review count, plus `periodUnit` (`days` for fixed, `hr_week` for hourly — Freelancer's bid `period` means hours/week on hourly projects). Bids made before these were captured show null for the newer fields. `priceSource` says what set the amount (`skill_rule`, `category_rule`, `currency_rule`, `fixed_rule`, `formula`, or `manual` when the person typed it), `skill` is the skill the proposal was written around, `profile` the Freelancer profile it was linked to and `aiFallback` why an AI proposal became a template one. The proposal text is not in the list; open one bid for it.",
     ].join("\n"),
     returns: "A page of bids.",
+    errors: { 400: "A half range, a backwards range, a range over 92 days, a bad date or an unknown time zone." },
+  },
+  "GET /accounts/{accountId}/bids/summary": {
+    summary: "Bid history summary",
+    description: [
+      "The numbers above the bid history for the same dates (`from`, `to`, `tz`), `mode` and `q` as the list: `total` rows, rows per `states` (placed, simulated, failed, pending, withdrawn, vanished), and, for the bids that were sent, how many were sealed, written by AI, written from templates or placed directly on Freelancer.",
+      "",
+      "It does not take `status`: every state is counted, so each count is what choosing that state in the list would show. `averages` gives the average bid amount per currency (most bids first); amounts in different currencies are never mixed.",
+    ].join("\n"),
+    returns: "The counts and the averages.",
     errors: { 400: "A half range, a backwards range, a range over 92 days, a bad date or an unknown time zone." },
   },
   "GET /accounts/{accountId}/bids/stats": {
@@ -350,13 +362,13 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /accounts/{accountId}/bids/export": {
     summary: "Export bids to a spreadsheet",
     description:
-      "The bids made on a range of calendar dates (`from` and `to`, both required, at most 31 days, read in `tz`) as an `.xlsx` file, newest first: times in the person's zone, the amount and currency, how it was made (BidPilot, edited by hand, or placed directly on Freelancer), and the status. Only bids actually made are included (placed or simulated; never failed or pending). Text is written as text, so a project title that begins with `=` is shown as written and never evaluated by Excel.",
+      "The bids made on a range of calendar dates (`from` and `to`, both required, at most 31 days, read in `tz`) as an `.xlsx` file, newest first: times in the person's zone, the amount and currency, how it was made (BidPilot, edited by hand, or placed directly on Freelancer), and the status. Without `status` only bids that were sent are included (placed, simulated, withdrawn or vanished; never failed or pending); `status=all` adds failed and pending ones and any other `status` holds just that state, and `mode` and `q` narrow it as they do the list. Besides the original columns it has the result, the plain-words reason a bid failed, the profile, the skill, what set the price, and whether the proposal was AI or a template. Text is written as text, so a project title that begins with `=` is shown as written and never evaluated by Excel.",
     file: { mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", description: "The spreadsheet, as a download named bids-<from>-to-<to>.xlsx." },
     errors: { 400: "A missing or backwards range, more than 31 days, a bad date or an unknown time zone.", 412: "More than 5000 bids in the range (`error.details.code` is `TOO_MANY_ROWS`). Choose a shorter range." },
   },
   "GET /accounts/{accountId}/bids/{id}": {
     summary: "One bid in full",
-    description: "The proposal text that was sent, the templates or AI template and model behind it, and every attempt at sending it (status, error, whether it could be retried). Another account's bid answers 404.",
+    description: "The proposal text that was sent, the templates or AI template and model behind it, and every attempt at sending it (status, error, a plain-words `message` for the error, whether it could be retried), plus the list fields (`state`, `reason`, `priceSource`, `skill`, `profile`). Another account's bid answers 404.",
     returns: "The bid with its text and attempts.",
   },
   "GET /accounts/{accountId}/bids/allowance": {

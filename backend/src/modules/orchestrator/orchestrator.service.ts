@@ -204,6 +204,9 @@ export class Orchestrator implements DecisionListener {
       ai: plan.ai,
       profile,
       sealed,
+      priceSource: plan.priceSource,
+      skill: plan.skill,
+      aiFallback: plan.fallback?.reason ?? null,
     });
     if (!bid) {
       await this.d.matching.setBidState(evaluationId, "done");

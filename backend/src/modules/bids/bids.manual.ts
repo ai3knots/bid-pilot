@@ -14,7 +14,7 @@ import { checkProposalQuality } from "../proposals/index.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidSender } from "./bids.sender.js";
 import type { BidsService } from "./bids.service.js";
-import { snapshotOf, type AiUsage, type BidEvents, type BidSource, type BidView } from "./bids.types.js";
+import { snapshotOf, type AiUsage, type BidEvents, type BidPriceSource, type BidSource, type BidView } from "./bids.types.js";
 
 const LOCK_TTL_MS = 120_000;
 const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
@@ -127,6 +127,9 @@ export class ManualBidService {
     let amount = input.amount;
     let periodDays = input.periodDays;
     let focusSkillId = input.skillId; // the skill the proposal is written around: it steers which profile the bid is linked to
+    let focusSkill: { id: number; name: string } | null = null; // the same skill with its name, kept on the bid
+    let priceSource: BidPriceSource | null = input.amount !== undefined ? "manual" : null; // what set the price: the person, or the rules
+    let aiFallback: string | null = null;
     if (text === undefined) {
       const plan = await this.d.planner.plan(account, project, client, this.rng, { ...(input.skillId !== undefined ? { skillId: input.skillId } : {}), ...(input.mode ? { mode: input.mode } : {}), bidInfo });
       if (!plan.ok) throw new PreconditionFailedError(`A proposal could not be built: ${plan.detail}`, { code: plan.reason, detail: plan.detail });
@@ -136,6 +139,9 @@ export class ManualBidService {
       kind = plan.kind;
       ai = plan.ai;
       focusSkillId = plan.skill.id;
+      focusSkill = plan.skill;
+      aiFallback = plan.fallback?.reason ?? null;
+      priceSource ??= plan.priceSource;
       amount ??= plan.amount;
       periodDays ??= plan.periodDays;
     } else {
@@ -145,6 +151,7 @@ export class ManualBidService {
       if (amount === undefined || periodDays === undefined) {
         const quote = await this.d.planner.quote(account, project, bidInfo, this.rng, input.skillId);
         if ("ok" in quote) throw new PreconditionFailedError(`A price could not be worked out: ${quote.detail}`, { code: quote.reason });
+        priceSource ??= quote.priceSource;
         amount ??= quote.amount;
         periodDays ??= quote.periodDays;
       }
@@ -178,6 +185,9 @@ export class ManualBidService {
       ai,
       profile,
       sealed,
+      priceSource,
+      skill: focusSkill,
+      aiFallback,
     });
     if (!reserved) throw new ConflictError("You have already bid on this project.", { code: "BID_EXISTS" });
 

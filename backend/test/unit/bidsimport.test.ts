@@ -157,6 +157,11 @@ const bid = (over: Partial<BidRecord> = {}): BidRecord =>
     freelancerProfileId: null,
     profileName: null,
     vanishedAt: null,
+    withdrawnAt: null,
+    priceSource: null,
+    skillId: null,
+    skillName: null,
+    aiFallback: null,
     sealed: false,
     source: "quick",
     kind: "basic",
@@ -186,10 +191,25 @@ describe("the bid spreadsheet", () => {
 
   it("makes one row per bid with numbers as numbers, the delay in seconds, and who made it", () => {
     const [row] = exportRows([bid()], "UTC");
-    expect(row).toEqual(["2026-11-24 20:20", "2026-11-24 20:18", 150, "Build a shop", "fixed", 20, "USD", 7, 23, 19, 10, 30, "BidPilot", "Basic", "Placed", "No"]);
+    expect(row?.slice(0, 16)).toEqual(["2026-11-24 20:20", "2026-11-24 20:18", 150, "Build a shop", "fixed", 20, "USD", 7, 23, 19, 10, 30, "BidPilot", "Basic", "Placed", "No"]);
     expect(row).toHaveLength(EXPORT_HEADERS.length);
-    expect(exportRows([bid({ source: "external", sealed: true, status: "placed" })], "UTC")[0]?.slice(12)).toEqual(["Custom bid", "Basic", "Placed", "Yes"]);
-    expect(exportRows([bid({ source: "autobid", kind: "ai", status: "simulated" })], "UTC")[0]?.slice(12)).toEqual(["BidPilot (auto)", "AI", "Simulated", "No"]);
+    expect(exportRows([bid({ source: "external", sealed: true, status: "placed" })], "UTC")[0]?.slice(12, 16)).toEqual(["Custom bid", "Basic", "Placed", "Yes"]);
+    expect(exportRows([bid({ source: "autobid", kind: "ai", status: "simulated" })], "UTC")[0]?.slice(12, 16)).toEqual(["BidPilot (auto)", "AI", "Simulated", "No"]);
+  });
+
+  it("adds the result, the reason, the profile, the skill, what set the price and how the proposal was written at the end", () => {
+    const tail = (b: BidRecord) => exportRows([b], "UTC")[0]?.slice(16);
+    expect(tail(bid())).toEqual(["Placed", "", "", "", "", "Template", "", 100, 5]);
+    expect(tail(bid({ vanishedAt: new Date("2026-11-25T00:00:00Z"), withdrawnAt: new Date("2026-11-25T00:00:00Z") }))?.[0]).toBe("Vanished");
+    expect(tail(bid({ withdrawnAt: new Date("2026-11-25T00:00:00Z") }))?.[0]).toBe("Withdrawn");
+    const full = tail(bid({ source: "autobid", kind: "ai", aiModel: "m-1", profileName: "Web", skillName: "PHP", priceSource: "skill_rule", freelancerProfileId: 4 }));
+    expect(full).toEqual(["Placed", "", "Web", "PHP", "Skill price", "AI", "m-1", 100, 5]);
+    expect(tail(bid({ kind: "basic", aiFallback: "AI_UNAVAILABLE" }))?.[5]).toBe("Template (AI fell back)");
+    expect(tail(bid({ source: "external" }))?.[5]).toBe("Written on Freelancer");
+    const failed = tail(bid({ status: "failed", errorCode: "PREFERRED_ONLY", freelancerBidId: null }));
+    expect(failed?.[0]).toBe("Failed");
+    expect(failed?.[1]).toBe("Only Preferred Freelancers can bid on this project.");
+    expect(exportRows([bid({ status: "failed" })], "UTC")[0]?.[14]).toBe("Failed");
   });
 
   it("copes with a bid that has no average, count or budget", () => {

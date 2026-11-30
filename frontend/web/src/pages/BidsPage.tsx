@@ -1,93 +1,134 @@
-import {
-  Button,
-  Card,
-  EmptyState,
-  HStack,
-  Input,
-  SimpleGrid,
-  Stack,
-  Stat,
-  Text,
-} from "@chakra-ui/react";
-import { useCallback, useEffect, useState } from "react";
-import { LuDownload, LuInbox } from "react-icons/lu";
+import { Button, Card, EmptyState, HStack, Stack, Text } from "@chakra-ui/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LuDownload, LuInbox, LuRefreshCw } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, apiBlob, ApiError } from "@/api/client";
-import type { BidRow } from "@/api/types";
+import type { BidRow, BidSummary } from "@/api/types";
+import { BidDrawer } from "@/components/bids/BidDrawer";
+import { BidFilters } from "@/components/bids/BidFilters";
+import { initialFilters, rangeProblem, type BidFilterValue } from "@/components/bids/bidFilterState";
+import { BidSummaryBar } from "@/components/bids/BidSummaryBar";
+import { browserZone, MAX_EXPORT_DAYS, rangeDays } from "@/components/bids/bidMeta";
 import { MyBidsTable } from "@/components/bids/MyBidsTable";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { Field } from "@/components/ui/field";
 import { TableSkeleton } from "@/components/ui/loading-skeleton";
 import { toaster } from "@/components/ui/toaster";
+import { useLiveEvents } from "@/events/EventsContext";
 
-function isoDaysAgo(days: number): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() - days);
-  return d.toISOString().slice(0, 10);
+const PAGE_SIZE = 30;
+
+/** The query every call shares: the dates in the viewer's own zone, who made the bid, and the search. */
+function baseQuery(f: BidFilterValue, zone: string): URLSearchParams {
+  const qs = new URLSearchParams({ from: f.from, to: f.to, tz: zone });
+  if (f.mode !== "all") qs.set("mode", f.mode);
+  if (f.q) qs.set("q", f.q);
+  return qs;
 }
 
 export function BidsPage() {
   const { accountId } = useAccount();
-  const [from, setFrom] = useState(isoDaysAgo(6));
-  const [to, setTo] = useState(isoDaysAgo(0));
+  const { subscribe } = useLiveEvents();
+  const zone = useMemo(() => browserZone(), []);
+  const [filters, setFilters] = useState<BidFilterValue>(() => initialFilters(zone));
   const [rows, setRows] = useState<BidRow[]>([]);
   const [total, setTotal] = useState(0);
-  const [detail, setDetail] = useState<{ id: number; text: string } | null>(null);
-  const [stats, setStats] = useState<{ totals: { count: number; ai: number; basic: number; external: number } } | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [summary, setSummary] = useState<BidSummary | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [openBid, setOpenBid] = useState<number | null>(null);
+  const [tick, setTick] = useState(0);
+  const latest = useRef(0);
 
-  const load = useCallback(async () => {
-    if (accountId == null) return;
-    setLoading(true);
-    try {
-      const range = `from=${from}&to=${to}&tz=UTC`;
-      const [list, st] = await Promise.all([
-        api<BidRow[]>(`/accounts/${accountId}/bids?limit=50&${range}`),
-        api<{ totals: { count: number; ai: number; basic: number; external: number } }>(`/accounts/${accountId}/bids/stats?${range}`),
-      ]);
-      setRows(list.data);
-      setTotal(Number(list.meta.total ?? list.data.length));
-      setStats(st.data);
-    } catch (e) {
-      toaster.create({ title: e instanceof ApiError ? e.message : "Failed", type: "error" });
-    } finally {
-      setLoading(false);
-    }
-  }, [accountId, from, to]);
+  const problem = rangeProblem(filters.from, filters.to);
+  const baseline = useMemo(() => initialFilters(zone), [zone]);
+  const dirty = filters.from !== baseline.from || filters.to !== baseline.to || filters.status !== "all" || filters.mode !== "all" || filters.q !== "";
+  const days = rangeDays(filters.from, filters.to);
+  const exportTooLong = !Number.isNaN(days) && days > MAX_EXPORT_DAYS;
 
+  const { from, to, status, mode, q } = filters;
+
+  // The figures above the list follow everything but the result, which is what they count.
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (accountId == null || problem) return;
+    const mine = ++latest.current;
+    void api<BidSummary>(`/accounts/${accountId}/bids/summary?${baseQuery({ from, to, mode, q, status: "all", preset: "custom" }, zone)}`)
+      .then(({ data }) => {
+        if (mine === latest.current) setSummary(data);
+      })
+      .catch((e: unknown) => {
+        if (mine === latest.current) toaster.create({ title: e instanceof ApiError ? e.message : "Could not load the summary", type: "error" });
+      });
+  }, [accountId, from, to, mode, q, zone, problem, tick]);
 
-  const openDetail = async (id: number) => {
-    if (accountId == null) return;
-    if (detail?.id === id) {
-      setDetail(null);
-      return;
-    }
+  // The list restarts from the newest bid whenever anything it depends on changes.
+  const listRequest = useRef(0);
+  useEffect(() => {
+    if (accountId == null || problem) return;
+    const mine = ++listRequest.current;
+    setLoading(true);
+    const qs = baseQuery({ from, to, mode, q, status, preset: "custom" }, zone);
+    if (status !== "all") qs.set("status", status);
+    qs.set("limit", String(PAGE_SIZE));
+    api<BidRow[]>(`/accounts/${accountId}/bids?${qs}`)
+      .then((res) => {
+        if (mine !== listRequest.current) return;
+        setRows(res.data);
+        setTotal(Number(res.meta.total ?? res.data.length));
+        setNextCursor((res.meta.nextCursor as string | null | undefined) ?? null);
+      })
+      .catch((e: unknown) => {
+        if (mine === listRequest.current) toaster.create({ title: e instanceof ApiError ? e.message : "Could not load the bids", type: "error" });
+      })
+      .finally(() => {
+        if (mine === listRequest.current) setLoading(false);
+      });
+  }, [accountId, from, to, status, mode, q, zone, problem, tick]);
+
+  // A bid made or settled while the page is open appears without a reload.
+  useEffect(() => subscribe((event) => event.type === "bid.result" && setTick((t) => t + 1)), [subscribe]);
+
+  const loadMore = useCallback(async () => {
+    if (accountId == null || !nextCursor) return;
+    const mine = listRequest.current;
+    setLoadingMore(true);
     try {
-      const { data } = await api<{ text: string }>(`/accounts/${accountId}/bids/${id}`);
-      setDetail({ id, text: data.text });
+      const qs = baseQuery(filters, zone);
+      if (filters.status !== "all") qs.set("status", filters.status);
+      qs.set("limit", String(PAGE_SIZE));
+      qs.set("cursor", nextCursor);
+      const res = await api<BidRow[]>(`/accounts/${accountId}/bids?${qs}`);
+      if (mine !== listRequest.current) return; // the filters changed while this page was coming
+      setRows((current) => {
+        const seen = new Set(current.map((r) => r.id));
+        return [...current, ...res.data.filter((r) => !seen.has(r.id))];
+      });
+      setNextCursor((res.meta.nextCursor as string | null | undefined) ?? null);
     } catch (e) {
-      toaster.create({ title: e instanceof ApiError ? e.message : "Could not load bid", type: "error" });
+      toaster.create({ title: e instanceof ApiError ? e.message : "Could not load more bids", type: "error" });
+    } finally {
+      setLoadingMore(false);
     }
-  };
+  }, [accountId, nextCursor, filters, zone]);
 
   const exportSheet = async () => {
-    if (accountId == null) return;
+    if (accountId == null || problem || exportTooLong) return;
     setExporting(true);
     try {
-      const blob = await apiBlob(`/accounts/${accountId}/bids/export?from=${from}&to=${to}&tz=UTC`);
+      // The sheet holds what the list shows: with no result chosen that is every state, failed bids included.
+      const qs = baseQuery(filters, zone);
+      qs.set("status", filters.status);
+      const blob = await apiBlob(`/accounts/${accountId}/bids/export?${qs}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `bids-${from}-${to}.xlsx`;
+      a.download = `bids-${filters.from}-to-${filters.to}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
-      toaster.create({ title: "Export downloaded", type: "success" });
+      toaster.create({ title: "Spreadsheet downloaded", type: "success" });
     } catch (e) {
-      toaster.create({ title: e instanceof ApiError ? e.message : "Export failed", type: "error" });
+      toaster.create({ title: e instanceof ApiError ? e.message : "The spreadsheet could not be made", type: "error" });
     } finally {
       setExporting(false);
     }
@@ -95,128 +136,85 @@ export function BidsPage() {
 
   if (accountId == null) return <Text color="fg.muted">Select an account.</Text>;
 
+  const change = (patch: Partial<BidFilterValue>) => setFilters((f) => ({ ...f, ...patch }));
+
   return (
-    <Stack gap={4}>
+    <Stack gap={4} minW={0}>
       <PageHeader
         title="Bid History"
         actions={
-          <Button size="sm" variant="outline" loading={exporting} onClick={() => void exportSheet()}>
-            <LuDownload size={14} />
-            Export xlsx
-          </Button>
+          <>
+            <Button size="sm" variant="outline" onClick={() => setTick((t) => t + 1)} loading={loading} aria-label="Refresh bids">
+              <LuRefreshCw size={14} />
+              Refresh
+            </Button>
+            <Button size="sm" variant="outline" loading={exporting} disabled={Boolean(problem) || exportTooLong} onClick={() => void exportSheet()} title={exportTooLong ? `A spreadsheet covers up to ${MAX_EXPORT_DAYS} days. Choose fewer dates to export.` : "Download what is listed as a spreadsheet"}>
+              <LuDownload size={14} />
+              Export xlsx
+            </Button>
+          </>
         }
       />
 
-      <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-        <Card.Body p={4}>
-          <HStack gap={3} flexWrap="wrap" align="flex-end">
-            <Field label="From" w="auto">
-              <Input
-                aria-label="Bids from date"
-                type="date"
-                size="sm"
-                w="auto"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-                bg="bg.panel"
-              />
-            </Field>
-            <Field label="To" w="auto">
-              <Input
-                aria-label="Bids to date"
-                type="date"
-                size="sm"
-                w="auto"
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-                bg="bg.panel"
-              />
-            </Field>
-            <Button size="sm" colorPalette="brand" loading={loading} onClick={() => void load()}>
-              Apply
-            </Button>
-          </HStack>
-        </Card.Body>
-      </Card.Root>
-
-      {stats ? (
-        <SimpleGrid columns={{ base: 2, md: 4 }} gap={3} data-testid="bids-stats">
-          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-            <Card.Body p={3.5}>
-              <Stat.Root>
-                <Stat.Label fontSize="xs" color="fg.muted">
-                  Total bids
-                </Stat.Label>
-                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
-                  {stats.totals.count}
-                </Stat.ValueText>
-              </Stat.Root>
-            </Card.Body>
-          </Card.Root>
-          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-            <Card.Body p={3.5}>
-              <Stat.Root>
-                <Stat.Label fontSize="xs" color="fg.muted">
-                  AI bids
-                </Stat.Label>
-                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
-                  {stats.totals.ai}
-                </Stat.ValueText>
-              </Stat.Root>
-            </Card.Body>
-          </Card.Root>
-          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-            <Card.Body p={3.5}>
-              <Stat.Root>
-                <Stat.Label fontSize="xs" color="fg.muted">
-                  Template bids
-                </Stat.Label>
-                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
-                  {stats.totals.basic}
-                </Stat.ValueText>
-              </Stat.Root>
-            </Card.Body>
-          </Card.Root>
-          <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-            <Card.Body p={3.5}>
-              <Stat.Root>
-                <Stat.Label fontSize="xs" color="fg.muted">
-                  Custom / External
-                </Stat.Label>
-                <Stat.ValueText fontSize="lg" fontWeight="bold" className="tabular-nums">
-                  {stats.totals.external}
-                </Stat.ValueText>
-              </Stat.Root>
-            </Card.Body>
-          </Card.Root>
-        </SimpleGrid>
+      <BidFilters value={filters} zone={zone} onChange={change} onClear={() => setFilters(baseline)} dirty={dirty} />
+      {exportTooLong ? (
+        <Text fontSize="xs" color="fg.muted">
+          Spreadsheets cover up to {MAX_EXPORT_DAYS} days; the list below can cover more.
+        </Text>
       ) : null}
 
-      <Text fontSize="xs" color="fg.muted" className="tabular-nums">
-        Showing {rows.length} of {total}
-      </Text>
+      {problem ? null : <BidSummaryBar summary={summary} loading={loading} status={filters.status} onStatus={(s) => change({ status: s })} />}
 
-      {loading && rows.length === 0 ? (
-        <TableSkeleton rows={5} />
-      ) : rows.length === 0 ? (
-        <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
-          <Card.Body p={6}>
-            <EmptyState.Root py={4}>
-              <EmptyState.Content>
-                <EmptyState.Indicator>
-                  <LuInbox />
-                </EmptyState.Indicator>
-                <EmptyState.Title fontSize="md">No bids in this range</EmptyState.Title>
-                <EmptyState.Description fontSize="sm">
-                  Expand the date range above and click Apply.
-                </EmptyState.Description>
-              </EmptyState.Content>
-            </EmptyState.Root>
-          </Card.Body>
-        </Card.Root>
+      {problem ? (
+        <Text fontSize="sm" color="fg.muted">
+          {problem}
+        </Text>
       ) : (
-        <MyBidsTable rows={rows} onViewBid={(id) => void openDetail(id)} detail={detail} />
+        <>
+          <HStack justify="space-between" minH="1.5em">
+            <Text fontSize="xs" color="fg.muted" className="tabular-nums" data-testid="bids-count" aria-live="polite">
+              {loading && rows.length === 0 ? "Loading…" : `Showing ${rows.length} of ${total}`}
+            </Text>
+            <Text fontSize="xs" color="fg.muted">
+              Newest first · times in {zone}
+            </Text>
+          </HStack>
+
+          {loading && rows.length === 0 ? (
+            <TableSkeleton rows={5} />
+          ) : rows.length === 0 ? (
+            <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
+              <Card.Body p={6}>
+                <EmptyState.Root py={4}>
+                  <EmptyState.Content>
+                    <EmptyState.Indicator>
+                      <LuInbox />
+                    </EmptyState.Indicator>
+                    <EmptyState.Title fontSize="md">{dirty ? "No bids match these filters" : "No bids in this range"}</EmptyState.Title>
+                    <EmptyState.Description fontSize="sm">{dirty ? "Widen the dates or clear the filters to see more." : "Choose a longer range, or place a bid from Search Projects."}</EmptyState.Description>
+                    {dirty ? (
+                      <Button size="sm" variant="outline" onClick={() => setFilters(baseline)}>
+                        Clear filters
+                      </Button>
+                    ) : null}
+                  </EmptyState.Content>
+                </EmptyState.Root>
+              </Card.Body>
+            </Card.Root>
+          ) : (
+            <>
+              <MyBidsTable rows={rows} onViewBid={setOpenBid} />
+              {nextCursor ? (
+                <Button alignSelf="center" size="sm" variant="outline" loading={loadingMore} onClick={() => void loadMore()}>
+                  Load {Math.min(PAGE_SIZE, total - rows.length)} more
+                </Button>
+              ) : null}
+            </>
+          )}
+        </>
       )}
+
+      <BidDrawer accountId={accountId} bidId={openBid} onClose={() => setOpenBid(null)} />
     </Stack>
   );
 }

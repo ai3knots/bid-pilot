@@ -9,6 +9,7 @@ import { idempotencyKey } from "./bids.dto.js";
 import type { ManualBidInput, ManualBidService } from "./bids.manual.js";
 import type { ProposalMode } from "./bids.planner.js";
 import type { BidsService, Preview } from "./bids.service.js";
+import type { BidFilter, BidMode, BidState } from "./bids.state.js";
 import type { BidSettings, DateRange } from "./bids.types.js";
 
 function presentPreview(p: Preview) {
@@ -69,6 +70,14 @@ interface RangeQuery {
 /** The range the person asked for, or undefined when they asked for none (the validator guarantees from and to come together). */
 const rangeOf = (q: RangeQuery): DateRange | undefined => (q.from !== undefined && q.to !== undefined ? { from: q.from, to: q.to, tz: q.tz } : undefined);
 
+interface NarrowQuery extends RangeQuery {
+  status?: BidState;
+  mode?: BidMode;
+  q?: string;
+}
+/** The filter the person chose: dates, one state, who made the bid, a search. */
+const filterOf = (q: NarrowQuery): BidFilter => ({ range: rangeOf(q), state: q.status, mode: q.mode, q: q.q });
+
 export class BidsController {
   constructor(
     private readonly service: BidsService,
@@ -76,15 +85,22 @@ export class BidsController {
   ) {}
 
   history = async (_req: Request, res: Response): Promise<void> => {
-    const { query } = getValid<unknown, RangeQuery & { limit: number; cursor?: string }>(res);
-    const page = await this.service.history(getAccount(res).id, { limit: query.limit, cursor: query.cursor, range: rangeOf(query) });
+    const { query } = getValid<unknown, NarrowQuery & { limit: number; cursor?: string }>(res);
+    const page = await this.service.history(getAccount(res).id, { limit: query.limit, cursor: query.cursor, filter: filterOf(query) });
     sendData(res, page.items, { nextCursor: page.nextCursor, total: page.total });
+  };
+
+  /** Counts per state, sealed and AI bids, and the average amount, for the same dates, mode and search as the history. */
+  summary = async (_req: Request, res: Response): Promise<void> => {
+    const { query } = getValid<unknown, Omit<NarrowQuery, "status">>(res);
+    sendData(res, await this.service.summary(getAccount(res).id, filterOf(query)));
   };
 
   /** The bids of a range as an .xlsx file. The file name is built from the validated dates only. */
   export = async (_req: Request, res: Response): Promise<void> => {
-    const { query } = getValid<unknown, { from: string; to: string; tz: string }>(res);
-    const { bytes } = await this.service.exportSpreadsheet(getAccount(res).id, { from: query.from, to: query.to, tz: query.tz });
+    const { query } = getValid<unknown, { from: string; to: string; tz: string; status?: BidState | "all"; mode?: BidMode; q?: string }>(res);
+    const range = { from: query.from, to: query.to, tz: query.tz };
+    const { bytes } = await this.service.exportSpreadsheet(getAccount(res).id, { range, mode: query.mode, q: query.q }, query.status);
     res.setHeader("Content-Type", XLSX_MEDIA_TYPE);
     res.setHeader("Content-Disposition", `attachment; filename="bids-${query.from}-to-${query.to}.xlsx"`);
     res.setHeader("Cache-Control", "no-store");

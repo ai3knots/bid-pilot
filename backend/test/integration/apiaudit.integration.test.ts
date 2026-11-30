@@ -205,6 +205,11 @@ describe("bids that vanished from Freelancer", () => {
     const history = await w.api.get(`${A()}/bids`);
     expect(history.body.data.find((b: { freelancerBidId: number }) => b.freelancerBidId === 7002)).toMatchObject({ status: "placed", vanishedAt: expect.any(String) });
     expect(history.body.data.find((b: { freelancerBidId: number }) => b.freelancerBidId === 7001)).toMatchObject({ vanishedAt: null });
+    // The history names what became of each bid: gone, retracted by the bidder, or still standing.
+    const stateOf = (bidId: number) => history.body.data.find((b: { freelancerBidId: number }) => b.freelancerBidId === bidId)?.state;
+    expect([stateOf(7001), stateOf(7002), stateOf(7003), stateOf(7004)]).toEqual(["placed", "vanished", "placed", "withdrawn"]);
+    expect((await one<{ withdrawn_at: Date | null }>("SELECT withdrawn_at FROM bids WHERE freelancer_bid_id = 7004")).withdrawn_at).toBeInstanceOf(Date);
+    expect((await one<{ withdrawn_at: Date | null }>("SELECT withdrawn_at FROM bids WHERE freelancer_bid_id = 7001")).withdrawn_at).toBeNull();
   });
 
   it("does not mark it again, and clears the mark if the bid is listed again", async () => {

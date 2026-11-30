@@ -147,6 +147,27 @@ const MESSAGES: Readonly<Record<SkipCode | StopCode | InvalidBidCode | "DUPLICAT
   BID_TOO_EARLY: "Freelancer says it is too early to bid on this project. Try again in a few seconds.",
 };
 
+/** What BidPilot itself records when a bid does not go out for a reason that is not a Freelancer answer. */
+const OWN_REASONS: Readonly<Record<string, string>> = {
+  RETRY: "Freelancer or the network could not be reached, so the bid was not sent. BidPilot tries again.",
+  TOKEN_EXPIRED: "Freelancer no longer accepts this account's token. Enter a new token.",
+  LIMIT_REACHED: "The autobid limit was reached, so this bid was not sent.",
+  KILL_SWITCH: "The kill switch was on, so this bid was not sent.",
+  INTERRUPTED: "BidPilot stopped before it recorded the result of this bid, which was probably not sent. The project can be bid on again.",
+};
+
+/**
+ * Plain words for any code stored on a bid or on one of its attempts (`failureCode` output, BidPilot's own reasons, and the raw
+ * `status:code` of a refusal nobody has classified). Null for a code it does not know. Never exposes more than the code itself.
+ */
+export function describeErrorCode(code: string | null | undefined): string | null {
+  if (!code) return null;
+  if (Object.hasOwn(MESSAGES, code)) return MESSAGES[code as keyof typeof MESSAGES];
+  if (Object.hasOwn(OWN_REASONS, code)) return OWN_REASONS[code] ?? null;
+  const raw = code.startsWith("UNRECOGNISED:") ? code.slice("UNRECOGNISED:".length) : /^(\d{3}|none):/.test(code) ? code : null;
+  return raw ? `Freelancer refused this bid for a reason BidPilot does not recognise (${raw}).` : null;
+}
+
 /** The short, stable name stored on the bid (`bids.error_code`) for a failure. */
 export function failureCode(f: BidFailure): string {
   switch (f.action) {

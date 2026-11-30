@@ -173,6 +173,8 @@ describe("placing a bid (recorded, nothing is sent)", () => {
     expect(bid.description.split("\n\n")).toHaveLength(3);
     expect(bid.template_ids).toHaveLength(3);
     expect(bid.placed_at).not.toBeNull();
+    // How it was priced and which skill the proposal was written around are kept on the bid, for the history.
+    expect(bid).toMatchObject({ price_source: expect.stringMatching(/^(skill_rule|category_rule|currency_rule|fixed_rule|formula)$/), skill_name: expect.stringMatching(/^(PHP|MySQL)$/), ai_fallback: null });
 
     expect(gateway.recorded).toHaveLength(before + 1);
     expect(gateway.recorded.at(-1)?.bid).toMatchObject({ freelancerProjectId: m.freelancerId, bidderId: BIDDER_ID, amount: 500, periodDays: 7 });

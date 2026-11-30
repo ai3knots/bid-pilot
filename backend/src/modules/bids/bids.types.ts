@@ -3,6 +3,9 @@ import type { ProfileLink } from "../profiles/index.js";
 import type { ClientFacts, ProjectFacts } from "../projects/index.js";
 import type { bids } from "./bids.schema.js";
 import type { DateRange } from "../../infra/db/dateRange.js";
+import type { BidState } from "./bids.state.js";
+
+export type { BidFilter, BidMode, BidState } from "./bids.state.js";
 
 export type BidRecord = typeof bids.$inferSelect;
 export type BidSource = BidRecord["source"];
@@ -34,7 +37,19 @@ export const snapshotOf = (project: ProjectFacts, client: ClientFacts | null): B
   clientReviewCount: client?.reviewCount.entireHistory ?? null,
 });
 
-export interface NewBid extends BidSnapshot {
+/** How a bid's amount was set: a step of the price order (see the pricing module), or typed by the person. */
+export type BidPriceSource = NonNullable<BidRecord["priceSource"]>;
+
+/** How the bid came to be priced and written; kept on the bid so the history can say why it is what it is. */
+export interface BidBasis {
+  priceSource?: BidPriceSource | null | undefined;
+  /** The skill the proposal was written around. */
+  skill?: { id: number; name: string } | null | undefined;
+  /** The code for why an AI proposal fell back to a template, when it did. */
+  aiFallback?: string | null | undefined;
+}
+
+export interface NewBid extends BidSnapshot, BidBasis {
   /** True when the bid is sent as a sealed bid (the account's setting at the moment of bidding), or when an imported bid is sealed on Freelancer. */
   sealed?: boolean | undefined;
   /** The profile the bid is linked to, when a sub-profile covers one of the project's skills. */
@@ -118,6 +133,31 @@ export interface BidView {
   profile: { freelancerProfileId: number; name: string } | null;
   /** When BidPilot found that this placed bid no longer exists on Freelancer (its project was deleted); null while it does. */
   vanishedAt: string | null;
+  /** When BidPilot found that this placed bid was retracted by the bidder; null while it stands. */
+  withdrawnAt: string | null;
+  /** What the bid is now: `status` refined by `vanishedAt` and `withdrawnAt`. */
+  state: BidState;
+  /** In plain words, why a failed bid did not go out; null when it did, or when the code is not one BidPilot knows. */
+  reason: string | null;
+  /** How the amount was set. Null for bids made before this was kept, and for bids placed on Freelancer directly. */
+  priceSource: BidPriceSource | null;
+  /** The skill the proposal was written around; null when unknown or the text was written by hand. */
+  skill: { id: number; name: string } | null;
+  /** Why an AI proposal became a template one (a code), or null. */
+  aiFallback: string | null;
+}
+
+/** One try at sending a bid, with what Freelancer said in plain words. */
+export interface BidAttemptView {
+  attemptNo: number;
+  startedAt: string;
+  durationMs: number;
+  httpStatus: number | null;
+  errorCode: string | null;
+  /** The plain-words meaning of `errorCode`, or null (success, or a code BidPilot does not know). */
+  message: string | null;
+  retryable: boolean;
+  outcome: string;
 }
 
 /** One bid in full: the proposal text and every try at sending it. */
@@ -125,7 +165,18 @@ export interface BidDetail extends BidView {
   text: string;
   templateIds: number[];
   ai: { templateId: number | null; model: string | null; inputTokens: number | null; outputTokens: number | null } | null;
-  attempts: { attemptNo: number; startedAt: string; durationMs: number; httpStatus: number | null; errorCode: string | null; retryable: boolean; outcome: string }[];
+  attempts: BidAttemptView[];
+}
+
+/** The counts above the history. `total` and the states ignore the state filter, so they work as tabs; everything else follows the other filters. */
+export interface BidSummary {
+  total: number;
+  /** Rows per state. */
+  states: Record<BidState, number>;
+  /** Of the bids that were sent (placed, simulated, withdrawn or vanished): how many were sealed, written by AI, or made by hand on Freelancer. */
+  sent: { count: number; sealed: number; ai: number; template: number; external: number };
+  /** The average amount of the sent bids per currency, most bids first. Never mixed across currencies. */
+  averages: { currency: string; count: number; average: number }[];
 }
 
 export interface BidStats {

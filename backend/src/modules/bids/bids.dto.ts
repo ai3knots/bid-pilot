@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { daysBetween, isRealDate, isValidTimeZone } from "../../shared/domain/timezone.js";
+import { BID_MODES, BID_STATES } from "./bids.state.js";
 
 const isoDate = z.string().refine(isRealDate, "must be a date written YYYY-MM-DD");
 const timeZone = z.string().max(64).refine(isValidTimeZone, "must be an IANA time zone, for example Asia/Karachi");
@@ -17,21 +18,38 @@ const rangeRules = (v: { from?: string | undefined; to?: string | undefined }, c
   }
 };
 
+/** What the history, its summary and the spreadsheet can be narrowed to, beyond the dates. All optional. */
+const narrowing = {
+  /** One state of a bid. The history shows every state when it is left out. */
+  status: z.enum(BID_STATES).optional(),
+  /** Who made the bid: `auto` (autobid), `manual` (a person through BidPilot), `external` (a person on freelancer.com). */
+  mode: z.enum(BID_MODES).optional(),
+  /** A word of the project title, or a Freelancer project number. */
+  q: z.string().trim().min(1).max(100).optional(),
+};
+
 export const historyQuery = dateRange
   .extend({
     limit: z.coerce.number().int().min(1).max(100).default(25),
     cursor: z.string().min(1).max(200).optional(),
+    ...narrowing,
   })
   .superRefine(rangeRules);
+
+/** The numbers above the history. They follow the dates, `mode` and `q`; the state is what they count, so there is no `status` here. */
+export const summaryQuery = dateRange.extend({ mode: narrowing.mode, q: narrowing.q }).superRefine(rangeRules);
 
 /** Without a range, the last 7 days up to today in `tz`. */
 export const statsQuery = dateRange.superRefine(rangeRules);
 /** The longest range a spreadsheet may cover. */
 export const EXPORT_MAX_DAYS = 31;
 
-/** A spreadsheet needs a whole range (there is no "everything"), and a shorter one than the history allows. */
+/**
+ * A spreadsheet needs a whole range (there is no "everything"), and a shorter one than the history allows. Without `status` it holds
+ * the bids that were sent; `status=all` adds failed and pending ones, any other value holds just that state.
+ */
 export const exportQuery = z
-  .object({ from: isoDate, to: isoDate, tz: timeZone.default("UTC") })
+  .object({ from: isoDate, to: isoDate, tz: timeZone.default("UTC"), status: z.enum(["all", ...BID_STATES]).optional(), mode: narrowing.mode, q: narrowing.q })
   .superRefine((v, ctx) => {
     if (v.from > v.to) ctx.addIssue({ code: "custom", path: ["to"], message: "must be on or after from" });
     else if (daysBetween(v.from, v.to) + 1 > EXPORT_MAX_DAYS) ctx.addIssue({ code: "custom", path: ["to"], message: `a spreadsheet may cover at most ${EXPORT_MAX_DAYS} days` });

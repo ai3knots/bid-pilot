@@ -56,6 +56,23 @@ export function judgeVanished(input: {
 }
 
 /**
+ * Which of BidPilot's own placed bids the bidder has retracted, and which marked ones are active again. Pure. A retracted bid is
+ * still listed by Freelancer (flagged), which is why it is not "vanished"; it is shown as withdrawn instead.
+ */
+export function judgeWithdrawn(input: {
+  listed: readonly Pick<FlnMyBid, "bidId">[];
+  retractedBidIds: readonly number[];
+  mine: readonly { id: number; freelancerBidId: number; withdrawnAt: Date | null }[];
+}): { withdraw: number[]; reinstated: number[] } {
+  const retracted = new Set(input.retractedBidIds);
+  const active = new Set(input.listed.map((b) => b.bidId));
+  return {
+    withdraw: input.mine.filter((m) => m.withdrawnAt === null && retracted.has(m.freelancerBidId)).map((m) => m.id),
+    reinstated: input.mine.filter((m) => m.withdrawnAt !== null && active.has(m.freelancerBidId) && !retracted.has(m.freelancerBidId)).map((m) => m.id),
+  };
+}
+
+/**
  * Brings in the bids an account made directly on freelancer.com, so the history can show them as "Custom Bid" beside the
  * ones BidPilot placed (PRD FR-152). Read-only on Freelancer: one list call per account per pass, from the "list_bids" budget.
  * A bid BidPilot already has a row for is left exactly as it is, and imported bids never count toward the monthly allowance.
@@ -124,6 +141,9 @@ export class ExternalBidImporter {
     const { vanish, reappeared } = judgeVanished({ listed, retractedBidIds, entries, limit: BIDS_PER_PASS, mine, now });
     await this.repo.markVanished(this.db, reappeared, null);
     await this.repo.markVanished(this.db, vanish, now);
+    const { withdraw, reinstated: active } = judgeWithdrawn({ listed, retractedBidIds, mine });
+    await this.repo.markWithdrawn(this.db, active, null);
+    await this.repo.markWithdrawn(this.db, withdraw, now);
     for (const id of vanish) {
       const bid = mine.find((m) => m.id === id);
       await this.audit?.record({ accountId: account.id, action: "bid.vanished", details: { bidId: id, freelancerBidId: bid?.freelancerBidId ?? null } });

@@ -63,6 +63,7 @@ async function match(opts: { project?: Partial<RawProjectOptions>; details?: Raw
 
 const one = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pool.query(sql, params)).rows[0] as T;
 const count = async (sql: string, params: unknown[] = []) => Number((await one<{ n: string }>(sql, params)).n);
+const bidBasis = (freelancerId: number) => one<{ price_source: string | null; skill_id: string | null; skill_name: string | null; ai_fallback: string | null }>("SELECT price_source, skill_id, skill_name, ai_fallback FROM bids WHERE account_id = $1 AND freelancer_project_id = $2", [accountId, freelancerId]);
 const bidFor = (freelancerId: number) => one<{ id: string; status: string; error_code: string | null; amount: string; period_days: number; description: string; source: string; kind: string }>("SELECT * FROM bids WHERE account_id = $1 AND freelancer_project_id = $2", [accountId, freelancerId]);
 const autobidPlaced = async () => (await one<{ bids_placed: number }>("SELECT bids_placed FROM autobid_settings WHERE account_id = $1", [accountId]))?.bids_placed ?? 0;
 const place = (projectId: number, body?: object, key?: string) => {
@@ -208,6 +209,21 @@ describe("Customize", () => {
     expect(res.body.data.bid).toMatchObject({ source: "custom_ui", label: "Using BidPilot", amount: 420, periodDays: 5 });
     expect((await bidFor(m.freelancerId)).description).toBe(text);
     expect(gateway.recorded.at(-1)?.bid).toMatchObject({ amount: 420, periodDays: 5, description: text });
+    // The history says the person set the price, and that no skill was behind a text written by hand.
+    expect(await bidBasis(m.freelancerId)).toMatchObject({ price_source: "manual", skill_name: null, ai_fallback: null });
+  });
+
+  it("records what set the price and which skill the proposal was written around", async () => {
+    const generated = await match();
+    expect((await place(generated.projectId)).status).toBe(201);
+    const row = await bidBasis(generated.freelancerId);
+    expect(row.price_source).toMatch(/^(skill_rule|category_rule|currency_rule|fixed_rule|formula)$/);
+    expect(["PHP", "MySQL"]).toContain(row.skill_name);
+    expect(row.skill_id).not.toBeNull();
+
+    const worded = await match();
+    expect((await place(worded.projectId, { text: "A short custom note about how I would approach this job." })).status).toBe(201);
+    expect((await bidBasis(worded.freelancerId)).price_source).toBe(row.price_source); // the text is the person's, the price still comes from the rules
   });
 
   it("changing only the price keeps the generated proposal; changing only the text keeps the rules' price", async () => {

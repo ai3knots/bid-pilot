@@ -95,7 +95,12 @@ test.describe("BidPilot SPA smoke", () => {
     const rows = page.getByTestId("bid-row");
     if ((await rows.count()) > 0) {
       await rows.first().getByRole("button", { name: "View bid" }).click();
-      await expect(page.getByRole("dialog", { name: "Bid detail" })).toBeVisible();
+      // The drawer is named after the project; it holds the proposal and how the bid was made.
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expect(page.getByTestId("bid-section-proposal")).toBeVisible();
+      await expect(page.getByTestId("bid-section-how")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toBeHidden();
     }
     guards.assertClean();
   });
