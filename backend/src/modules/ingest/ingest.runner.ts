@@ -14,16 +14,22 @@ export interface Lease {
 const MAX_BACKOFF_MS = 120_000;
 const HOUSEKEEPING_EVERY_MS = 3_600_000;
 
+/** A rejected token waits at least this long before the second try, and doubles from there up to the cap below. */
+const FATAL_BACKOFF_START_MS = 30_000;
+const FATAL_BACKOFF_MAX_MS = 600_000;
+
 /**
  * How long to wait after a failure. A local budget error says exactly when a slot frees up. Freelancer's own 429 means
  * we are over a window we cannot see, so wait at least a minute (the window length). Other failures back off
- * exponentially from the poll interval. A fatal error (bad or expired token) will not fix itself by hurrying.
+ * exponentially from the poll interval. A fatal error (a token Freelancer rejects, an account it refuses) will not fix itself by
+ * hurrying, so it backs off exponentially too, from 30 seconds to 10 minutes, instead of knocking every 30 seconds for ever;
+ * the admin page already shows the rejected token.
  */
 export function backoffMs(err: unknown, failures: number, intervalMs: number): number {
   if (err instanceof LocalRateLimitError) return Math.min(Math.max(err.retryAfterMs, 5_000), MAX_BACKOFF_MS);
   if (err instanceof FlnError) {
     if (err.status === 429) return Math.max(60_000, intervalMs);
-    if (err.fatal) return 30_000;
+    if (err.fatal) return Math.min(FATAL_BACKOFF_START_MS * 2 ** Math.max(0, Math.min(failures - 1, 6)), FATAL_BACKOFF_MAX_MS);
   }
   return Math.min(intervalMs * 2 ** Math.min(failures, 6), MAX_BACKOFF_MS);
 }
@@ -69,7 +75,8 @@ export class IngestRunner {
             if (polls === 1 || summary.newProjects > 0 || polls % 20 === 0) {
               this.logger.info({ ...summary, poll: polls }, "poll complete");
             }
-            // Freelancer's headers show only the 60-second window; slow right down if it is nearly used up.
+            // `RateLimit-Remaining` is the tightest window of every call in this poll (the per-minute one, or the hourly one once
+            // it is tighter); slow right down if it is nearly used up.
             if (summary.rateRemaining !== null && summary.rateRemaining < 20) {
               waitMs = intervalMs * 4;
               this.logger.warn({ rateRemaining: summary.rateRemaining }, "Freelancer's rate window is nearly used up; slowing down");

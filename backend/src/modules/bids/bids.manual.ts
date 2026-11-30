@@ -4,6 +4,7 @@ import type { BidCoordinator } from "../../infra/redis/bidCoordinator.js";
 import type { IdempotencyStore } from "../../infra/redis/idempotency.js";
 import { bindContext } from "../../shared/domain/context.js";
 import type { Rng } from "../../shared/domain/random.js";
+import { failureMessage } from "../../infra/freelancer/classify.js";
 import { ConflictError, PreconditionFailedError, RateLimitedError, UpstreamError, ValidationError } from "../../shared/errors/appError.js";
 import type { AccountRecord } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
@@ -205,8 +206,14 @@ export class ManualBidService {
   private fail(failure: Extract<Awaited<ReturnType<BidSender["send"]>>, { kind: "failed" }>["failure"]): never {
     switch (failure.action) {
       case "skip":
-        if (failure.code === "PROJECT_DELETED") throw new PreconditionFailedError("Freelancer says this project was removed, so it can no longer be bid on.", { code: "PROJECT_DELETED" });
-        throw new PreconditionFailedError("Only Preferred Freelancers can bid on this project.", { code: "PREFERRED_ONLY" });
+      case "stop_autobid":
+      case "invalid_bid":
+        // A documented refusal: the sentence says what Freelancer said and what to do.
+        throw new PreconditionFailedError(failureMessage(failure) ?? failure.code, { code: failure.code });
+      case "already_bid":
+        throw new PreconditionFailedError(failureMessage(failure) ?? "The account already has a bid on this project.", { code: "DUPLICATE_BID" });
+      case "too_early":
+        throw new PreconditionFailedError(failureMessage(failure) ?? "It is too early to bid on this project.", { code: "BID_TOO_EARLY" });
       case "token_expired":
         throw new PreconditionFailedError("Freelancer no longer accepts this account's token. Enter a new token.", { code: "TOKEN_EXPIRED" });
       case "retry":

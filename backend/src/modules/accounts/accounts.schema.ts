@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, index, integer, pgTable, text } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 import { users } from "../users/users.schema.js";
 
@@ -36,3 +36,20 @@ export const freelancerAccounts = pgTable(
     check("freelancer_accounts_reset_day_chk", sql`${t.allowanceResetDay} between 1 and 28`),
   ],
 );
+
+/**
+ * What Freelancer itself says about an account's standing, read from `GET /users/0.1/self/` every quarter of an hour: the bids
+ * the plan has left, the plan's bid limit, whether the account is limited, and how many sanctions it lists. One row per
+ * account, replaced on each read. Only these figures are kept: no balances, no personal data.
+ */
+export const accountStanding = pgTable("account_standing", {
+  accountId: bigint("account_id", { mode: "number" })
+    .primaryKey()
+    .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
+  bidsRemaining: integer("bids_remaining"),
+  bidLimit: integer("bid_limit"),
+  membership: text("membership"),
+  limitedAccount: boolean("limited_account"),
+  sanctions: integer("sanctions"),
+  syncedAt: timestamp("synced_at", { withTimezone: true }).notNull(),
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROJECT_DELETED, UNLISTED_NOT_PREFERRED, classifyBidError } from "../../src/infra/freelancer/classify.js";
+import { PROJECT_DELETED, TOO_EARLY_RETRY_MS, UNLISTED_NOT_PREFERRED, classifyBidError, failureCode, failureMessage } from "../../src/infra/freelancer/classify.js";
 import { LiveBidGateway, RecordingBidGateway } from "../../src/infra/freelancer/bidGateway.js";
 import { LocalRateLimitError } from "../../src/infra/freelancer/rateLimited.js";
 import { FlnError } from "../../src/infra/freelancer/reader.js";
@@ -40,6 +40,82 @@ describe("classifyBidError", () => {
   });
 });
 
+// Every refusal the Freelancer docs list for "Create a Bid" (Projects // Bids, responses 400, 403 and 409), with its documented status.
+describe("the documented refusals of Create a Bid", () => {
+  const refusal = (status: number, code: string) => classifyBidError(new FlnError(`HTTP ${status}`, { status, errorCode: code }));
+  const P = (name: string) => `ProjectExceptionCodes.${name}`;
+
+  it.each([
+    [403, P("UNLISTED_NOT_PREFERRED"), "PREFERRED_ONLY"],
+    [403, P("BIDDER_NOT_INVITED"), "BIDDER_NOT_INVITED"],
+    [403, P("BIDDER_NOT_QUALIFIED"), "BIDDER_NOT_QUALIFIED"],
+    [403, P("BIDDER_OUT_OF_RANGE"), "BIDDER_OUT_OF_RANGE"],
+    [403, P("NDA_NOT_SIGNED"), "NDA_NOT_SIGNED"],
+    [400, P("PROJECT_DELETED"), "PROJECT_DELETED"],
+    [400, P("PROJECT_NOT_ACTIVE"), "PROJECT_NOT_ACTIVE"],
+    [400, P("INVALID_PROJECT"), "INVALID_PROJECT"],
+    [400, P("BIDDER_OWNS_PROJECT"), "BIDDER_OWNS_PROJECT"],
+    [400, P("SKILL_REQUIREMENTS_NOT_MET"), "SKILL_REQUIREMENTS_NOT_MET"],
+    [400, P("RESTRICTED_FROM_BIDDING_PREMIUM"), "RESTRICTED_FROM_BIDDING_PREMIUM"],
+    [400, P("RESTRICTED_FROM_BIDDING_PREMIUM_VERIFIED"), "RESTRICTED_FROM_BIDDING_PREMIUM_VERIFIED"],
+  ])("%i %s is about the project: skip it, never a failure and never a reason to restrict the account", (status, code, expected) => {
+    expect(refusal(status, code)).toEqual({ action: "skip", code: expected });
+  });
+
+  it.each([
+    [400, P("BID_LIMIT_EXCEEDED"), "BID_LIMIT_EXCEEDED", false],
+    [400, P("RESTRICTED_FROM_BIDDING"), "RESTRICTED_FROM_BIDDING", true],
+    [400, P("EMAIL_VERIFICATION_REQUIRED"), "EMAIL_VERIFICATION_REQUIRED", false],
+    [400, P("MUST_RESPOND_TO_EXISTING_PROJECT_AWARD"), "MUST_RESPOND_TO_EXISTING_PROJECT_AWARD", false],
+    [403, "AuthorisationExceptionCodes.PERMISSION_DENIED", "PERMISSION_DENIED", false],
+  ] as const)("%i %s is about the account: autobidding stops with the reason (only a real restriction restricts it)", (status, code, expected, restrict) => {
+    expect(refusal(status, code)).toEqual({ action: "stop_autobid", code: expected, restrict });
+  });
+
+  it.each([
+    [400, P("BID_AMOUNT_INVALID"), "BID_AMOUNT_INVALID"],
+    [400, P("BID_PERIOD_INVALID"), "BID_PERIOD_INVALID"],
+    [400, P("BID_MILESTONE_INVALID"), "BID_MILESTONE_INVALID"],
+    [400, P("BID_DESCRIPTION_INVALID_LENGTH"), "BID_DESCRIPTION_INVALID_LENGTH"],
+    [400, P("BID_DESCRIPTION_CONTAINS_EMAIL"), "BID_DESCRIPTION_CONTAINS_EMAIL"],
+    [400, P("BID_FIELDS_MISSING"), "BID_FIELDS_MISSING"],
+    [400, "RestExceptionCodes.BAD_JSON", "BAD_JSON"],
+  ])("%i %s means what we sent was rejected: our bug to fix, not a sign about the account", (status, code, expected) => {
+    expect(refusal(status, code)).toEqual({ action: "invalid_bid", code: expected });
+  });
+
+  it("409 DUPLICATE_BID means the account already has a bid on the project", () => {
+    expect(refusal(409, P("DUPLICATE_BID"))).toEqual({ action: "already_bid" });
+  });
+
+  it("400 BID_TOO_EARLY (seen live 2026-11-30, not in the docs) is retried after a few seconds", () => {
+    expect(refusal(400, P("BID_TOO_EARLY"))).toEqual({ action: "too_early", afterMs: TOO_EARLY_RETRY_MS });
+    expect(TOO_EARLY_RETRY_MS).toBeLessThanOrEqual(15_000);
+  });
+
+  it("a known code on the wrong status is not trusted: it still fails closed", () => {
+    for (const [status, code] of [[400, P("DUPLICATE_BID")], [403, P("PROJECT_DELETED")], [500, P("BID_TOO_EARLY")], [400, "AuthorisationExceptionCodes.PERMISSION_DENIED"]] as const) {
+      expect(refusal(status, code).action, `${status} ${code}`).toBe("unrecognised");
+    }
+  });
+
+  it("a 401 stays a token problem even when the body carries a known code", () => {
+    expect(refusal(401, P("PROJECT_DELETED"))).toEqual({ action: "token_expired" });
+  });
+
+  it("gives every documented refusal a stored name and a sentence, and the transient ones none", () => {
+    for (const [status, code] of [[403, P("UNLISTED_NOT_PREFERRED")], [400, P("BID_LIMIT_EXCEEDED")], [400, P("BID_AMOUNT_INVALID")], [409, P("DUPLICATE_BID")], [400, P("BID_TOO_EARLY")], [403, P("BIDDER_OUT_OF_RANGE")]] as const) {
+      const f = refusal(status, code);
+      expect(failureCode(f), code).toMatch(/^[A-Z_]+$/);
+      expect(failureMessage(f), code).toEqual(expect.stringMatching(/\S{3,}/));
+    }
+    expect(failureCode({ action: "retry", afterMs: null })).toBe("RETRY");
+    expect(failureMessage({ action: "retry", afterMs: null })).toBeNull();
+    expect(failureMessage({ action: "unrecognised", code: "400:x" })).toBeNull();
+    expect(failureCode({ action: "unrecognised", code: "400:x" })).toBe("UNRECOGNISED:400:x");
+  });
+});
+
 describe("RecordingBidGateway", () => {
   it("sends nothing and remembers what it was asked to send", async () => {
     const g = new RecordingBidGateway();
@@ -49,7 +125,7 @@ describe("RecordingBidGateway", () => {
 });
 
 describe("LiveBidGateway (with a fake fetch: nothing here reaches Freelancer)", () => {
-  const budget = (allow = true): RateBudget => ({ acquire: () => Promise.resolve({ allowed: allow, retryAfterMs: 4_000 }) }) as unknown as RateBudget;
+  const budget = (allow = true): RateBudget => ({ acquire: () => Promise.resolve({ allowed: allow, retryAfterMs: 4_000 }), observe: () => Promise.resolve() }) as unknown as RateBudget;
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
   function gateway(handler: (url: URL, init: RequestInit) => Response | Promise<Response>, allow = true) {
@@ -100,6 +176,24 @@ describe("LiveBidGateway (with a fake fetch: nothing here reaches Freelancer)", 
     const err = (await g.place(7, REQUEST).catch((e: unknown) => e)) as FlnError;
     expect(err.retryable).toBe(true);
     expect(err.message).toContain("ECONNRESET");
+  });
+
+  it("reports the limits Freelancer publishes in its answers to the budget, per bucket, and never fails the bid because of it", async () => {
+    const seen: { bucket: string; windows: unknown }[] = [];
+    const budget = { acquire: () => Promise.resolve({ allowed: true, retryAfterMs: 0 }), observe: (bucket: string, windows: unknown) => (seen.push({ bucket, windows }), Promise.reject(new Error("redis is down"))) } as unknown as RateBudget;
+    const fetchImpl = ((_u: URL, init: RequestInit) =>
+      Promise.resolve(
+        new Response(JSON.stringify(init.method === "GET" ? { result: { bids: [] } } : { result: { id: 5 } }), {
+          status: 200,
+          headers: { "ratelimit-limit": init.method === "GET" ? "400, 400;window=60, 2000;window=3600" : "500, 5000;window=60, 500;window=3600" },
+        }),
+      )) as unknown as typeof fetch;
+    const g = new LiveBidGateway({ baseUrl: "https://example.test", tokenFor: () => Promise.resolve(TOKEN), budget, fetchImpl });
+    expect(await g.place(7, REQUEST)).toEqual({ kind: "placed", freelancerBidId: 5 });
+    expect(seen).toEqual([
+      { bucket: "list_bids", windows: [{ windowSeconds: 60, max: 400 }, { windowSeconds: 3600, max: 2000 }] },
+      { bucket: "bids", windows: [{ windowSeconds: 60, max: 5000 }, { windowSeconds: 3600, max: 500 }] },
+    ]);
   });
 
   it("sends nothing at all when our own bid budget is used up", async () => {

@@ -76,6 +76,12 @@ export const bids = pgTable(
     freelancerBidId: bigint("freelancer_bid_id", { mode: "number" }),
     errorCode: text("error_code"),
     placedAt: timestamp("placed_at", { withTimezone: true }),
+    /**
+     * Set when a bid BidPilot placed is no longer in the account's bid list on Freelancer, which happens when Freelancer deletes
+     * the project (the bids on it go with it; seen live 2026-11-30). The row stays as history, marked, and is cleared if the bid
+     * ever reappears. Null for every bid that still exists.
+     */
+    vanishedAt: timestamp("vanished_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [

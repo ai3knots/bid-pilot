@@ -1,8 +1,10 @@
 import type { accountTokens } from "./accountTokens.schema.js";
-import type { freelancerAccounts } from "./accounts.schema.js";
+import type { accountStanding, freelancerAccounts } from "./accounts.schema.js";
 
 export type AccountRecord = typeof freelancerAccounts.$inferSelect;
 export type TokenRecord = typeof accountTokens.$inferSelect;
+/** What Freelancer last reported about an account's standing (bids left, plan, limited, sanctions), and when. */
+export type AccountStanding = typeof accountStanding.$inferSelect;
 
 /** Everything about a token except the secret. Safe to return to a client. */
 export interface TokenStatus {

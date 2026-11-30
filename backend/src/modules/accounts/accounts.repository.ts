@@ -4,8 +4,8 @@ import { compact } from "../../shared/domain/object.js";
 import { autobidSettings } from "../autobid/autobid.schema.js";
 import { users } from "../users/users.schema.js";
 import { accountTokens } from "./accountTokens.schema.js";
-import { freelancerAccounts } from "./accounts.schema.js";
-import type { AccountRecord, TokenRecord } from "./accounts.types.js";
+import { accountStanding, freelancerAccounts } from "./accounts.schema.js";
+import type { AccountRecord, AccountStanding, TokenRecord } from "./accounts.types.js";
 
 export interface AccountPatch {
   label?: string | undefined;
@@ -116,5 +116,16 @@ export class AccountsRepository {
     values: { accountId: number; ciphertext: string; iv: string; authTag: string; keyId: string; kind: "personal" | "oauth"; expiresAt: Date },
   ): Promise<void> {
     await exec.insert(accountTokens).values(values);
+  }
+
+  async getStanding(exec: Executor, accountId: number): Promise<AccountStanding | null> {
+    const [row] = await exec.select().from(accountStanding).where(eq(accountStanding.accountId, accountId)).limit(1);
+    return row ?? null;
+  }
+
+  /** Replaces the account's standing with what Freelancer just reported. */
+  async upsertStanding(exec: Executor, values: AccountStanding): Promise<void> {
+    const set = { bidsRemaining: values.bidsRemaining, bidLimit: values.bidLimit, membership: values.membership, limitedAccount: values.limitedAccount, sanctions: values.sanctions, syncedAt: values.syncedAt };
+    await exec.insert(accountStanding).values(values).onConflictDoUpdate({ target: accountStanding.accountId, set });
   }
 }

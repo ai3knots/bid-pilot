@@ -10,7 +10,7 @@ import type { AuditService } from "../audit/index.js";
 import type { EvaluationRow, MatchingService } from "../matching/index.js";
 import type { ProfileLink, ProfileLinker } from "../profiles/index.js";
 import { projectLink, type ClientFacts, type ProjectFacts, type ProjectsService } from "../projects/index.js";
-import { allowanceStatus, allowanceWindowStart, type AllowanceStatus } from "./bids.allowance.js";
+import { allowanceStatus, allowanceWindowStart, chooseAllowance, type AllowanceView } from "./bids.allowance.js";
 import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidsRepository, DayStats } from "./bids.repository.js";
@@ -18,6 +18,11 @@ import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type Bi
 
 /** The most bids one spreadsheet holds. */
 export const EXPORT_MAX_ROWS = 5000;
+
+/** What Freelancer last said about an account's plan, kept by the accounts module and bound in by the container. */
+export interface StandingSource {
+  standingOf(accountId: number): Promise<{ bidsRemaining: number | null; bidLimit: number | null; syncedAt: Date } | null>;
+}
 
 const toView = (b: BidRecord): BidView => {
   const at = b.placedAt ?? b.createdAt;
@@ -59,6 +64,7 @@ const toView = (b: BidRecord): BidView => {
     sealed: b.sealed,
     aiModel: b.aiModel,
     profile: b.freelancerProfileId !== null && b.profileName !== null ? { freelancerProfileId: b.freelancerProfileId, name: b.profileName } : null,
+    vanishedAt: b.vanishedAt?.toISOString() ?? null,
   };
 };
 
@@ -187,10 +193,21 @@ export class BidsService {
     return { range, daily, totals, tokens: { input: sum((d) => d.inputTokens), output: sum((d) => d.outputTokens) }, byModel };
   }
 
-  /** The monthly allowance of the account's plan: what BidPilot has really placed in the current window (PRD FR-081). */
-  async allowance(account: AccountRecord): Promise<AllowanceStatus> {
+  private standing: StandingSource | undefined;
+
+  /** Bound once by the container: where Freelancer's own figures for an account (bids left on the plan) are kept. */
+  bindStanding(source: StandingSource): void {
+    this.standing = source;
+  }
+
+  /**
+   * The bids the account's plan has left (PRD FR-081). Freelancer's own count when it was read in the last two hours; otherwise
+   * what BidPilot has really placed in the current window, against the allowance set on the account.
+   */
+  async allowance(account: AccountRecord): Promise<AllowanceView> {
     const start = allowanceWindowStart(this.now(), account.allowanceResetDay);
-    return allowanceStatus(account.bidAllowancePerMonth, await this.repo.countPlacedSince(this.db, account.id, start), start);
+    const local = allowanceStatus(account.bidAllowancePerMonth, await this.repo.countPlacedSince(this.db, account.id, start), start);
+    return chooseAllowance(local, (await this.standing?.standingOf(account.id)) ?? null, this.now());
   }
 
   async get(id: number): Promise<BidRecord> {

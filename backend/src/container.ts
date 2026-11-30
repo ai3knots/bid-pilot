@@ -25,7 +25,7 @@ import { RateBudget } from "./infra/redis/rateBudget.js";
 import { SessionStore } from "./infra/redis/sessionStore.js";
 import { TwoFactorChallenges } from "./infra/redis/twoFactorChallenges.js";
 import { AccountsRepository, AccountsService } from "./modules/accounts/index.js";
-import { AdminService } from "./modules/admin/index.js";
+import { AdminService, describeSystemToken } from "./modules/admin/index.js";
 import { AiTemplatesRepository, AiTemplatesService } from "./modules/ai-templates/index.js";
 import { AuditRepository, AuditService } from "./modules/audit/index.js";
 import { AuthService } from "./modules/auth/index.js";
@@ -137,7 +137,8 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
 
   const vault = new TokenVault(env.TOKEN_ENC_KEY, env.TOKEN_ENC_KEY_ID);
   const readers = overrides.readers ?? createReaderFactory(env.FLN_BASE);
-  const rateBudget = new RateBudget(redis, FLN_RATE_LIMITS);
+  // Counts our own calls per token, and tightens a bucket when Freelancer publishes a lower limit than the measured one.
+  const rateBudget = new RateBudget(redis, FLN_RATE_LIMITS, undefined, { learn: true });
   // The poller's own Freelancer client, only in a process that was given INGEST_FLN_TOKEN (the ingest worker). Its calls are
   // counted under their own subject, so polling never spends a connected account's budget.
   const systemReader = env.INGEST_FLN_TOKEN ? new RateLimitedReader(readers(env.INGEST_FLN_TOKEN), rateBudget, "system:ingest") : undefined;
@@ -151,6 +152,9 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     maxProjectAgeSeconds: env.INGEST_MAX_PROJECT_AGE_SECONDS,
     retentionDays: env.INGEST_RETENTION_DAYS,
     skillsPerQuery: env.INGEST_SKILLS_PER_QUERY,
+    searchMaxPages: env.INGEST_SEARCH_MAX_PAGES,
+    recentOnly: env.INGEST_SEARCH_RECENT_ONLY,
+    projectTypes: env.INGEST_PROJECT_TYPES,
   };
 
   const audit = new AuditService(db, new AuditRepository(), logger, now);
@@ -171,6 +175,8 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     ...clock,
     // Every call made with an account's token counts against that token's measured Freelancer budget.
     limitReader: (reader, accountId) => new RateLimitedReader(reader, rateBudget, `account:${accountId}`),
+    // Repeated 403s on an account's reads (Freelancer: suspended) restrict it instead of failing for ever.
+    forbiddenCounter: limiter,
     skills: {
       applyProfileSkills: (accountId, skills) => {
         if (!late.skills) throw new Error("skills service is not initialised");
@@ -204,6 +210,8 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
   // The account's Freelancer profiles: a bid is linked to one by skill, and autobid can ask the AI whether a project fits one.
   const profiles = new ProfilesService(db, new ProfilesRepository(), accounts, skills, audit, { llm, maxLlmCallsPerHour: env.LLM_MAX_CALLS_PER_HOUR, limiter, ...clock });
   bids.bindProfiles(profiles);
+  // The plan's remaining bids as Freelancer reports them (read every quarter of an hour), used in place of the local count.
+  bids.bindStanding(accounts);
   // The feed shows a suggested price and AI eligibility; both need modules the projects module must not import.
   const clockNow = now ?? (() => new Date());
   projects.bindEnricher(new BidFeedEnricher(planner, matching, clockNow));
@@ -315,7 +323,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     manualBids,
     setupChecks: new SetupChecksService(skills, templates, aiTemplates),
     profiles,
-    externalBids: new ExternalBidImporter(db, bidsRepo, accounts, logger, profiles),
+    externalBids: new ExternalBidImporter(db, bidsRepo, accounts, logger, profiles, audit, clockNow),
     notifications,
     admin: new AdminService(killSwitch, accounts, audit, {
       users,
@@ -336,6 +344,7 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
           lastOutcome: last?.outcome ?? null,
           lastErrorCode: code,
           rejected: last?.tokenSource === "system" && (code === "HTTP_401" || code === "HTTP_403"),
+          systemToken: describeSystemToken(env.INGEST_FLN_TOKEN_GENERATED_AT, env.FLN_TOKEN_LIFETIME_DAYS, clockNow()),
         };
       },
     }),

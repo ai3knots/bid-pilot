@@ -1,7 +1,7 @@
 import type { Db } from "../../infra/db/client.js";
 import { fetchProjectDetails, searchActiveProjects, type FlnProject } from "../../infra/freelancer/projectsApi.js";
 import { FlnError, type FreelancerReader } from "../../infra/freelancer/reader.js";
-import { LocalRateLimitError } from "../../infra/freelancer/rateLimited.js";
+import { LocalRateLimitError, RateTrackingReader } from "../../infra/freelancer/rateLimited.js";
 import type { Logger } from "../../infra/logging/logger.js";
 import { sanitizeText } from "../../shared/domain/sanitize.js";
 import { PreconditionFailedError } from "../../shared/errors/appError.js";
@@ -96,23 +96,31 @@ export class IngestService {
       return { outcome: "idle", accountId: null, tokenSource: null, returned: 0, newProjects: 0, staleProjects: 0, malformed: 0, evaluations: 0, wouldBid: 0, pending: 0, rateRemaining: null, durationMs: 0 };
     }
 
-    const { accountId, reader, source } = await this.pollReader(profiles);
+    const { accountId, reader: baseReader, source } = await this.pollReader(profiles);
+    // Every call of this poll (search pages, details) reports its headroom; the poll records the lowest.
+    const reader = new RateTrackingReader(baseReader);
     progress.accountId = accountId;
     progress.tokenSource = source;
 
     // ---- search and store --------------------------------------------------------------------------------------
+    // Only projects updated within the age a project is still worth a bid are asked for: a project older than that is stale on
+    // arrival and never bid on, so asking for it only makes every poll heavier.
+    const updatedSince = settings.recentOnly ? new Date(startedAt.getTime() - (settings.maxProjectAgeSeconds + 60) * 1000) : undefined;
     const found = new Map<number, FlnProject>();
     let malformed = 0;
-    let rateRemaining: number | null = null;
+    let searchTruncated = false;
     for (const skillIds of chunk(MatchingService.searchSkillIds(profiles), settings.skillsPerQuery)) {
-      const result = await searchActiveProjects(reader, { skillIds, limit: settings.searchLimit });
+      const result = await searchActiveProjects(reader, { skillIds, limit: settings.searchLimit, maxPages: settings.searchMaxPages ?? 1, updatedSince, projectTypes: settings.projectTypes });
       for (const p of result.projects) found.set(p.freelancerProjectId, p);
       malformed += result.malformed;
-      rateRemaining = result.rateLimitRemaining;
+      if (result.truncated) {
+        searchTruncated = true;
+        logger.warn({ pages: result.pages, limit: settings.searchLimit, totalCount: result.totalCount }, "search ran out of pages while they were still full; some matching projects may not have been read");
+      }
     }
     progress.returned = found.size;
     progress.malformed = malformed;
-    progress.rateRemaining = rateRemaining;
+    progress.rateRemaining = reader.lowestRemaining;
     if (malformed) logger.warn({ malformed }, "some search results did not match the expected shape and were skipped");
 
     const observedSince = await this.deps.repo.lastOkStartedAt(this.deps.db);
@@ -156,8 +164,9 @@ export class IngestService {
       evaluations: stage1.evaluated,
       wouldBid: wouldBid.length,
       pending: progress.pending,
-      rateRemaining,
+      rateRemaining: reader.lowestRemaining,
       durationMs: 0,
+      searchTruncated,
     };
   }
 

@@ -32,6 +32,8 @@ export interface PollerStatus {
   lastOutcome: "ok" | "idle" | "throttled" | "error" | null;
   lastErrorCode: string | null;
   rejected: boolean;
+  /** When the system token expires; all null until the operator says when it was generated. */
+  systemToken: { generatedAt: string | null; expiresAt: string | null; daysLeft: number | null; expired: boolean; expiringSoon: boolean };
 }
 
 export interface Account {
@@ -129,6 +131,8 @@ export interface BidRow {
   aiModel: string | null;
   /** The Freelancer profile the bid was linked to (by skill), or null. */
   profile: { freelancerProfileId: number; name: string } | null;
+  /** When BidPilot found this placed bid gone from Freelancer (its project was deleted); null while it still exists. */
+  vanishedAt: string | null;
 }
 
 export interface SetupChecks {

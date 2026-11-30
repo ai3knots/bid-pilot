@@ -6,7 +6,7 @@ import { createApp } from "../../src/app.js";
 import { createContainer, type Container } from "../../src/container.js";
 import { runMigrations } from "../../src/infra/db/migrate.js";
 import { RecordingBidGateway, type BidOutcome, type BidRequest } from "../../src/infra/freelancer/bidGateway.js";
-import { UNLISTED_NOT_PREFERRED } from "../../src/infra/freelancer/classify.js";
+import { BID_TOO_EARLY, DUPLICATE_BID, UNLISTED_NOT_PREFERRED } from "../../src/infra/freelancer/classify.js";
 import { LocalRateLimitError } from "../../src/infra/freelancer/rateLimited.js";
 import { FlnError } from "../../src/infra/freelancer/reader.js";
 import { seededRng } from "../../src/shared/domain/random.js";
@@ -368,6 +368,43 @@ describe("when Freelancer says no, the person is told what to do", () => {
     expect(await bidFor(m.freelancerId)).toMatchObject({ status: "failed", error_code: "PREFERRED_ONLY" });
   });
 
+  it("each documented refusal is explained in plain words with its own code, and none of them counts toward restricting the account", async () => {
+    const cases = [
+      [403, "ProjectExceptionCodes.BIDDER_OUT_OF_RANGE", "BIDDER_OUT_OF_RANGE", /local job/],
+      [400, "ProjectExceptionCodes.PROJECT_NOT_ACTIVE", "PROJECT_NOT_ACTIVE", /closed or frozen/],
+      [403, "ProjectExceptionCodes.NDA_NOT_SIGNED", "NDA_NOT_SIGNED", /NDA/],
+      [400, "ProjectExceptionCodes.BID_DESCRIPTION_CONTAINS_EMAIL", "BID_DESCRIPTION_CONTAINS_EMAIL", /email address/],
+      [409, DUPLICATE_BID, "DUPLICATE_BID", /already has a bid/],
+      [400, BID_TOO_EARLY, "BID_TOO_EARLY", /too early/],
+    ] as const;
+    for (const [status, code, expected, words] of cases) {
+      const m = await match();
+      gateway.script = [http(status, code)];
+      const res = await place(m.projectId);
+      expect(res.status, expected).toBe(412);
+      expect(res.body.error, expected).toMatchObject({ details: { code: expected } });
+      expect(res.body.error.message, expected).toMatch(words);
+      expect(await bidFor(m.freelancerId), expected).toMatchObject({ status: "failed", error_code: expected });
+    }
+    expect((await container.services.accounts.findById(accountId))?.status).toBe("active");
+  });
+
+  it("a refusal about the account tells the person, turns autobid off, and a real restriction restricts the account", async () => {
+    const m = await match();
+    gateway.script = [http(400, "ProjectExceptionCodes.BID_LIMIT_EXCEEDED")];
+    const res = await place(m.projectId);
+    expect(res.status).toBe(412);
+    expect(res.body.error).toMatchObject({ details: { code: "BID_LIMIT_EXCEEDED" } });
+    expect(res.body.error.message).toMatch(/used all the bids/);
+    expect((await container.services.accounts.findById(accountId))?.status).toBe("active");
+
+    const r = await match();
+    gateway.script = [http(400, "ProjectExceptionCodes.RESTRICTED_FROM_BIDDING")];
+    expect((await place(r.projectId)).status).toBe(412);
+    expect((await container.services.accounts.findById(accountId))?.status).toBe("restricted");
+    await pool.query("UPDATE freelancer_accounts SET status = 'active', paused_reason = NULL WHERE id = $1", [accountId]);
+  });
+
   it("a transient error says nothing was sent; trying again takes over the same failed bid", async () => {
     const m = await match();
     gateway.script = [http(503, null, true)];
@@ -431,7 +468,7 @@ describe("the bid history and the log", () => {
     for (const secret of [TOKEN_A, TOKEN_A2, PASSWORD, "I read your project", "Best regards", "I have read the brief twice", "Python tools"]) expect(text, secret).not.toContain(secret);
   });
 
-  it("no bid was ever really sent: the fake Freelancer never saw a request to the bids endpoint", () => {
-    for (const c of fln.calls) expect(c.path).not.toMatch(/\/bids\/?$/);
+  it("no bid was ever really sent: the only request the fake Freelancer saw at the bids endpoint is the read-only permission check made when a token is connected", () => {
+    for (const c of fln.calls.filter((c) => /\/bids\/?$/.test(c.path))) expect(c.params).toEqual({ bidders: [expect.any(Number)], limit: 1 });
   });
 });

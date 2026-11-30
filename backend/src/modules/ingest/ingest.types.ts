@@ -5,6 +5,12 @@ export interface IngestSettings {
   maxProjectAgeSeconds: number;
   retentionDays: number;
   skillsPerQuery: number;
+  /** Pages read per search while pages come back full. Defaults to 1 when absent (tests). */
+  searchMaxPages?: number | undefined;
+  /** Ask only for projects updated within the maximum project age (`from_time`). Off when absent (tests). */
+  recentOnly?: boolean | undefined;
+  /** Project types to search; both (or none given) means no restriction. */
+  projectTypes?: readonly ("fixed" | "hourly")[] | undefined;
 }
 
 /** A project that passed both stages for an account. The orchestrator and the notification stream listen for these. */
@@ -42,4 +48,6 @@ export interface PollSummary {
   pending: number;
   rateRemaining: number | null;
   durationMs: number;
+  /** True when a search ran out of pages while they were still full: some matching projects may not have been read. */
+  searchTruncated?: boolean | undefined;
 }

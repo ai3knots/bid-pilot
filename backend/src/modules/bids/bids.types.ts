@@ -116,6 +116,8 @@ export interface BidView {
   aiModel: string | null;
   /** The Freelancer profile the bid was linked to, or null. */
   profile: { freelancerProfileId: number; name: string } | null;
+  /** When BidPilot found that this placed bid no longer exists on Freelancer (its project was deleted); null while it does. */
+  vanishedAt: string | null;
 }
 
 /** One bid in full: the proposal text and every try at sending it. */

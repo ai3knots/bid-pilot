@@ -82,6 +82,11 @@ const RULES: Record<string, Rule> = {
   "account.owner_enabled": { importance: "important", kind: "thumbsup", message: () => "Account resumed because its owner's sign-in was enabled again" },
   "account.restricted": { importance: "important", kind: "login-fail", message: (d) => withReason("Account stopped after a Freelancer restriction", d) },
   "token.replaced": { importance: "important", kind: "renewal", message: () => "Freelancer token replaced" },
+  "account.sanctions_reported": { importance: "important", kind: "login-fail", message: () => "Freelancer lists a sanction for this account" },
+  // What Freelancer answered to a bid that is about the account, or about what was sent (not about one project)
+  "bid.account_stopped": { importance: "important", kind: "login-fail", message: (d) => `Auto bidding stopped: Freelancer refused a bid because of the account${text(d["code"]) ? ` (${text(d["code"])})` : ""}` },
+  "bid.rejected_content": { importance: "important", kind: "login-fail", message: (d) => `Freelancer rejected what a bid contained${text(d["code"]) ? ` (${text(d["code"])})` : ""}; check the templates` },
+  "bid.vanished": { importance: "other", kind: "bidding", message: () => "A placed bid is no longer on Freelancer (its project was deleted)" },
   "token.expired": { importance: "important", kind: "expiring", message: () => "Freelancer token expired" },
 
   // Settings

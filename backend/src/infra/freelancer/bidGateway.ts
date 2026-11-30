@@ -4,9 +4,10 @@
 //   RecordingBidGateway  makes no network call at all. It is the default, and what runs unless BIDS_LIVE is "true".
 //   LiveBidGateway       POSTs to Freelancer. The container builds it only when BIDS_LIVE is "true".
 // The orchestrator talks to the port, so the whole pipeline is exercised end to end without ever sending a real bid.
+import type { RateBucket } from "../../config/limits.js";
 import type { RateBudget } from "../redis/rateBudget.js";
 import { LocalRateLimitError } from "./rateLimited.js";
-import { FlnError } from "./reader.js";
+import { FlnError, parseRateLimitWindows } from "./reader.js";
 
 export interface BidRequest {
   freelancerProjectId: number;
@@ -18,9 +19,11 @@ export interface BidRequest {
   /** The Freelancer profile to bid with. Sent as `profile_id` only when set. Verified live 2026-11-26: Freelancer accepts it on creation and the stored bid keeps it. */
   profileId?: number | null | undefined;
   /**
-   * Send the bid sealed (the amount is hidden from other bidders). Sent as `sealed: true` and left out otherwise. UNVERIFIED:
-   * Freelancer's documentation lists `sealed` as a field of a bid and says "Create a Bid" takes the bid struct, but no real bid
-   * has been sent with it, so whether Freelancer accepts it, ignores it or charges for it is not known.
+   * Send the bid sealed (the amount is hidden from other bidders). Sent as `sealed: true` and left out otherwise. NOT in the
+   * documented request schema (project_id, bidder_id, amount, period, milestone_percentage, description, profile_id). Freelancer
+   * accepts the field without an error; whether the bid really comes out sealed has varied (verified live 2026-11-30: two bids
+   * sent this way are sealed and two others are open), so what Freelancer reports back is the truth, not this flag. The docs
+   * price sealing as a bid upgrade (`GET /projects/0.1/bids/fees/`, `bid_sealed_price`).
    */
   sealed?: boolean | undefined;
 }
@@ -53,8 +56,9 @@ export interface LiveBidGatewayOptions {
 
 /**
  * Places a bid with `POST /api/projects/0.1/bids/` (verified 2026-11-24: project_id, bidder_id, amount, period,
- * milestone_percentage 100, description). Before sending it asks Freelancer whether this account already has a bid on
- * the project, so a retry after a timeout that actually succeeded finds the bid instead of placing a second one.
+ * milestone_percentage 100, description; `profile_id` verified 2026-11-26, `sealed` see BidRequest). Before sending it asks
+ * Freelancer whether this account already has a bid on the project, so a retry after a timeout that actually succeeded
+ * finds the bid instead of placing a second one. Needs the `basic` and `fln:project_manage` scopes (both calls).
  */
 export class LiveBidGateway implements BidGateway {
   readonly #fetch: typeof fetch;
@@ -68,28 +72,34 @@ export class LiveBidGateway implements BidGateway {
 
     const listSlot = await this.options.budget.acquire(subject, "list_bids");
     if (!listSlot.allowed) throw new LocalRateLimitError("list_bids", listSlot.retryAfterMs);
-    const existing = await this.request(token, "GET", `/api/projects/0.1/bids/?projects%5B%5D=${bid.freelancerProjectId}&bidders%5B%5D=${bid.bidderId}&limit=1`);
+    const existing = await this.request(token, "GET", `/api/projects/0.1/bids/?projects%5B%5D=${bid.freelancerProjectId}&bidders%5B%5D=${bid.bidderId}&limit=1`, "list_bids");
     const found = (existing as { result?: { bids?: { id?: unknown }[] } } | null)?.result?.bids?.[0]?.id;
     if (typeof found === "number") return { kind: "placed", freelancerBidId: found };
 
     const slot = await this.options.budget.acquire(subject, "bids");
     if (!slot.allowed) throw new LocalRateLimitError("bids", slot.retryAfterMs);
-    const created = await this.request(token, "POST", "/api/projects/0.1/bids/", {
-      project_id: bid.freelancerProjectId,
-      bidder_id: bid.bidderId,
-      amount: bid.amount,
-      period: bid.periodDays,
-      milestone_percentage: 100,
-      description: bid.description,
-      ...(bid.profileId ? { profile_id: bid.profileId } : {}),
-      ...(bid.sealed === true ? { sealed: true } : {}),
-    });
+    const created = await this.request(
+      token,
+      "POST",
+      "/api/projects/0.1/bids/",
+      "bids",
+      {
+        project_id: bid.freelancerProjectId,
+        bidder_id: bid.bidderId,
+        amount: bid.amount,
+        period: bid.periodDays,
+        milestone_percentage: 100,
+        description: bid.description,
+        ...(bid.profileId ? { profile_id: bid.profileId } : {}),
+        ...(bid.sealed === true ? { sealed: true } : {}),
+      },
+    );
     const id = (created as { result?: { id?: unknown } } | null)?.result?.id;
     return { kind: "placed", freelancerBidId: typeof id === "number" ? id : null };
   }
 
   /** Errors carry the status and the API's own error fields only: never the token, the URL or the request body. */
-  private async request(token: string, method: "GET" | "POST", path: string, json?: unknown): Promise<unknown> {
+  private async request(token: string, method: "GET" | "POST", path: string, bucket: RateBucket, json?: unknown): Promise<unknown> {
     let res: Response;
     try {
       res = await this.#fetch(new URL(path, this.options.baseUrl), {
@@ -108,6 +118,8 @@ export class LiveBidGateway implements BidGateway {
     } catch {
       /* non-JSON body */
     }
+    // The limits Freelancer publishes keep our budget honest; recording them must never change the outcome of the call.
+    await this.options.budget.observe(bucket, parseRateLimitWindows(res.headers.get("ratelimit-limit"))).catch(() => undefined);
     if (!res.ok) {
       const b = (body ?? {}) as { error_code?: unknown; message?: unknown };
       const errorCode = typeof b.error_code === "string" ? b.error_code : null;

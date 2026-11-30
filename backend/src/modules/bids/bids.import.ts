@@ -1,18 +1,58 @@
 import type { Db } from "../../infra/db/client.js";
-import { fetchMyBids } from "../../infra/freelancer/projectsApi.js";
+import { fetchMyBids, type FlnMyBid } from "../../infra/freelancer/projectsApi.js";
 import type { Logger } from "../../infra/logging/logger.js";
 import { sanitizeText } from "../../shared/domain/sanitize.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
+import type { AuditService } from "../audit/index.js";
 import type { ProfileNames } from "../profiles/index.js";
 import type { BidsRepository } from "./bids.repository.js";
 
 /** The most recent bids read from Freelancer on each pass. Older history is not imported. */
-const BIDS_PER_PASS = 50;
+export const BIDS_PER_PASS = 50;
+/** A bid younger than this is never called vanished: give Freelancer time to list it. */
+const VANISH_GRACE_MS = 10 * 60_000;
+/** With a short list, how far back local bids are checked against it. */
+const VANISH_LOOKBACK_MS = 30 * 86_400_000;
 
 export interface ImportSummary {
   seen: number;
   imported: number;
   malformed: number;
+  /** BidPilot-placed bids newly found missing from the account's bid list on Freelancer. */
+  vanished: number;
+}
+
+/**
+ * Which of BidPilot's own placed bids the list from Freelancer proves are gone. Pure. The list holds the newest `limit` bids:
+ * when it is full it says nothing about bids older than its oldest entry, so only newer ones are judged; when it is short it is
+ * the whole history. A bid the bidder retracted is still on Freelancer, so it is not gone. Returns the ids to mark vanished and
+ * the ids to clear (marked before, listed again now).
+ */
+export function judgeVanished(input: {
+  listed: readonly Pick<FlnMyBid, "bidId" | "submittedAt">[];
+  retractedBidIds: readonly number[];
+  entries: number;
+  limit: number;
+  mine: readonly { id: number; freelancerBidId: number; placedAt: Date; vanishedAt: Date | null }[];
+  now: Date;
+}): { vanish: number[]; reappeared: number[] } {
+  const present = new Set([...input.listed.map((b) => b.bidId), ...input.retractedBidIds]);
+  const full = input.entries >= input.limit;
+  const oldest = input.listed.length ? Math.min(...input.listed.map((b) => b.submittedAt.getTime())) : null;
+  const vanish: number[] = [];
+  const reappeared: number[] = [];
+  for (const bid of input.mine) {
+    if (present.has(bid.freelancerBidId)) {
+      if (bid.vanishedAt !== null) reappeared.push(bid.id);
+      continue;
+    }
+    if (bid.vanishedAt !== null) continue; // already marked
+    if (input.now.getTime() - bid.placedAt.getTime() < VANISH_GRACE_MS) continue;
+    // A full list covers only bids at least as new as its oldest entry (a minute of slack for clock differences).
+    if (full && (oldest === null || bid.placedAt.getTime() < oldest + 60_000)) continue;
+    vanish.push(bid.id);
+  }
+  return { vanish, reappeared };
 }
 
 /**
@@ -28,11 +68,13 @@ export class ExternalBidImporter {
     private readonly logger: Logger,
     /** Names the account's synced profiles, so an imported bid can show which one it was made with. */
     private readonly profiles?: ProfileNames,
+    private readonly audit?: AuditService,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   async importFor(account: AccountRecord): Promise<ImportSummary> {
     const reader = await this.accounts.readerFor(account.id);
-    const { bids, malformed } = await fetchMyBids(reader, { bidderId: account.freelancerUserId, limit: BIDS_PER_PASS });
+    const { bids, malformed, retractedBidIds, entries } = await fetchMyBids(reader, { bidderId: account.freelancerUserId, limit: BIDS_PER_PASS });
     const names = this.profiles ? await this.profiles.names(account.id) : new Map<number, string>();
     let imported = 0;
     for (const b of bids) {
@@ -60,20 +102,48 @@ export class ExternalBidImporter {
       if (added) imported++;
       else if (profile) await this.repo.setExternalProfile(this.db, account.id, b.freelancerProjectId, profile);
     }
-    return { seen: bids.length, imported, malformed };
+    // An entry that could not be read might have been one of ours, so a pass with unreadable entries judges nothing.
+    const vanished = malformed ? 0 : await this.reconcileVanished(account, bids, retractedBidIds, entries);
+    return { seen: bids.length, imported, malformed, vanished };
+  }
+
+  /**
+   * Marks the bids BidPilot placed that Freelancer no longer lists. Freelancer deletes the bids of a project it deletes (seen live
+   * 2026-11-30: three of seven placed bids were gone), and nothing else tells BidPilot, so history would keep showing them as
+   * placed. A marked bid stays in the history, flagged; it is cleared again if the bid reappears. Uses the list this pass already
+   * read, so it costs no extra call.
+   */
+  private async reconcileVanished(account: AccountRecord, listed: readonly FlnMyBid[], retractedBidIds: readonly number[], entries: number): Promise<number> {
+    const now = this.now();
+    const full = entries >= BIDS_PER_PASS;
+    const oldest = listed.length ? Math.min(...listed.map((b) => b.submittedAt.getTime())) : null;
+    // Nothing to judge against: a full list that held only withdrawn bids.
+    if (full && oldest === null) return 0;
+    const since = new Date(full && oldest !== null ? oldest : now.getTime() - VANISH_LOOKBACK_MS);
+    const mine = await this.repo.placedWithFreelancerIdSince(this.db, account.id, since);
+    const { vanish, reappeared } = judgeVanished({ listed, retractedBidIds, entries, limit: BIDS_PER_PASS, mine, now });
+    await this.repo.markVanished(this.db, reappeared, null);
+    await this.repo.markVanished(this.db, vanish, now);
+    for (const id of vanish) {
+      const bid = mine.find((m) => m.id === id);
+      await this.audit?.record({ accountId: account.id, action: "bid.vanished", details: { bidId: id, freelancerBidId: bid?.freelancerBidId ?? null } });
+    }
+    if (vanish.length) this.logger.info({ accountId: account.id, vanished: vanish.length }, "bids placed by BidPilot are no longer on Freelancer (their projects were deleted)");
+    return vanish.length;
   }
 
   /**
    * Every account that can bid right now. One account's failure (a token Freelancer no longer accepts, a limit) is logged and
    * does not stop the others.
    */
-  async importAll(): Promise<{ accounts: number; imported: number; failed: number }> {
-    const total = { accounts: 0, imported: 0, failed: 0 };
+  async importAll(): Promise<{ accounts: number; imported: number; failed: number; vanished: number }> {
+    const total = { accounts: 0, imported: 0, failed: 0, vanished: 0 };
     for (const account of await this.accounts.listActive()) {
       total.accounts++;
       try {
         const r = await this.importFor(account);
         total.imported += r.imported;
+        total.vanished += r.vanished;
         if (r.malformed) this.logger.warn({ accountId: account.id, malformed: r.malformed }, "some of the account's bids could not be read");
       } catch (err) {
         total.failed++;

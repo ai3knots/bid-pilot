@@ -14,8 +14,9 @@ export class AccountsController {
   };
 
   connect = async (_req: Request, res: Response): Promise<void> => {
-    const { body } = getValid<unknown, unknown, { token: string; label?: string }>(res);
-    sendData(res, await this.service.connect(getAuth(res).userId, { token: body.token, label: body.label }), {}, 201);
+    const { body } = getValid<unknown, unknown, { token: string; label?: string; tokenGeneratedAt?: string }>(res);
+    const generatedAt = body.tokenGeneratedAt ? new Date(body.tokenGeneratedAt) : undefined;
+    sendData(res, await this.service.connect(getAuth(res).userId, { token: body.token, label: body.label, generatedAt }), {}, 201);
   };
 
   get = async (_req: Request, res: Response): Promise<void> => {
@@ -28,7 +29,7 @@ export class AccountsController {
   };
 
   replaceToken = async (_req: Request, res: Response): Promise<void> => {
-    const { body } = getValid<unknown, unknown, { token: string }>(res);
-    sendData(res, await this.service.replaceToken(getAuth(res).userId, getAccount(res).id, body.token));
+    const { body } = getValid<unknown, unknown, { token: string; tokenGeneratedAt?: string }>(res);
+    sendData(res, await this.service.replaceToken(getAuth(res).userId, getAccount(res).id, body.token, body.tokenGeneratedAt ? new Date(body.tokenGeneratedAt) : undefined));
   };
 }

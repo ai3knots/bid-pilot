@@ -50,8 +50,9 @@ export class AdminController {
   };
 
   connectAccount = async (_req: Request, res: Response): Promise<void> => {
-    const { params, body } = getValid<{ userId: number }, unknown, { token: string; label?: string }>(res);
-    sendData(res, await this.service.connectAccount(getAuth(res).userId, params.userId, { token: body.token, label: body.label }), {}, 201);
+    const { params, body } = getValid<{ userId: number }, unknown, { token: string; label?: string; tokenGeneratedAt?: string }>(res);
+    const generatedAt = body.tokenGeneratedAt ? new Date(body.tokenGeneratedAt) : undefined;
+    sendData(res, await this.service.connectAccount(getAuth(res).userId, params.userId, { token: body.token, label: body.label, generatedAt }), {}, 201);
   };
 
   listAccounts = async (_req: Request, res: Response): Promise<void> => {

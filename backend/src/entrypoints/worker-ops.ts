@@ -11,6 +11,8 @@ const EVERY_MS = 60_000;
 const IMPORT_EVERY_MS = 5 * 60_000;
 /** Old bids and audit entries are purged hourly according to BIDS_RETENTION_DAYS / AUDIT_RETENTION_DAYS. */
 const PURGE_EVERY_MS = 60 * 60_000;
+/** What Freelancer says about each account (bids left on the plan, limited, sanctions) is read this often: one `self` call per account. */
+const STANDING_EVERY_MS = 15 * 60_000;
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -24,6 +26,7 @@ async function main(): Promise<void> {
     let held = false;
     let lastImport = 0;
     let lastPurge = 0;
+    let lastStanding = 0;
     try {
       while (!controller.signal.aborted) {
         if (await lock.acquireOrRenew()) {
@@ -37,7 +40,12 @@ async function main(): Promise<void> {
             if (Date.now() - lastImport >= IMPORT_EVERY_MS) {
               lastImport = Date.now();
               const imported = await container.services.externalBids.importAll();
-              if (imported.imported || imported.failed) logger.info(imported, "external bids imported");
+              if (imported.imported || imported.failed || imported.vanished) logger.info(imported, "external bids imported");
+            }
+            if (Date.now() - lastStanding >= STANDING_EVERY_MS) {
+              lastStanding = Date.now();
+              const standing = await container.services.accounts.syncAllStandings();
+              if (standing.failed) logger.warn(standing, "could not read some accounts' standing from Freelancer");
             }
             if (Date.now() - lastPurge >= PURGE_EVERY_MS) {
               lastPurge = Date.now();

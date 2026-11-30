@@ -2,7 +2,7 @@
 // Every proposal passes these checks before it is sent. Freelancer restricts low-quality bids and reviewers
 // complain about spammy automated ones, so a failed check blocks sending rather than warning.
 
-export type IssueCode = "UNRESOLVED_WILDCARD" | "TOO_SHORT" | "TOO_LONG" | "FOREIGN_LINK" | "LEAKED_PROMPT" | "TOO_SIMILAR" | "EMPTY";
+export type IssueCode = "UNRESOLVED_WILDCARD" | "TOO_SHORT" | "TOO_LONG" | "FOREIGN_LINK" | "CONTACT_DETAILS" | "LEAKED_PROMPT" | "TOO_SIMILAR" | "EMPTY";
 
 export interface QualityIssue {
   code: IssueCode;
@@ -29,6 +29,39 @@ export interface QualityResult {
 
 const WILDCARD_LEFTOVER = /\{\{[^}]*\}\}/;
 const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
+const EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}/i;
+// Digit runs that may be a phone number: a leading "+" or "(" or digit, then digits with spaces, dots, dashes or brackets between.
+const PHONE_CANDIDATE = /(?<![\w.])[+(]?\d[\d\s().-]{6,}\d(?![\w])/g;
+
+/**
+ * Whether the text contains an email address or something that reads like a phone number. Freelancer's bid API refuses a
+ * proposal with an email address in it (`BID_DESCRIPTION_CONTAINS_EMAIL`, "you are not allowed to post contacts"), so a bid
+ * that carries one is stopped here instead of being refused after the AI call and the reservation.
+ * A phone number is 9 to 15 digits, or any "+" number of 8 or more, with at most punctuation between the digits. These are
+ * deliberately not counted: a date (2026-11-30, 30/11/2026), a thousands-grouped amount (1,500,000), and a range of two plain
+ * numbers (5000-10000), because budgets and dates are normal in a proposal.
+ */
+export function findContactDetails(text: string): { email: boolean; phone: boolean } {
+  const email = EMAIL_PATTERN.test(text);
+  let phone = false;
+  for (const m of text.match(PHONE_CANDIDATE) ?? []) {
+    const raw = m.trim();
+    const digits = raw.replace(/\D/g, "");
+    const plus = raw.startsWith("+");
+    if (digits.length > 15) continue;
+    if (digits.length < (plus ? 8 : 9)) continue;
+    if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/.test(raw) || /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(raw)) continue; // a date
+    // A range of two plain numbers ("5000-10000", "100 - 2500"): one hyphen, no leading zero or plus, no other punctuation.
+    if (!plus && /^[1-9]\d*\s*-\s*[1-9]\d*$/.test(raw)) continue;
+    // Prose that happens to be digits and punctuation: "2019 - 2024 (5 years)", a list of figures, unbalanced brackets.
+    if ((raw.match(/\(/g) ?? []).length !== (raw.match(/\)/g) ?? []).length) continue;
+    if (/\s-\s/.test(raw)) continue;
+    if ((raw.match(/\b(?:19|20)\d{2}\b/g) ?? []).length >= 2) continue;
+    phone = true;
+    break;
+  }
+  return { email, phone };
+}
 const LEAK_PATTERNS: { re: RegExp; label: string }[] = [
   { re: /\bas an ai\b/i, label: "mentions being an AI" },
   { re: /\bas a (large )?language model\b/i, label: "mentions being a language model" },
@@ -97,6 +130,11 @@ export function checkProposalQuality(text: string, options: QualityOptions = {})
   const allowed = new Set((options.allowedLinks ?? []).map(normalizeLink));
   const foreign = [...new Set((text.match(URL_PATTERN) ?? []).map(normalizeLink))].filter((l) => !allowed.has(l));
   if (foreign.length) add("FOREIGN_LINK", `Contains ${foreign.length} link(s) that are not the user's own.`);
+
+  const contact = findContactDetails(text);
+  if (contact.email || contact.phone) {
+    add("CONTACT_DETAILS", `Contains ${contact.email && contact.phone ? "an email address and a phone number" : contact.email ? "an email address" : "a phone number"}, which Freelancer does not allow in a proposal.`);
+  }
 
   const leak = LEAK_PATTERNS.find((p) => p.re.test(text));
   if (leak) add("LEAKED_PROMPT", `The text ${leak.label}.`);

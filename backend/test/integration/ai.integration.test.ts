@@ -401,7 +401,7 @@ describe("limits and secrecy", () => {
     for (const secret of [TOKEN_A, PASSWORD, "A description written by a stranger", "We need a shop with card payments", "Hello there, I read the brief carefully"]) expect(text, secret).not.toContain(secret);
   });
 
-  it("no bid was really sent: the fake Freelancer never saw a request to the bids endpoint", () => {
-    for (const c of fln.calls) expect(c.path).not.toMatch(/\/bids\/?$/);
+  it("no bid was really sent: the only request the fake Freelancer saw at the bids endpoint is the read-only permission check made when a token is connected", () => {
+    for (const c of fln.calls.filter((c) => /\/bids\/?$/.test(c.path))) expect(c.params).toEqual({ bidders: [expect.any(Number)], limit: 1 });
   });
 });

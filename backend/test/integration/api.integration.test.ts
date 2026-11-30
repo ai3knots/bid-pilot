@@ -177,11 +177,15 @@ describe("connecting an account and the token vault", () => {
     expect(everything).not.toMatch(/personal-username|private@example/);
   });
 
-  it("reads only, and asks for the jobs projection when it fetches the profile", () => {
+  it("reads only: the jobs projection for the profile, and one bid listed (limit 1) to prove the token may manage bids", () => {
     expect(fln.calls.length).toBeGreaterThan(0);
     for (const c of fln.calls) {
-      expect(c.path).toBe("/api/users/0.1/self/");
-      expect(c.params).toEqual({ jobs: true });
+      if (c.path === "/api/users/0.1/self/") {
+        expect(c.params).toEqual({ jobs: true });
+      } else {
+        expect(c.path).toBe("/api/projects/0.1/bids/");
+        expect(c.params).toEqual({ bidders: [expect.any(Number)], limit: 1 });
+      }
     }
   });
 

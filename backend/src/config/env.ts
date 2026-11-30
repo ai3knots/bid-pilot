@@ -42,6 +42,12 @@ const schema = z.object({
    * Freelancer rejects it there is no fallback: the poll fails and the admin page says so.
    */
   INGEST_FLN_TOKEN: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(8).optional()),
+  /**
+   * The day the system token was generated on Freelancer (YYYY-MM-DD, or a date and time). A personal token lasts 30 days from
+   * then, so with this the admin page shows the days left and the poller logs a warning before it stops working. Optional: without
+   * it the expiry is unknown and the first sign is a rejected poll.
+   */
+  INGEST_FLN_TOKEN_GENERATED_AT: z.preprocess((v) => (v === "" ? undefined : v), z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional()),
 
   /** Seconds between polls. Search and project details share a budget of 1000 calls per hour per token, so not below 10. */
   INGEST_POLL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(300).default(15),
@@ -56,6 +62,28 @@ const schema = z.object({
   AUDIT_RETENTION_DAYS: z.coerce.number().int().min(7).max(3650).default(180),
   /** Skill ids per search call. The docs give no limit; probed live on 2026-11-24: 50, 150 and 400 ids all returned 200. */
   INGEST_SKILLS_PER_QUERY: z.coerce.number().int().min(1).max(400).default(100),
+  /** Pages read per search while pages come back full (a burst of updated projects), so a new project is not pushed out unseen. */
+  INGEST_SEARCH_MAX_PAGES: z.coerce.number().int().min(1).max(10).default(3),
+  /**
+   * Ask Freelancer only for projects updated within the age a project is still worth a bid (`from_time`), which keeps every poll
+   * small. A project older than INGEST_MAX_PROJECT_AGE_SECONDS is never bid on anyway. "false" asks for the newest projects of any age.
+   */
+  INGEST_SEARCH_RECENT_ONLY: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  /** Project types to search: "fixed", "hourly" or both. Autobid never bids on hourly projects, but the feed still shows them. */
+  INGEST_PROJECT_TYPES: z
+    .string()
+    .default("fixed,hourly")
+    .transform((v, ctx) => {
+      const parts = [...new Set(v.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))];
+      if (!parts.length || !parts.every((p) => p === "fixed" || p === "hourly")) {
+        ctx.addIssue({ code: "custom", message: 'must be "fixed", "hourly" or "fixed,hourly"' });
+        return z.NEVER;
+      }
+      return parts;
+    }),
 
   /**
    * Highest allowed similarity (0 to 1) between a new proposal and the account's recent ones (PRD FR-084). Template-built

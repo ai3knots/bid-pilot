@@ -1,3 +1,4 @@
+import { failureMessage, type SkipCode } from "../../infra/freelancer/classify.js";
 import { LocalRateLimitError } from "../../infra/freelancer/rateLimited.js";
 import type { Logger } from "../../infra/logging/logger.js";
 import type { BidJobData, BidQueuePort, JobResult } from "../../infra/queue/bidQueue.js";
@@ -17,6 +18,11 @@ import type { ClientFacts, ProjectFacts, ProjectsService } from "../projects/ind
 
 /** FR-072: an early-bid or other retryable error is retried after a minute, at most three times in all. */
 export const MAX_ATTEMPTS = 3;
+/**
+ * Freelancer's "too early" refusal (seen live 2026-11-30 on 13 to 18 s old projects, while bids on others of the same age
+ * were accepted) is retried every few seconds, up to this many attempts in all, which covers about the first minute.
+ */
+export const MAX_EARLY_ATTEMPTS = 8;
 const RETRY_DELAY_MS = 60_000;
 const LOCK_TTL_MS = 120_000;
 const LOCK_BUSY_DELAY_MS = 3_000;
@@ -46,6 +52,13 @@ export interface OrchestratorDeps {
 }
 
 const DONE: JobResult = { done: true };
+
+/** The reason recorded on the evaluation when Freelancer refuses a bid for a reason that belongs to the project. */
+function skipReason(code: SkipCode): Reason {
+  if (code === "PROJECT_DELETED") return { code: REASON.PROJECT_DELETED, message: "Freelancer says the project was removed" };
+  if (code === "PREFERRED_ONLY") return { code: REASON.PREFERRED_ONLY, message: "Freelancer refused the bid: only Preferred Freelancers can bid" };
+  return { code: REASON.FREELANCER_REFUSED, message: `Freelancer refused the bid: ${failureMessage({ action: "skip", code }) ?? code}` };
+}
 
 /**
  * Turns "this project matches" into a bid, safely.
@@ -284,12 +297,26 @@ export class Orchestrator implements DecisionListener {
 
     switch (failure.action) {
       case "skip":
-        await this.d.matching.overrideSkip(
-          evaluationId,
-          failure.code === "PROJECT_DELETED"
-            ? [{ code: REASON.PROJECT_DELETED, message: "Freelancer says the project was removed" }]
-            : [{ code: REASON.PREFERRED_ONLY, message: "Freelancer refused the bid: only Preferred Freelancers can bid" }],
-        );
+        await this.d.matching.overrideSkip(evaluationId, [skipReason(failure.code)]);
+        return DONE;
+      case "already_bid":
+        // The account already has a bid on this project (placed by hand, or by a send whose answer was lost). Nothing failed.
+        await this.d.matching.setBidState(evaluationId, "done");
+        return DONE;
+      case "too_early":
+        if (attempts >= MAX_EARLY_ATTEMPTS) {
+          await this.d.matching.setBidState(evaluationId, "failed");
+          await this.d.audit.record({ accountId: account.id, action: "bid.gave_up", details: { freelancerProjectId: project.freelancerProjectId, attempts, reason: "BID_TOO_EARLY" } });
+          return DONE;
+        }
+        return { delayMs: failure.afterMs };
+      case "stop_autobid":
+        // applyAccountPolicy has switched autobidding off with the reason; the project resumes if it is switched on again while fresh.
+        await this.d.matching.setBidState(evaluationId, "none");
+        return DONE;
+      case "invalid_bid":
+        await this.d.matching.setBidState(evaluationId, "failed");
+        this.d.logger.warn({ code: failure.code, freelancerProjectId: project.freelancerProjectId }, "Freelancer rejected what the bid contained");
         return DONE;
       case "retry":
         if (attempts >= MAX_ATTEMPTS) {

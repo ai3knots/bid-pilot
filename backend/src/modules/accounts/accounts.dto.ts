@@ -2,12 +2,19 @@ import { z } from "zod";
 
 const token = z.string().trim().min(8).max(512);
 
+/**
+ * When the token was generated on Freelancer (a date, or a date and time). A personal token lasts 30 days from then, so with
+ * it BidPilot knows the exact day the token stops working; without it, the token is assumed to be new.
+ */
+export const tokenGeneratedAt = z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional();
+
 export const connectBody = z.object({
   token,
   label: z.string().trim().min(1).max(80).optional(),
+  tokenGeneratedAt,
 });
 
-export const replaceTokenBody = z.object({ token });
+export const replaceTokenBody = z.object({ token, tokenGeneratedAt });
 
 export const updateAccountBody = z
   .object({

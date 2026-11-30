@@ -5,6 +5,7 @@ import { ConfigError, loadEnv } from "../config/env.js";
 import { createContainer } from "../container.js";
 import { createShutdown } from "../infra/http/shutdown.js";
 import { LeaderLock } from "../infra/redis/leaderLock.js";
+import { describeSystemToken } from "../modules/admin/index.js";
 import { IngestRunner } from "../modules/ingest/index.js";
 
 async function main(): Promise<void> {
@@ -31,6 +32,19 @@ async function main(): Promise<void> {
   const running = runner.run(controller.signal);
   logger.info({ intervalSeconds: ingestSettings.pollIntervalSeconds, bidsLive: env.BIDS_LIVE }, "ingest worker started");
 
+  // A personal token stops working 30 days after it was generated. When the operator has said when that was
+  // (INGEST_FLN_TOKEN_GENERATED_AT), warn well before the poller starts being refused, and again every six hours until it is replaced.
+  const warnAboutSystemToken = (): void => {
+    if (!env.INGEST_FLN_TOKEN) return;
+    const token = describeSystemToken(env.INGEST_FLN_TOKEN_GENERATED_AT, env.FLN_TOKEN_LIFETIME_DAYS, new Date());
+    if (token.expired) logger.error({ expiresAt: token.expiresAt }, "the poller's system token has expired; generate a new one and set INGEST_FLN_TOKEN");
+    else if (token.expiringSoon) logger.warn({ expiresAt: token.expiresAt, daysLeft: token.daysLeft }, "the poller's system token expires soon; generate a new one and set INGEST_FLN_TOKEN");
+    else if (token.generatedAt === null) logger.info("the poller's system token has no known generation date (set INGEST_FLN_TOKEN_GENERATED_AT to get an expiry warning)");
+  };
+  warnAboutSystemToken();
+  const tokenWarning = setInterval(warnAboutSystemToken, 6 * 3_600_000);
+  tokenWarning.unref();
+
   const shutdown = createShutdown({
     logger,
     lifecycle: container.lifecycle,
@@ -39,6 +53,7 @@ async function main(): Promise<void> {
       {
         name: "poller",
         close: async () => {
+          clearInterval(tokenWarning);
           controller.abort();
           await running;
         },

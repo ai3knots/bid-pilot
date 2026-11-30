@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { compact } from "../../shared/domain/object.js";
 import { numberToNumeric } from "../../shared/domain/money.js";
@@ -202,6 +202,20 @@ export class BidsRepository {
           sql`(${bids.freelancerProfileId} is distinct from ${profile.freelancerProfileId} or ${bids.profileName} is distinct from ${profile.name})`,
         ),
       );
+  }
+
+  /** The bids BidPilot placed (not read back from Freelancer) since a moment that have a Freelancer bid id, to check they still exist there. */
+  async placedWithFreelancerIdSince(exec: Executor, accountId: number, since: Date): Promise<{ id: number; freelancerBidId: number; placedAt: Date; vanishedAt: Date | null }[]> {
+    const rows = await exec
+      .select({ id: bids.id, freelancerBidId: bids.freelancerBidId, placedAt: bids.placedAt, vanishedAt: bids.vanishedAt })
+      .from(bids)
+      .where(and(eq(bids.accountId, accountId), eq(bids.status, "placed"), sql`${bids.source} <> 'external'`, isNotNull(bids.freelancerBidId), isNotNull(bids.placedAt), gte(bids.placedAt, since)));
+    return rows.flatMap((r) => (r.freelancerBidId !== null && r.placedAt !== null ? [{ id: r.id, freelancerBidId: r.freelancerBidId, placedAt: r.placedAt, vanishedAt: r.vanishedAt }] : []));
+  }
+
+  async markVanished(exec: Executor, ids: readonly number[], at: Date | null): Promise<void> {
+    if (!ids.length) return;
+    await exec.update(bids).set({ vanishedAt: at }).where(inArray(bids.id, [...ids]));
   }
 
   /** Bids really placed since a moment, for the monthly allowance. Simulated bids never count: they used nothing. */

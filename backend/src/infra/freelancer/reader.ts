@@ -3,10 +3,36 @@
 // messages (messages are built only from the HTTP status and the API's own error fields).
 // There is deliberately no write method on this class. Bids are placed through a separate BidWriter (Phase 3).
 
+/** One published limit: at most `max` calls in any `windowSeconds`. */
+export interface RateWindow {
+  windowSeconds: number;
+  max: number;
+}
+
 export interface RateLimitInfo {
+  /** The raw `RateLimit-Limit` header, for example "200, 200;window=60, 1000;window=3600". */
   limit: string | null;
-  /** Remaining calls in the current 60-second window. The hourly count is not visible and must be tracked locally. */
+  /** Calls left in the tightest window (the 60-second one for search, the hourly one for `self`), from `RateLimit-Remaining`. */
   remaining: number | null;
+  /** Every window the header publishes (verified live 2026-11-30: both the per-minute and the per-hour limit are listed). */
+  windows: RateWindow[];
+}
+
+/**
+ * Reads the windows out of a `RateLimit-Limit` header. The first item is the limit of the tightest window and has no window
+ * attribute; the others read `<max>;window=<seconds>`. Anything that does not parse is ignored, never guessed.
+ */
+export function parseRateLimitWindows(header: string | null | undefined): RateWindow[] {
+  if (!header) return [];
+  const out: RateWindow[] = [];
+  for (const part of header.split(",")) {
+    const m = /^\s*(\d+)\s*;\s*window\s*=\s*(\d+)\s*$/i.exec(part);
+    if (!m) continue;
+    const max = Number(m[1]);
+    const windowSeconds = Number(m[2]);
+    if (Number.isSafeInteger(max) && max > 0 && Number.isSafeInteger(windowSeconds) && windowSeconds > 0) out.push({ windowSeconds, max });
+  }
+  return out;
 }
 
 export interface FlnResponse<T = unknown> {
@@ -95,9 +121,11 @@ export class FlnClient implements FreelancerReader {
     }
 
     const remainingHeader = res.headers.get("ratelimit-remaining");
+    const limitHeader = res.headers.get("ratelimit-limit");
     const rateLimit: RateLimitInfo = {
-      limit: res.headers.get("ratelimit-limit"),
-      remaining: remainingHeader === null ? null : Number(remainingHeader),
+      limit: limitHeader,
+      remaining: remainingHeader === null || !Number.isFinite(Number(remainingHeader)) ? null : Number(remainingHeader),
+      windows: parseRateLimitWindows(limitHeader),
     };
 
     if (!res.ok) {

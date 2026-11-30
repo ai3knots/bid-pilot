@@ -1,5 +1,7 @@
 // Freelancer's outbound limits as measured on 2026-11-23/24 (see Docs/BidPilot – API Findings.md), with headroom.
-// Freelancer reports only the 60-second window in its headers, so the hourly counts are tracked here, in Redis.
+// Freelancer publishes every window in `RateLimit-Limit` (for example "200, 200;window=60, 1000;window=3600", verified live
+// 2026-11-30) but not how much of it a token has used across processes, so the calls are counted here, in Redis. The RateBudget
+// also reads the published limits from every response and uses the stricter of the two, so a limit that shrinks is respected.
 // "Measured" is what the API allowed; "ours" is 80 percent of that, so a burst or a clock difference never reaches it.
 
 export type RateBucket = "search_details" | "bids" | "list_bids" | "self" | "catalog";

@@ -189,7 +189,7 @@ describe("the live bid gateway and the profile", () => {
     sent.push({ method: String(init.method), url: String(url), body: typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null });
     return Promise.resolve(new Response(JSON.stringify(init.method === "POST" ? { result: { id: 77 } } : { result: { bids: [] } }), { status: 200 }));
   }) as unknown as typeof fetch;
-  const gateway = new LiveBidGateway({ baseUrl: "https://example.invalid", tokenFor: () => Promise.resolve("t"), budget: { acquire: () => Promise.resolve({ allowed: true, retryAfterMs: 0 }) } as never, fetchImpl: fakeFetch });
+  const gateway = new LiveBidGateway({ baseUrl: "https://example.invalid", tokenFor: () => Promise.resolve("t"), budget: { acquire: () => Promise.resolve({ allowed: true, retryAfterMs: 0 }), observe: () => Promise.resolve() } as never, fetchImpl: fakeFetch });
   const bid = { freelancerProjectId: 5, bidderId: 9, amount: 100, periodDays: 3, description: "Hello there" };
 
   it("sends profile_id with the bid when a profile is linked", async () => {

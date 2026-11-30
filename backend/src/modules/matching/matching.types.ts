@@ -36,6 +36,8 @@ export const REASON = {
   AI_NO_PROFILE_MATCH: "AI_NO_PROFILE_MATCH",
   // decided at bid time, by Freelancer's answer
   PROJECT_DELETED: "PROJECT_DELETED",
+  /** Freelancer refused the bid for a reason that belongs to this project (closed, local job out of range, exam, NDA, ...). */
+  FREELANCER_REFUSED: "FREELANCER_REFUSED",
   // housekeeping
   EXPIRED_BEFORE_DETAILS: "EXPIRED_BEFORE_DETAILS",
 } as const;

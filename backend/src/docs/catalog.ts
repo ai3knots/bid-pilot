@@ -71,10 +71,12 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /accounts": { summary: "List my Freelancer accounts", returns: "Your accounts, each with its status, whether autobid is on, and token state. Tokens are never returned." },
   "POST /accounts": {
     summary: "Connect a Freelancer account",
-    description: "**Administrators only.** Checks the token against Freelancer, then stores it encrypted. The token is never returned or logged. (To connect an account for another person use `POST /admin/users/{userId}/accounts`; the owner of an account replaces its token with `PUT /accounts/{accountId}/token`.)",
+    description:
+      "**Administrators only.** Checks the token against Freelancer (that it works, and that it may manage bids), then stores it encrypted. The token is never returned or logged. `tokenGeneratedAt` (a date, or a date and time) says when the token was generated on Freelancer: a personal token lasts 30 days from then, so with it the expiry shown is exact; without it the token is assumed to be new. (To connect an account for another person use `POST /admin/users/{userId}/accounts`; the owner of an account replaces its token with `PUT /accounts/{accountId}/token`.)",
     status: 201,
     returns: "The new account.",
     errors: {
+      400: "The token is rejected by Freelancer, cannot manage bids (it needs permission to manage your projects and bids, `fln:project_manage`), or `tokenGeneratedAt` is in the future or more than 30 days ago.",
       403: "Only an administrator can connect an account.",
       409: "This Freelancer account is already connected.",
       502: "Freelancer could not be reached to check the token. (A token Freelancer rejects is a 400 on `token`.)",
@@ -91,7 +93,7 @@ export const catalog: Record<string, OperationDoc> = {
   "PUT /accounts/{accountId}/token": {
     summary: "Replace the account's Freelancer token",
     description:
-      "Use after the token expired (personal tokens last about 30 days). The new token is checked, stored encrypted, and replaces the old one. A token that belongs to a different Freelancer account, or that Freelancer rejects, is a 400 on `token`.",
+      "Use after the token expired (personal tokens last 30 days from the day they are generated). The new token is checked (that it works and may manage bids), stored encrypted, and replaces the old one. `tokenGeneratedAt` says when it was generated, so the expiry is exact (see `POST /accounts`). A token that belongs to a different Freelancer account, that Freelancer rejects, or that cannot manage bids, is a 400 on `token`.",
     returns: "The account with its new token state.",
     errors: { 502: "Freelancer could not be reached to check the token." },
   },
@@ -357,7 +359,12 @@ export const catalog: Record<string, OperationDoc> = {
     description: "The proposal text that was sent, the templates or AI template and model behind it, and every attempt at sending it (status, error, whether it could be retried). Another account's bid answers 404.",
     returns: "The bid with its text and attempts.",
   },
-  "GET /accounts/{accountId}/bids/allowance": { summary: "Remaining monthly bid allowance", description: "Counted locally from the bids BidPilot placed since the account's reset day, against the allowance set on the account. Freelancer does not expose this number.", returns: "The allowance and how many bids remain." },
+  "GET /accounts/{accountId}/bids/allowance": {
+    summary: "Remaining bids on the account's plan",
+    description:
+      "Freelancer's own count while it is fresh: read from the account every 15 minutes (`source` is `freelancer`, with `syncedAt`; it includes bids placed by hand on freelancer.com, and `limit` is the plan's bid limit). If that read is more than two hours old or has never worked, it is counted locally from the bids BidPilot placed since the account's reset day, against the allowance set on the account (`source` is `local`).",
+    returns: "The allowance, how many bids remain and where the figures came from.",
+  },
 
   "GET /accounts/{accountId}/bids/settings": {
     summary: "Bid settings (Sealed Bids)",
@@ -367,7 +374,7 @@ export const catalog: Record<string, OperationDoc> = {
   "PUT /accounts/{accountId}/bids/settings": {
     summary: "Turn Sealed Bids on or off",
     description:
-      "`sealedBids: true` sends every bid as a sealed bid (its amount is hidden from other bidders). BidPilot cannot see Freelancer's sealed-bid allowance and takes the person's word for it: turn it on only with free sealed bids, and off when they run out, or Freelancer may warn the account. The setting is read at the moment of each bid, so a change applies to bids still waiting out the autobid delay. Sending `sealed` on a new bid is not yet verified against the live API.",
+      "`sealedBids: true` sends every bid as a sealed bid (its amount is hidden from other bidders). BidPilot cannot see Freelancer's sealed-bid allowance and takes the person's word for it: turn it on only with free sealed bids, and off when they run out, or Freelancer may warn the account. The setting is read at the moment of each bid, so a change applies to bids still waiting out the autobid delay. `sealed` is not part of Freelancer's documented request to create a bid. Freelancer accepts it without an error, but whether the bid comes out sealed has varied (verified live 2026-11-30: two of four bids sent this way are sealed), so a bid's `sealed` in the history is what BidPilot asked for, not what Freelancer did, until it is read back.",
     returns: "The saved settings.",
   },
 
@@ -467,7 +474,7 @@ export const catalog: Record<string, OperationDoc> = {
   },
   "POST /admin/users/{userId}/accounts": {
     summary: "Connect a Freelancer account for a person",
-    description: "Checks the token against Freelancer, stores it encrypted and makes the person its owner. If they already own this Freelancer account, its token is replaced. The token is never returned or logged.",
+    description: "Checks the token against Freelancer (that it works, and that it may manage bids), stores it encrypted and makes the person its owner. If they already own this Freelancer account, its token is replaced. `tokenGeneratedAt` says when the token was generated (see `POST /accounts`). The token is never returned or logged.",
     status: 201,
     returns: "The account.",
     errors: {
@@ -479,7 +486,8 @@ export const catalog: Record<string, OperationDoc> = {
   "GET /admin/accounts": { summary: "All Freelancer accounts", description: "Every person's accounts with the owner's email, status, whether autobid is on, and token state (never the token). An overview only: another person's account pages stay closed to you.", returns: "The accounts." },
   "GET /admin/poller": {
     summary: "How the shared poller is doing",
-    description: "Whose token the last poll used (`system` for the system token set in the ingest worker's environment, or a connected `account`), how it went, and whether Freelancer refused the system token (`rejected`). With a system token set there is no fallback: a refusal stops polling until the token is fixed.",
+    description:
+      "Whose token the last poll used (`system` for the system token set in the ingest worker's environment, or a connected `account`), how it went, and whether Freelancer refused the system token (`rejected`). With a system token set there is no fallback: a refusal stops polling until the token is fixed. `systemToken` says when that token expires (30 days from the day it was generated) once the operator has said, in the ingest worker's settings, when it was generated: `daysLeft`, `expiringSoon` (5 days or fewer) and `expired`; all null until then.",
     returns: "The poller status.",
   },
 };

@@ -13,7 +13,7 @@ const lastRun = async () => (await w.pool.query<{ outcome: string; account_id: s
 
 beforeAll(async () => {
   // The system token belongs to its own Freelancer user, not to any connected account.
-  w = await startWorld({}, 51_000_000, { INGEST_FLN_TOKEN: SYSTEM_TOKEN });
+  w = await startWorld({}, 51_000_000, { INGEST_FLN_TOKEN: SYSTEM_TOKEN, INGEST_FLN_TOKEN_GENERATED_AT: "2026-11-14" });
   w.fln.addToken(SYSTEM_TOKEN, { id: 9001, jobs: [] });
 }, 240_000);
 
@@ -54,6 +54,11 @@ describe("the shared poller with a system token", () => {
     expect(res.status).toBe(200);
     expect(body(res).data).toMatchObject({ source: "system", lastOutcome: "ok", lastErrorCode: null, rejected: false });
     expect(JSON.stringify(res.body)).not.toContain(SYSTEM_TOKEN);
+  });
+
+  it("tells the administrator when the system token expires, once they have said when it was generated (a token lasts 30 days)", async () => {
+    const res = await w.api.get("/api/v1/admin/poller");
+    expect(body(res).data.systemToken).toEqual({ generatedAt: "2026-11-14T00:00:00.000Z", expiresAt: "2026-12-14T00:00:00.000Z", daysLeft: 20, expired: false, expiringSoon: false });
   });
 
   it("does not fall back to an account's token when Freelancer refuses the system token, and says so", async () => {

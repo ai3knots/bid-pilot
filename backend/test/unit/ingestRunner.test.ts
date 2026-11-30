@@ -16,9 +16,16 @@ describe("backoffMs", () => {
     expect(backoffMs(new LocalRateLimitError("search_details", 100), 1, interval)).toBe(5_000);
     expect(backoffMs(new LocalRateLimitError("search_details", 9_999_999), 1, interval)).toBe(120_000);
   });
-  it("waits at least a minute after Freelancer's own 429, and 30 s after a fatal error", () => {
+  it("waits at least a minute after Freelancer's own 429", () => {
     expect(backoffMs(new FlnError("429", { status: 429, retryable: true }), 1, interval)).toBe(60_000);
-    expect(backoffMs(new FlnError("401", { status: 401, fatal: true }), 1, interval)).toBe(30_000);
+  });
+  it("backs off a rejected token from 30 seconds up to 10 minutes instead of knocking every 30 seconds for ever", () => {
+    const rejected = new FlnError("401", { status: 401, fatal: true });
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 20].map((n) => backoffMs(rejected, n, interval))).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000, 600_000, 600_000]);
+    // A suspended account (403) is fatal too and backs off the same way.
+    expect(backoffMs(new FlnError("403", { status: 403, fatal: true }), 3, interval)).toBe(120_000);
+    // A failure count of zero (never happens in the runner) still gives the first step, not a fraction of it.
+    expect(backoffMs(rejected, 0, interval)).toBe(30_000);
   });
   it("backs off exponentially from the interval for other failures, with a cap", () => {
     const e = new FlnError("500", { status: 500, retryable: true });

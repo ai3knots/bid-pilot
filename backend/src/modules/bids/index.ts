@@ -1,13 +1,13 @@
-export { BidsService, type Preview } from "./bids.service.js";
+export { BidsService, type Preview, type StandingSource } from "./bids.service.js";
 export { BidsRepository } from "./bids.repository.js";
 export { BidPlanner, type PlanOptions, type Quote } from "./bids.planner.js";
 export { BidSender, UNRECOGNISED_TOLERATED, type SendRequest, type SendResult } from "./bids.sender.js";
 export { ManualBidService, type ManualBidInput, type ManualBidResult } from "./bids.manual.js";
 export { BidsController } from "./bids.controller.js";
 export { bidsRoutes, projectBidRoutes } from "./bids.routes.js";
-export { allowanceStatus, allowanceWindowStart } from "./bids.allowance.js";
+export { allowanceStatus, allowanceWindowStart, chooseAllowance, STANDING_FRESH_MS } from "./bids.allowance.js";
 export { snapshotOf, sourceLabel } from "./bids.types.js";
 export { BidFeedEnricher, aiEligible } from "./bids.feed.js";
 export { ExternalBidImporter, type ImportSummary } from "./bids.import.js";
-export type { AllowanceStatus } from "./bids.allowance.js";
+export type { AllowanceStatus, AllowanceView } from "./bids.allowance.js";
 export type { BidDetail, BidEvents, BidPlan, BidPlanRefusal, BidRecord, BidResultEvent, BidSettings, BidSource, BidStats, BidView, DateRange, NewBid } from "./bids.types.js";

@@ -32,4 +32,5 @@ export const resetPasswordBody = z.object({ password });
 export const connectAccountBody = z.object({
   token: z.string().trim().min(8).max(512),
   label: z.string().trim().min(1).max(80).optional(),
+  tokenGeneratedAt: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
 });

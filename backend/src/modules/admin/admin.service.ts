@@ -116,7 +116,7 @@ export class AdminService {
   }
 
   /** Connects a Freelancer account for a person (or replaces the token of one they already have). */
-  async connectAccount(actorUserId: number, userId: number, input: { token: string; label?: string | undefined }): Promise<AccountView> {
+  async connectAccount(actorUserId: number, userId: number, input: { token: string; label?: string | undefined; generatedAt?: Date | undefined }): Promise<AccountView> {
     const user = await this.requireUser(userId);
     if (user.disabledAt !== null) throw new ConflictError("Enable this person before connecting an account for them.", { code: "USER_DISABLED" });
     return this.accounts.connect(userId, input, actorUserId);

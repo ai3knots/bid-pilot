@@ -1,5 +1,5 @@
 import type { BidGateway } from "../../infra/freelancer/bidGateway.js";
-import { classifyBidError, type BidFailure } from "../../infra/freelancer/classify.js";
+import { classifyBidError, failureCode, failureMessage, type BidFailure } from "../../infra/freelancer/classify.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
 import type { AutobidService } from "../autobid/index.js";
@@ -27,16 +27,19 @@ export type SendResult =
   | { kind: "sent"; simulated: boolean; freelancerBidId: number | null }
   | { kind: "failed"; failure: BidFailure; attempts: number };
 
-const errorCodeOf = (f: BidFailure): string => {
+const errorCodeOf = failureCode;
+
+/** How a failure shows in the attempt history. */
+const outcomeOf = (f: BidFailure): "skip" | "retry" | "failed" => {
   switch (f.action) {
     case "skip":
-      return f.code;
+    case "already_bid":
+      return "skip";
     case "retry":
-      return "RETRY";
-    case "token_expired":
-      return "TOKEN_EXPIRED";
-    case "unrecognised":
-      return `UNRECOGNISED:${f.code}`;
+    case "too_early":
+      return "retry";
+    default:
+      return "failed";
   }
 };
 
@@ -79,20 +82,34 @@ export class BidSender {
         durationMs: Date.now() - started,
         httpStatus: status,
         errorCode: failure.action === "unrecognised" ? failure.code : code,
-        retryable: failure.action === "retry",
-        outcome: failure.action === "skip" ? "skip" : failure.action === "retry" ? "retry" : "failed",
+        retryable: failure.action === "retry" || failure.action === "too_early",
+        outcome: outcomeOf(failure),
       });
       return { kind: "failed", failure, attempts };
     }
   }
 
   /**
-   * What a failure means for the account, whoever made the bid. A 401 means the token is dead. A refusal nobody has seen
-   * before could be the start of a restriction, so after a repeat the account is stopped: failing closed protects it.
+   * What a failure means for the account, whoever made the bid. A 401 means the token is dead. A refusal that is about the
+   * account (no bids left, restricted, unverified email) turns autobidding off with the reason, at once, because Freelancer
+   * said so in plain words. A refusal nobody has seen before could be the start of a restriction, so after a repeat the
+   * account is stopped: failing closed protects it. A refusal about one project, or about what we sent, never counts.
    */
   async applyAccountPolicy(account: AccountRecord, failure: BidFailure, freelancerProjectId: number): Promise<void> {
     if (failure.action === "token_expired") {
       await this.accounts.markTokenExpired(account.id, "Freelancer answered 401 to a bid");
+      return;
+    }
+    if (failure.action === "stop_autobid") {
+      const reason = failureMessage(failure) ?? failure.code;
+      await this.audit.record({ accountId: account.id, action: "bid.account_stopped", details: { code: failure.code, freelancerProjectId } });
+      await this.autobid.stop(account.id, reason);
+      if (failure.restrict) await this.accounts.restrict(account.id, reason);
+      return;
+    }
+    if (failure.action === "invalid_bid") {
+      // Our proposal or price was refused, which is a bug or a template to fix, not a sign about the account.
+      await this.audit.record({ accountId: account.id, action: "bid.rejected_content", details: { code: failure.code, freelancerProjectId } });
       return;
     }
     if (failure.action !== "unrecognised") return;

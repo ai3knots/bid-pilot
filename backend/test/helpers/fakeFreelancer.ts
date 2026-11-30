@@ -1,10 +1,20 @@
 import { FlnError, type FreelancerReader, type ReaderFactory } from "../../src/infra/freelancer/reader.js";
 
+/** What `GET /users/0.1/self/` reports about the account's plan, returned only for the projections that carry it (verified live 2026-11-30). */
+export interface FakeStanding {
+  bidsRemaining?: number;
+  bidLimit?: number;
+  membership?: string;
+  limited?: boolean;
+  sanctions?: number;
+}
+
 export interface FakeProfile {
   id: number;
   jobs: { id: number; name: string }[];
   /** The profile blurb, returned only when the call asks for the `profile_description` projection. */
   blurb?: string;
+  standing?: FakeStanding;
 }
 
 interface Call {
@@ -23,6 +33,10 @@ export class FakeFreelancer {
   readonly calls: Call[] = [];
   /** Tokens that start answering 401 (an expired or revoked token). */
   readonly revoked = new Set<string>();
+  /** Tokens whose every call answers 403 "Your account is suspended". */
+  readonly suspended = new Set<string>();
+  /** Tokens that work, except that the bid list answers 403 (a token without the permission to manage bids). */
+  readonly noBidScope = new Set<string>();
 
   /** Raw search results, newest first, as the API would return them. */
   searchResults: unknown[] = [];
@@ -70,13 +84,25 @@ export class FakeFreelancer {
         if (!profile || this.revoked.has(token)) {
           return Promise.reject(new FlnError("HTTP 401 RestExceptionCodes.NOT_AUTHENTICATED", { status: 401, errorCode: "RestExceptionCodes.NOT_AUTHENTICATED", fatal: true }));
         }
-        const ok = (body: unknown) => Promise.resolve({ status: 200, body: body as never, rateLimit: { limit: null, remaining: 199 }, ms: 1 });
+        const ok = (body: unknown) => Promise.resolve({ status: 200, body: body as never, rateLimit: { limit: null, remaining: 199, windows: [] }, ms: 1 });
+        if (this.suspended.has(token)) {
+          return Promise.reject(new FlnError("HTTP 403 AuthorisationExceptionCodes.PERMISSION_DENIED Your account is suspended", { status: 403, errorCode: "AuthorisationExceptionCodes.PERMISSION_DENIED", fatal: true }));
+        }
 
         if (path === "/api/users/0.1/self/") {
           // Mirrors the real API: skills only appear with the explicit `jobs` projection, and the response also
           // carries personal data that the application must not store.
           const jobs = p?.["jobs"] === true ? profile.jobs : null;
-          return ok({ status: "success", result: { id: profile.id, username: "personal-username-must-not-be-stored", email: "private@example.com", jobs, ...(p?.["profile_description"] === true ? { profile_description: profile.blurb ?? "" } : {}) } });
+          const s = profile.standing;
+          const standing = s
+            ? {
+                ...(p?.["balance_details"] === true ? { account_balances: { ...(s.bidsRemaining !== undefined ? { bids_remaining: s.bidsRemaining } : {}), jobs_remaining: 191, balances: [{ amount: 12.5, currency: { id: 1, code: "USD", sign: "$" } }] } } : {}),
+                ...(p?.["membership_details"] === true ? { membership_package: { id: 9, name: s.membership ?? "free", ...(s.bidLimit !== undefined ? { bid_limit: s.bidLimit } : {}) } } : {}),
+                ...(p?.["limited_account"] === true && s.limited !== undefined ? { limited_account: s.limited } : {}),
+                ...(p?.["sanction_details"] === true ? { user_sanctions: Array.from({ length: s.sanctions ?? 0 }, (_, i) => ({ id: i + 1 })) } : {}),
+              }
+            : {};
+          return ok({ status: "success", result: { id: profile.id, username: "personal-username-must-not-be-stored", email: "private@example.com", jobs, ...(p?.["profile_description"] === true ? { profile_description: profile.blurb ?? "" } : {}), ...standing } });
         }
         if (path === "/api/users/0.1/profiles/") {
           if (this.subProfilesFailure) return Promise.reject(this.subProfilesFailure);
@@ -84,7 +110,12 @@ export class FakeFreelancer {
           if (p?.["user_id"] !== profile.id) return Promise.reject(new FlnError("HTTP 400 RestExceptionCodes.BAD_REQUEST", { status: 400, errorCode: "RestExceptionCodes.BAD_REQUEST" }));
           return ok(this.subProfilesBody);
         }
-        if (path === "/api/projects/0.1/projects/active/") return ok({ status: "success", result: { projects: this.searchResults } });
+        if (path === "/api/projects/0.1/projects/active/") {
+          // Like the real call: `limit` and `offset` page the results and `total_count` says how many matched.
+          const limit = typeof p?.["limit"] === "number" ? p["limit"] : this.searchResults.length;
+          const offset = typeof p?.["offset"] === "number" ? p["offset"] : 0;
+          return ok({ status: "success", result: { total_count: this.searchResults.length, projects: this.searchResults.slice(offset, offset + limit) } });
+        }
         if (path === "/api/projects/0.1/projects/") {
           if (this.failDetailsTimes > 0) {
             this.failDetailsTimes--;
@@ -93,7 +124,10 @@ export class FakeFreelancer {
           const ids = (p?.["projects"] as number[] | undefined) ?? [];
           return ok({ status: "success", result: { projects: ids.flatMap((id) => (this.details.has(id) ? [this.details.get(id)] : [])) } });
         }
-        if (path === "/api/projects/0.1/bids/") return ok({ status: "success", result: { bids: this.myBids, projects: this.myBidProjects } });
+        if (path === "/api/projects/0.1/bids/") {
+          if (this.noBidScope.has(token)) return Promise.reject(new FlnError("HTTP 403 AuthorisationExceptionCodes.PERMISSION_DENIED", { status: 403, errorCode: "AuthorisationExceptionCodes.PERMISSION_DENIED", fatal: true }));
+          return ok({ status: "success", result: { bids: this.myBids, projects: this.myBidProjects } });
+        }
         if (path === "/api/projects/0.1/categories/") {
           this.categoryCalls += 1;
           if (this.categoriesFailure) return Promise.reject(this.categoriesFailure);

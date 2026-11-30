@@ -39,7 +39,7 @@ describe("seoPathFromLink", () => {
   });
 });
 
-const reader = (body: unknown): FreelancerReader => ({ get: () => Promise.resolve({ status: 200, body: body as never, rateLimit: { limit: null, remaining: 100 }, ms: 1 }) });
+const reader = (body: unknown): FreelancerReader => ({ get: () => Promise.resolve({ status: 200, body: body as never, rateLimit: { limit: null, remaining: 100, windows: [] }, ms: 1 }) });
 const rawBid = (over: Record<string, unknown> = {}) => ({ id: 1, bidder_id: 9, project_id: 100, retracted: false, amount: 250, period: 7, description: "My proposal", time_submitted: 1_795_520_000, sealed: false, ...over });
 const rawProject = (over: Record<string, unknown> = {}) => ({ title: "Build a shop", type: "fixed", currency: { code: "USD" }, budget: { minimum: 100, maximum: 300 }, time_submitted: 1_795_519_900, ...over });
 
@@ -79,15 +79,26 @@ describe("fetchMyBids", () => {
 
   it("asks for the account's bids with their projects, from the verified request", async () => {
     const calls: { path: string; params: unknown }[] = [];
-    const spy: FreelancerReader = { get: (path, params) => (calls.push({ path, params }), Promise.resolve({ status: 200, body: { result: { bids: [], projects: {} } } as never, rateLimit: { limit: null, remaining: null }, ms: 1 })) };
+    const spy: FreelancerReader = { get: (path, params) => (calls.push({ path, params }), Promise.resolve({ status: 200, body: { result: { bids: [], projects: {} } } as never, rateLimit: { limit: null, remaining: null, windows: [] }, ms: 1 })) };
     await fetchMyBids(spy, { bidderId: 95650018, limit: 50 });
     expect(calls).toEqual([{ path: "/api/projects/0.1/bids/", params: { bidders: [95650018], project_details: true, limit: 50 } }]);
+    await fetchMyBids(spy, { bidderId: 95650018, limit: 50, offset: 50 });
+    expect(calls[1]?.params).toEqual({ bidders: [95650018], project_details: true, limit: 50, offset: 50 });
   });
 
   it("leaves out a bid that was withdrawn, and counts one it cannot read instead of failing", async () => {
     const res = await fetchMyBids(reader({ result: { bids: [rawBid({ id: 1 }), rawBid({ id: 2, retracted: true }), { id: 3, project_id: 5 }, rawBid({ id: 4, amount: "lots" }), "junk"], projects: { "100": rawProject() } } }), { bidderId: 9, limit: 50 });
     expect(res.bids.map((b) => b.bidId)).toEqual([1]);
     expect(res.malformed).toBe(3);
+    // A withdrawn bid still exists on Freelancer, so it is reported (it is not a vanished one), and every entry is counted.
+    expect(res.retractedBidIds).toEqual([2]);
+    expect(res.entries).toBe(5);
+  });
+
+  it("accepts nulls where the docs allow them, instead of calling the bid unreadable", async () => {
+    const res = await fetchMyBids(reader({ result: { bids: [rawBid({ period: null, description: null, sealed: null, retracted: null })], projects: { "100": rawProject({ type: null, currency: null, budget: null, time_submitted: null, seo_url: null }) } } }), { bidderId: 9, limit: 5 });
+    expect(res.malformed).toBe(0);
+    expect(res.bids[0]).toMatchObject({ periodDays: 1, sealed: false, project: { type: "fixed", currencyCode: "USD", postedAt: null } });
   });
 
   it("uses submitdate when time_submitted is missing, rounds the period, and sees a sealed bid", async () => {
@@ -145,6 +156,7 @@ const bid = (over: Partial<BidRecord> = {}): BidRecord =>
     clientReviewCount: null,
     freelancerProfileId: null,
     profileName: null,
+    vanishedAt: null,
     sealed: false,
     source: "quick",
     kind: "basic",

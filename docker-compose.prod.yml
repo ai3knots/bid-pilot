@@ -10,6 +10,9 @@ x-prod-env: &prod-env
   INGEST_POLL_INTERVAL_SECONDS: ${INGEST_POLL_INTERVAL_SECONDS:-10}
   INGEST_SKILLS_PER_QUERY: ${INGEST_SKILLS_PER_QUERY:-400}
   INGEST_SEARCH_LIMIT: ${INGEST_SEARCH_LIMIT:-100}
+  INGEST_SEARCH_MAX_PAGES: ${INGEST_SEARCH_MAX_PAGES:-3}
+  INGEST_SEARCH_RECENT_ONLY: ${INGEST_SEARCH_RECENT_ONLY:-true}
+  INGEST_PROJECT_TYPES: ${INGEST_PROJECT_TYPES:-fixed,hourly}
 
 services:
   postgres:
@@ -38,6 +41,9 @@ services:
       TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
       # The system token for the shared poller. Only this service gets it. Empty means the poller uses an account's token.
       INGEST_FLN_TOKEN: ${INGEST_FLN_TOKEN:-}
+      # The day that token was generated on Freelancer (YYYY-MM-DD). A personal token lasts 30 days from then; with it the poller
+      # warns before the token stops working. Not a secret. Empty: the expiry is unknown.
+      INGEST_FLN_TOKEN_GENERATED_AT: ${INGEST_FLN_TOKEN_GENERATED_AT:-}
     volumes: !reset []
     restart: unless-stopped
     deploy:
@@ -117,6 +123,8 @@ services:
       TOKEN_ENC_KEY_ID: ${TOKEN_ENC_KEY_ID:-k1}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
+      # Lets the admin page show how many days the poller's system token has left (the token itself is never given to the API).
+      INGEST_FLN_TOKEN_GENERATED_AT: ${INGEST_FLN_TOKEN_GENERATED_AT:-}
       SESSION_REMEMBER_TTL_SECONDS: ${SESSION_REMEMBER_TTL_SECONDS:-2592000}
       # Swagger UI at /api/v1/docs: off in production unless the operator sets API_DOCS=true.
       API_DOCS: ${API_DOCS:-false}
