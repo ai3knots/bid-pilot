@@ -124,6 +124,46 @@ describe("IngestRunner", () => {
     expect(h.log.text()).toContain("poll failed");
   });
 
+  const net = () => Promise.reject(new FlnError("network error (UND_ERR_CONNECT_TIMEOUT)", { retryable: true }));
+
+  it("tries a network failure again at once, pauses one second, and counts no failure when the retry succeeds", async () => {
+    const h = harness({ leader: true, polls: [net, () => Promise.resolve(summary())] });
+    await h.run();
+    expect(h.waits.slice(0, 2)).toEqual([1_000, 15_000]);
+    expect(h.log.text()).not.toContain("poll failed");
+    expect(h.log.text()).toContain("trying again at once");
+  });
+
+  it("gives up after two immediate retries and then applies the usual backoff", async () => {
+    const h = harness({ leader: true, polls: [net, net, net, () => Promise.resolve(summary())] });
+    await h.run();
+    expect(h.waits.slice(0, 4)).toEqual([1_000, 1_000, 30_000, 15_000]);
+    expect(h.log.text()).toContain("poll failed");
+  });
+
+  it("does not retry at once for anything but a network failure (a rejection, a rate limit, a server error)", async () => {
+    for (const err of [new FlnError("401", { status: 401, fatal: true }), new FlnError("429", { status: 429, retryable: true }), new FlnError("500", { status: 500, retryable: true })]) {
+      const h = harness({ leader: true, polls: [() => Promise.reject(err)] });
+      await h.run();
+      expect(h.waits[0]).not.toBe(1_000);
+      expect(h.calls.poll).toBeLessThanOrEqual(2);
+    }
+  });
+
+  it("renews the lease before each retry and stands down if another copy took it", async () => {
+    const log = captureLogger();
+    const controller = new AbortController();
+    let polls = 0;
+    let acquires = 0;
+    const lease: Lease = { acquireOrRenew: () => Promise.resolve(++acquires === 1), release: () => Promise.resolve() };
+    const service = { housekeeping: () => Promise.resolve({ projects: 0, pollRuns: 0 }), pollOnce: () => (polls++, net()) } as unknown as IngestService;
+    const waits: number[] = [];
+    const runner = new IngestRunner(service, lease, settings, log.logger, (ms) => (waits.push(ms), waits.length >= 3 ? controller.abort() : undefined, Promise.resolve()));
+    await runner.run(controller.signal);
+    expect(polls).toBe(1);
+    expect(acquires).toBeGreaterThanOrEqual(2);
+  });
+
   it("slows right down when Freelancer's rate window is nearly used up", async () => {
     const h = harness({ leader: true, polls: [() => Promise.resolve(summary({ rateRemaining: 5 }))] });
     await h.run();

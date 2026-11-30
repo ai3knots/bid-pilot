@@ -3,6 +3,8 @@
 // messages (messages are built only from the HTTP status and the API's own error fields).
 // There is deliberately no write method on this class. Bids are placed through a separate BidWriter (Phase 3).
 
+import { freelancerFetch } from "./http.js";
+
 /** One published limit: at most `max` calls in any `windowSeconds`. */
 export interface RateWindow {
   windowSeconds: number;
@@ -92,7 +94,7 @@ export class FlnClient implements FreelancerReader {
     if (!options.token) throw new Error("a Freelancer token is required");
     this.#token = options.token;
     this.#baseUrl = options.baseUrl ?? "https://www.freelancer.com";
-    this.#fetch = options.fetchImpl ?? globalThis.fetch;
+    this.#fetch = options.fetchImpl ?? freelancerFetch;
     this.#timeoutMs = options.timeoutMs ?? 20_000;
   }
 
@@ -112,7 +114,14 @@ export class FlnClient implements FreelancerReader {
       throw new FlnError(`network error (${err.cause?.code ?? err.name ?? "unknown"})`, { retryable: true });
     }
 
-    const text = await res.text();
+    // The body can time out after the headers arrived; that is a network failure like any other, not an internal error.
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (e) {
+      const err = e as { cause?: { code?: string }; name?: string };
+      throw new FlnError(`network error (${err.cause?.code ?? err.name ?? "unknown"})`, { retryable: true });
+    }
     let body: unknown = null;
     try {
       body = JSON.parse(text);

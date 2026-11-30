@@ -3,7 +3,7 @@ import { FlnError } from "../../infra/freelancer/reader.js";
 import { LocalRateLimitError } from "../../infra/freelancer/rateLimited.js";
 import type { Logger } from "../../infra/logging/logger.js";
 import type { IngestService } from "./ingest.service.js";
-import type { IngestSettings } from "./ingest.types.js";
+import type { IngestSettings, PollSummary } from "./ingest.types.js";
 
 /** The slice of LeaderLock the runner needs; lets tests substitute a fake. */
 export interface Lease {
@@ -13,6 +13,19 @@ export interface Lease {
 
 const MAX_BACKOFF_MS = 120_000;
 const HOUSEKEEPING_EVERY_MS = 3_600_000;
+
+/**
+ * A call that never reached Freelancer (a connect or TLS timeout, a dropped connection) says nothing about the next one, and a
+ * poll only reads, so it is tried again after a short pause instead of waiting out the backoff, which would leave a gap of
+ * 20 seconds or more in which new projects go unseen. After this many extra tries the usual backoff applies.
+ */
+const NETWORK_RETRIES = 2;
+const NETWORK_RETRY_PAUSE_MS = 1_000;
+
+/** True for a failure to reach Freelancer at all: no answer, no HTTP status. Rejections, rate limits and server errors are not. */
+export function isNetworkFailure(err: unknown): boolean {
+  return err instanceof FlnError && err.status === null && err.retryable && !err.fatal;
+}
 
 /** A rejected token waits at least this long before the second try, and doubles from there up to the cap below. */
 const FATAL_BACKOFF_START_MS = 30_000;
@@ -43,6 +56,21 @@ export class IngestRunner {
     private readonly wait: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) => sleep(ms, undefined, { signal }).catch(() => undefined),
   ) {}
 
+  /** One poll; a network failure is tried again at once, up to NETWORK_RETRIES times, keeping the lease alive in between. */
+  private async pollWithRetries(signal: AbortSignal): Promise<PollSummary> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.service.pollOnce();
+      } catch (err) {
+        if (attempt > NETWORK_RETRIES || !isNetworkFailure(err) || signal.aborted) throw err;
+        this.logger.info({ attempt, err: (err as FlnError).message }, "poll could not reach Freelancer; trying again at once");
+        await this.wait(NETWORK_RETRY_PAUSE_MS, signal);
+        // A slow attempt can outlast the lease; renew it, and stop if another copy has taken over.
+        if (signal.aborted || !(await this.lease.acquireOrRenew())) throw err;
+      }
+    }
+  }
+
   /**
    * Polls until aborted. Only the process holding the lease polls; the others wait as standbys and take over if it
    * stops renewing. The lease is released on the way out so a standby does not wait for it to expire.
@@ -68,7 +96,7 @@ export class IngestRunner {
               await this.service.housekeeping();
               lastHousekeeping = Date.now();
             }
-            const summary = await this.service.pollOnce();
+            const summary = await this.pollWithRetries(signal);
             failures = 0;
             polls++;
             // Quiet when nothing happened: the first poll, any poll with news, and every 20th as a heartbeat.

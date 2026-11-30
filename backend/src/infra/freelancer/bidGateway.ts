@@ -6,6 +6,7 @@
 // The orchestrator talks to the port, so the whole pipeline is exercised end to end without ever sending a real bid.
 import type { RateBucket } from "../../config/limits.js";
 import type { RateBudget } from "../redis/rateBudget.js";
+import { freelancerFetch } from "./http.js";
 import { LocalRateLimitError } from "./rateLimited.js";
 import { FlnError, parseRateLimitWindows } from "./reader.js";
 
@@ -63,7 +64,7 @@ export interface LiveBidGatewayOptions {
 export class LiveBidGateway implements BidGateway {
   readonly #fetch: typeof fetch;
   constructor(private readonly options: LiveBidGatewayOptions) {
-    this.#fetch = options.fetchImpl ?? globalThis.fetch;
+    this.#fetch = options.fetchImpl ?? freelancerFetch;
   }
 
   async place(accountId: number, bid: BidRequest): Promise<BidOutcome> {
