@@ -79,8 +79,14 @@ export const placeBidBody = z
   .optional()
   .default({});
 
-/** `sealedBids`: the person says they have unlimited (free) sealed bids, so every bid is sent sealed. */
-export const bidSettingsBody = z.object({ sealedBids: z.boolean() });
+/**
+ * `sealedBids`: the person says they have unlimited (free) sealed bids, so every bid is sent sealed. `aiOnly`: bid with AI
+ * proposals only, never a template. Send either or both; what is left out keeps its value.
+ */
+export const bidSettingsBody = z
+  .object({ sealedBids: z.boolean().optional(), aiOnly: z.boolean().optional() })
+  .strict()
+  .refine((b) => b.sealedBids !== undefined || b.aiOnly !== undefined, { message: "send sealedBids, aiOnly or both" });
 
 /** Lets a repeated request (a double click, a retry after a timeout) return the first result instead of bidding twice. */
 export const idempotencyKey = z.string().regex(/^[A-Za-z0-9_.:-]{8,128}$/, "must be 8 to 128 characters: letters, digits, _ . : -");

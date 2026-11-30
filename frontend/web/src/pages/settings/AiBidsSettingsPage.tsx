@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
+import { AiOnlyCard } from "@/components/settings/AiOnlyCard";
 import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { UnitNumberInput } from "@/components/ui/number-input";
 import { SaveBar } from "@/components/ui/save-bar";
@@ -110,6 +111,8 @@ export function AiBidsSettingsPage() {
   return (
     <Stack gap={4}>
       <PageHeader title="AI Bids Settings" />
+
+      <AiOnlyCard accountId={accountId} />
 
       <Card.Root variant="outline" bg="bg.panel" borderColor="border" shadow="xs">
         <Card.Header px={5} py={3.5} borderBottomWidth="1px" borderColor="border.muted" bg="bg.subtle">

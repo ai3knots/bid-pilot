@@ -16,7 +16,7 @@ import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidsRepository, DayStats } from "./bids.repository.js";
 import { stateOf, type BidFilter } from "./bids.state.js";
-import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidSettings, type BidStats, type BidSummary, type BidView, type DateRange, type NewBid } from "./bids.types.js";
+import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidSettings, type BidSettingsPatch, type BidStats, type BidSummary, type BidView, type DateRange, type NewBid } from "./bids.types.js";
 
 /** The most bids one spreadsheet holds. */
 export const EXPORT_MAX_ROWS = 5000;
@@ -108,9 +108,16 @@ export class BidsService {
     return this.repo.getSettings(this.db, accountId);
   }
 
-  async updateSettings(actorUserId: number, accountId: number, settings: BidSettings): Promise<BidSettings> {
-    await this.repo.saveSettings(this.db, accountId, settings);
-    await this.audit.record({ actorUserId, accountId, action: "bid_settings.updated", details: { sealedBids: settings.sealedBids } });
+  /** Changes only the settings that are given; the others keep their value. */
+  async updateSettings(actorUserId: number, accountId: number, patch: BidSettingsPatch): Promise<BidSettings> {
+    const current = await this.getSettings(accountId);
+    await this.repo.saveSettings(this.db, accountId, { sealedBids: patch.sealedBids ?? current.sealedBids, aiOnly: patch.aiOnly ?? current.aiOnly });
+    await this.audit.record({
+      actorUserId,
+      accountId,
+      action: "bid_settings.updated",
+      details: { ...(patch.sealedBids === undefined ? {} : { sealedBids: patch.sealedBids }), ...(patch.aiOnly === undefined ? {} : { aiOnly: patch.aiOnly }) },
+    });
     return this.getSettings(accountId);
   }
 

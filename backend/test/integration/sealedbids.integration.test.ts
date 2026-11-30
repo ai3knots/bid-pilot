@@ -35,22 +35,34 @@ beforeEach(async () => {
 describe("the Sealed Bids setting", () => {
   it("starts off, can be turned on and off, and is audited each time", async () => {
     await w.pool.query("DELETE FROM bid_settings WHERE account_id = $1", [w.accountId]);
-    expect((await settings()).body.data).toEqual({ sealedBids: false });
+    expect((await settings()).body.data).toEqual({ sealedBids: false, aiOnly: false });
 
     const on = await setSealed(true);
     expect(on.status).toBe(200);
-    expect(on.body.data).toEqual({ sealedBids: true });
-    expect((await settings()).body.data).toEqual({ sealedBids: true });
+    expect(on.body.data).toEqual({ sealedBids: true, aiOnly: false });
+    expect((await settings()).body.data).toEqual({ sealedBids: true, aiOnly: false });
     const off = await setSealed(false);
-    expect(off.body.data).toEqual({ sealedBids: false });
+    expect(off.body.data).toEqual({ sealedBids: false, aiOnly: false });
 
     const audit = await w.pool.query("SELECT details FROM audit_log WHERE account_id = $1 AND action = 'bid_settings.updated' ORDER BY id DESC LIMIT 2", [w.accountId]);
     expect(audit.rows.map((r) => r.details)).toEqual([{ sealedBids: false }, { sealedBids: true }]);
   });
 
+  it("AI-only is changed on its own, leaves Sealed Bids alone, and is audited with just what changed", async () => {
+    await setSealed(true);
+    const on = await w.api.put(`${A()}/bids/settings`).send({ aiOnly: true });
+    expect(on.body.data).toEqual({ sealedBids: true, aiOnly: true });
+    const off = await w.api.put(`${A()}/bids/settings`).send({ aiOnly: false, sealedBids: false });
+    expect(off.body.data).toEqual({ sealedBids: false, aiOnly: false });
+    const audit = await w.pool.query("SELECT details FROM audit_log WHERE account_id = $1 AND action = 'bid_settings.updated' ORDER BY id DESC LIMIT 2", [w.accountId]);
+    expect(audit.rows.map((r) => r.details)).toEqual([{ aiOnly: false, sealedBids: false }, { aiOnly: true }]);
+  });
+
   it("must be sent a boolean, and needs a session", async () => {
     expect((await w.api.put(`${A()}/bids/settings`).send({ sealedBids: "yes" })).status).toBe(400);
     expect((await w.api.put(`${A()}/bids/settings`).send({})).status).toBe(400);
+    expect((await w.api.put(`${A()}/bids/settings`).send({ aiOnly: 1 })).status).toBe(400);
+    expect((await w.api.put(`${A()}/bids/settings`).send({ sealedBids: true, other: 1 })).status).toBe(400);
     expect((await w.anonymous().get(`${A()}/bids/settings`)).status).toBe(401);
   });
 
@@ -59,7 +71,7 @@ describe("the Sealed Bids setting", () => {
     expect((await other.agent.get(`${A()}/bids/settings`)).status).toBe(404);
     expect((await other.agent.put(`${A()}/bids/settings`).send({ sealedBids: true })).status).toBe(404);
     // ...and their own account is unaffected by ours.
-    expect((await other.agent.get(`/api/v1/accounts/${other.accountId}/bids/settings`)).body.data).toEqual({ sealedBids: false });
+    expect((await other.agent.get(`/api/v1/accounts/${other.accountId}/bids/settings`)).body.data).toEqual({ sealedBids: false, aiOnly: false });
   });
 });
 

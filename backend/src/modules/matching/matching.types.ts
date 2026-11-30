@@ -19,6 +19,8 @@ export const REASON = {
   LANGUAGE_EXCLUDED: "LANGUAGE_EXCLUDED",
   CURRENCY_EXCLUDED: "CURRENCY_EXCLUDED",
   KEYWORD_EXCLUDED: "KEYWORD_EXCLUDED",
+  /** The wording asks for presence in person: an event to attend, work on location or at the client's premises, travel or relocation. */
+  ON_SITE_REQUIRED: "ON_SITE_REQUIRED",
   // stage 2: needs the client's details
   PREFERRED_ONLY: "PREFERRED_ONLY",
   NO_CLIENT_INFO: "NO_CLIENT_INFO",

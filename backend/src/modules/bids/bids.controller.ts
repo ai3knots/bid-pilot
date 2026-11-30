@@ -10,7 +10,7 @@ import type { ManualBidInput, ManualBidService } from "./bids.manual.js";
 import type { ProposalMode } from "./bids.planner.js";
 import type { BidsService, Preview } from "./bids.service.js";
 import type { BidFilter, BidMode, BidState } from "./bids.state.js";
-import type { BidSettings, DateRange } from "./bids.types.js";
+import type { BidSettingsPatch, DateRange } from "./bids.types.js";
 
 function presentPreview(p: Preview) {
   const { project, client, evaluation, plan } = p;
@@ -122,7 +122,7 @@ export class BidsController {
   };
 
   updateSettings = async (_req: Request, res: Response): Promise<void> => {
-    const { body } = getValid<unknown, unknown, BidSettings>(res);
+    const { body } = getValid<unknown, unknown, BidSettingsPatch>(res);
     sendData(res, await this.service.updateSettings(getAuth(res).userId, getAccount(res).id, body));
   };
 

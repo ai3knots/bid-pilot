@@ -78,6 +78,14 @@ export interface NewBid extends BidSnapshot, BidBasis {
 export interface BidSettings {
   /** Send every bid as a sealed bid. The person's own statement that they have free sealed bids: BidPilot cannot check. */
   sealedBids: boolean;
+  /** Bid with AI proposals only: when the AI cannot write one (no provider, no AI template for the skill, the AI filters, a provider error, the quality check) the bid is not made, instead of falling back to a template. */
+  aiOnly: boolean;
+}
+
+/** A change to the settings: only what is given changes. */
+export interface BidSettingsPatch {
+  sealedBids?: boolean | undefined;
+  aiOnly?: boolean | undefined;
 }
 
 export interface AiUsage {

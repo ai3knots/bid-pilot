@@ -379,14 +379,14 @@ export const catalog: Record<string, OperationDoc> = {
   },
 
   "GET /accounts/{accountId}/bids/settings": {
-    summary: "Bid settings (Sealed Bids)",
-    description: "What applies to every bid the account makes, by autobid or by hand. `sealedBids` is the person's answer to \"Do you have unlimited sealed bids?\". An account that never saved the setting has `sealedBids: false`.",
+    summary: "Bid settings (Sealed Bids, AI only)",
+    description: "What applies to every bid the account makes, by autobid or by hand. `sealedBids` is the person's answer to \"Do you have unlimited sealed bids?\". `aiOnly` is whether the account bids with AI proposals only. An account that never saved the settings has both `false`.",
     returns: "The settings.",
   },
   "PUT /accounts/{accountId}/bids/settings": {
-    summary: "Turn Sealed Bids on or off",
+    summary: "Change the bid settings",
     description:
-      "`sealedBids: true` sends every bid as a sealed bid (its amount is hidden from other bidders). BidPilot cannot see Freelancer's sealed-bid allowance and takes the person's word for it: turn it on only with free sealed bids, and off when they run out, or Freelancer may warn the account. The setting is read at the moment of each bid, so a change applies to bids still waiting out the autobid delay. `sealed` is not part of Freelancer's documented request to create a bid. Freelancer accepts it without an error, but whether the bid comes out sealed has varied (verified live 2026-11-30: two of four bids sent this way are sealed), so a bid's `sealed` in the history is what BidPilot asked for, not what Freelancer did, until it is read back.",
+      "Send `sealedBids`, `aiOnly` or both; what is left out keeps its value. `aiOnly: true` makes every bid this account makes by autobid or a quick bid an AI proposal, and when the AI cannot write one (no provider, no AI template for the skill, the project fails the AI bid filters, a provider error or the quality check) the bid is not made and the reason is recorded, instead of a template standing in. A bid built by hand in Customize is the person's own choice and is not blocked. `sealedBids: true` sends every bid as a sealed bid (its amount is hidden from other bidders). BidPilot cannot see Freelancer's sealed-bid allowance and takes the person's word for it: turn it on only with free sealed bids, and off when they run out, or Freelancer may warn the account. The setting is read at the moment of each bid, so a change applies to bids still waiting out the autobid delay. `sealed` is not part of Freelancer's documented request to create a bid. Freelancer accepts it without an error, but whether the bid comes out sealed has varied (verified live 2026-11-30: two of four bids sent this way are sealed), so a bid's `sealed` in the history is what BidPilot asked for, not what Freelancer did, until it is read back.",
     returns: "The saved settings.",
   },
 

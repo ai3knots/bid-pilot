@@ -10,4 +10,4 @@ export { snapshotOf, sourceLabel } from "./bids.types.js";
 export { BidFeedEnricher, aiEligible } from "./bids.feed.js";
 export { ExternalBidImporter, type ImportSummary } from "./bids.import.js";
 export type { AllowanceStatus, AllowanceView } from "./bids.allowance.js";
-export type { BidDetail, BidEvents, BidPlan, BidPlanRefusal, BidRecord, BidResultEvent, BidSettings, BidSource, BidStats, BidView, DateRange, NewBid } from "./bids.types.js";
+export type { BidDetail, BidEvents, BidPlan, BidPlanRefusal, BidRecord, BidResultEvent, BidSettings, BidSettingsPatch, BidSource, BidStats, BidView, DateRange, NewBid } from "./bids.types.js";

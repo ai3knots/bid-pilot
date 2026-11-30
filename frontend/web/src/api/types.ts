@@ -292,6 +292,8 @@ export interface CurrencyPriceRule {
 export interface BidSettings {
   /** The person says they have unlimited sealed bids, so every bid is sent sealed. */
   sealedBids: boolean;
+  /** Bid with AI proposals only: when the AI cannot write one the bid is not made, and no template stands in. */
+  aiOnly: boolean;
 }
 
 /**

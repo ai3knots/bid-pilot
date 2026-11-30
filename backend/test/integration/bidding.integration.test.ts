@@ -392,34 +392,44 @@ describe("when Freelancer says no", () => {
     expect(await count("SELECT count(*) n FROM audit_log WHERE action = 'bid.unrecognised_error' AND details->>'code' LIKE '%PROJECT_DELETED%'")).toBe(0);
   });
 
-  it("a bid Freelancer says is too early is retried within seconds on the same bid, and never restricts the account (seen live 2026-11-30)", async () => {
+  it("a bid Freelancer says is too early is retried once within seconds on the same bid (seen live 2026-11-30)", async () => {
+    expect(MAX_EARLY_ATTEMPTS).toBe(2);
     await clearKeys("bp:rl:*");
     const m = await match();
     const slots = (await autobidRow()).bids_placed;
-    gateway.script = [http(400, BID_TOO_EARLY), http(400, BID_TOO_EARLY), http(400, BID_TOO_EARLY), "ok"];
-    for (let i = 0; i < 3; i++) { // more than the unrecognised refusals an account tolerates in an hour
-      expect(await orchestrator.process(m.job)).toEqual({ delayMs: TOO_EARLY_RETRY_MS });
-      expect(await bidFor(m.freelancerId)).toMatchObject({ status: "failed", error_code: "BID_TOO_EARLY" });
-    }
-    expect((await container.services.accounts.findById(accountId))?.status).toBe("active");
-    expect(await autobidRow()).toMatchObject({ enabled: true });
+    gateway.script = [http(400, BID_TOO_EARLY), "ok"];
+    expect(await orchestrator.process(m.job)).toEqual({ delayMs: TOO_EARLY_RETRY_MS });
+    expect(await bidFor(m.freelancerId)).toMatchObject({ status: "failed", error_code: "BID_TOO_EARLY" });
     expect(await orchestrator.process(m.job)).toEqual({ done: true });
     expect(await bidFor(m.freelancerId)).toMatchObject({ status: "simulated" });
     expect((await autobidRow()).bids_placed).toBe(slots + 1);
-    expect(await count("SELECT count(*) n FROM bid_attempts a JOIN bids b ON b.id = a.bid_id WHERE b.freelancer_project_id = $1", [m.freelancerId])).toBe(4);
+    expect(await count("SELECT count(*) n FROM bid_attempts a JOIN bids b ON b.id = a.bid_id WHERE b.freelancer_project_id = $1", [m.freelancerId])).toBe(2);
     expect(await count("SELECT count(*) n FROM audit_log WHERE action = 'bid.unrecognised_error' AND details->>'code' LIKE '%BID_TOO_EARLY%'")).toBe(0);
   });
 
   it(`gives up on a bid that stays too early after ${MAX_EARLY_ATTEMPTS} attempts, still without restricting the account`, async () => {
     const m = await match();
     const slots = (await autobidRow()).bids_placed;
-    gateway.script = Array.from({ length: MAX_EARLY_ATTEMPTS }, () => http(400, BID_TOO_EARLY));
+    gateway.script = Array.from({ length: MAX_EARLY_ATTEMPTS + 1 }, () => http(400, BID_TOO_EARLY));
     for (let i = 1; i < MAX_EARLY_ATTEMPTS; i++) expect(await orchestrator.process(m.job)).toEqual({ delayMs: TOO_EARLY_RETRY_MS });
     expect(await orchestrator.process(m.job)).toEqual({ done: true });
+    expect(gateway.script).toHaveLength(1); // no third attempt was made
     expect((await evaluation(m.evaluationId)).bid_state).toBe("failed");
     expect(await count("SELECT count(*) n FROM audit_log WHERE action = 'bid.gave_up' AND details->>'reason' = 'BID_TOO_EARLY'")).toBeGreaterThanOrEqual(1);
     expect((await autobidRow()).bids_placed).toBe(slots);
     expect((await container.services.accounts.findById(accountId))?.status).toBe("active");
+  });
+
+  it("too-early refusals never count toward restricting the account, however many projects give up on them", async () => {
+    await clearKeys("bp:rl:*");
+    for (let p = 0; p < 3; p++) { // six refusals in all: more than the unrecognised ones an account tolerates in an hour
+      const m = await match();
+      gateway.script = [http(400, BID_TOO_EARLY), http(400, BID_TOO_EARLY)];
+      expect(await orchestrator.process(m.job)).toEqual({ delayMs: TOO_EARLY_RETRY_MS });
+      expect(await orchestrator.process(m.job)).toEqual({ done: true });
+    }
+    expect((await container.services.accounts.findById(accountId))?.status).toBe("active");
+    expect(await autobidRow()).toMatchObject({ enabled: true });
   });
 
   it("a refusal that belongs to the project (a local job out of range, a closed project, an NDA) skips it: recorded, slot given back, account untouched", async () => {
@@ -497,13 +507,14 @@ describe("when Freelancer says no", () => {
     expect(attempts.map((a) => a.outcome)).toEqual(["retry", "simulated"]);
   });
 
-  it(`gives up after ${MAX_ATTEMPTS} attempts`, async () => {
+  it(`retries a retryable failure once and then gives up (${MAX_ATTEMPTS} attempts in all)`, async () => {
+    expect(MAX_ATTEMPTS).toBe(2);
     const m = await match();
     const slots = (await autobidRow()).bids_placed;
     gateway.script = [http(503, null, true), http(503, null, true), http(503, null, true)];
     expect(await orchestrator.process(m.job)).toEqual({ delayMs: 60_000 });
-    expect(await orchestrator.process(m.job)).toEqual({ delayMs: 60_000 });
     expect(await orchestrator.process(m.job)).toEqual({ done: true });
+    expect(gateway.script).toHaveLength(1); // the third scripted answer was never asked for
     expect((await bidFor(m.freelancerId)).status).toBe("failed");
     expect((await evaluation(m.evaluationId)).bid_state).toBe("failed");
     expect(await count("SELECT count(*) n FROM bid_attempts a JOIN bids b ON b.id = a.bid_id WHERE b.freelancer_project_id = $1", [m.freelancerId])).toBe(MAX_ATTEMPTS);

@@ -5,6 +5,7 @@
 //   stage 1 uses the project alone and is free; stage 2 needs the details call (client and authoritative upgrade flags).
 import type { ExcludedKeyword } from "../filters/index.js";
 import type { ClientFacts, ProjectFacts } from "../projects/index.js";
+import { detectOnSite } from "./matching.onsite.js";
 import { REASON, type MatchProfile, type Reason, type Stage1Result, type Stage2Result } from "./matching.types.js";
 
 /** Project types BidPilot bids on. Hourly bids are unverified and stay off for autobid (see the orchestrator). */
@@ -78,6 +79,10 @@ export function evaluateStage1(project: ProjectFacts, profile: MatchProfile, now
   if (f.excludeCurrencies.includes(project.currencyCode.toUpperCase())) reasons.push(reason(REASON.CURRENCY_EXCLUDED, `the project is priced in an excluded currency (${project.currencyCode})`));
   const hit = firstExcludedKeyword(project, f.excludedKeywords);
   if (hit) reasons.push(reason(REASON.KEYWORD_EXCLUDED, `the ${hit.scope === "both" ? "title or description" : hit.scope} contains an excluded keyword: "${hit.keyword}"`));
+
+  // Work that needs someone there in person cannot be done from a screen, whatever the skills say. Fixed rule, like the blocked upgrades.
+  const onSite = detectOnSite(project);
+  if (onSite.onSite) reasons.push(reason(REASON.ON_SITE_REQUIRED, `the project seems to need physical presence (${onSite.signals.join(", ")})`));
 
   const usd = budgetUsd(project);
   const threshold = project.type === "hourly" ? f.minHourlyUsd : f.minFixedUsd;

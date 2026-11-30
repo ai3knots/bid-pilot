@@ -1,12 +1,15 @@
-import { Accordion, Badge, Button, Card, Combobox, EmptyState, Flex, HStack, IconButton, Portal, SegmentGroup, Spinner, Stack, Text, useFilter, useListCollection } from "@chakra-ui/react";
+import { Accordion, Badge, Button, Card, Combobox, EmptyState, Flex, HStack, IconButton, Portal, SegmentGroup, Spinner, Stack, Tag, Text, Wrap, useFilter, useListCollection } from "@chakra-ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LuLayers, LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill, BudgetTier, PriceCategories, ScopedPriceRule } from "@/api/types";
+import { SkillSetButtons } from "@/components/skills/SkillSetButtons";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
+import { AppNativeSelect } from "@/components/ui/native-select";
 import { toaster } from "@/components/ui/toaster";
+import { useSkillSets } from "@/hooks/useSkillSets";
 import { FixedPriceEditor } from "./FixedPriceEditor";
 import { type Commit, type FixedRule, order } from "./fixedPrices";
 import { SaveStatus } from "./SaveStatus";
@@ -68,7 +71,9 @@ export function ScopedPriceRulesCard() {
   const [open, setOpen] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [scope, setScope] = useState<"skill" | "category">("skill");
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]); // skill ids or category ids; a category is picked one at a time
+  const [copyFrom, setCopyFrom] = useState(""); // a listed target whose prices the new ones start with
+  const skillSets = useSkillSets(accountId);
   const [removing, setRemoving] = useState<Target | null>(null);
 
   const fail = (e: unknown, fallback: string) => toaster.create({ title: e instanceof ApiError ? e.message : fallback, type: "error" });
@@ -153,22 +158,36 @@ export function ScopedPriceRulesCard() {
   const openForm = () => {
     setAdding(true);
     setScope("skill");
-    setPicked(null);
+    setPicked([]);
+    setCopyFrom("");
   };
   const chooseScope = (next: "skill" | "category") => {
     setScope(next);
-    setPicked(null);
+    setPicked([]);
     if (next === "category" && categories.categories.length === 0 && !loadingCategories && !attemptedCategories.current) void loadCategories(true);
   };
 
-  const addTarget = () => {
-    if (picked === null) return;
-    const label = options.find((o) => o.value === picked)?.label ?? `#${picked}`;
-    const t: Target = { scope, id: Number(picked), label };
-    setPinned((p) => [...p.filter((x) => targetKey(x) !== targetKey(t)), t]);
-    setOpen((o) => [...new Set([...o, targetKey(t)])]);
+  /** Adds every picked skill (or the picked category) as a target. With a source chosen, each new target starts with that target's prices. */
+  const addTargets = async () => {
+    if (picked.length === 0) return;
+    const chosen: Target[] = picked.map((v) => ({ scope, id: Number(v), label: options.find((o) => o.value === v)?.label ?? `#${v}` }));
+    const fresh = chosen.filter((t) => !listed.has(targetKey(t)));
+    const source = copyFrom ? targets.find((t) => targetKey(t) === copyFrom) : undefined;
+    setPinned((p) => [...p.filter((x) => !fresh.some((t) => targetKey(t) === targetKey(x))), ...fresh]);
+    setOpen((o) => (fresh.length === 1 ? [...new Set([...o, targetKey(fresh[0]!)])] : o)); // one new target opens; a whole set stays folded
     setAdding(false);
+    if (source && fresh.length > 0) {
+      await queue.commit((cur) => {
+        const base = cur.filter(isOf(source)).map(toFixed);
+        return [...cur, ...fresh.flatMap((t) => base.map((f) => fromFixed(f, t)))];
+      }, `Copied the prices of ${source.label} to ${fresh.length === 1 ? fresh[0]!.label : `${fresh.length} skills`}`);
+    }
   };
+
+  /** A skill set picked in the form: its skills join the ones already picked, leaving out any that already have a target. */
+  const pickSet = (ids: number[]) => setPicked((p) => [...new Set([...p, ...ids.filter((id) => !listed.has(`skill:${id}`)).map(String)])]);
+  const skillIdsOffered = useMemo(() => new Set(skills.map((x) => x.skillId)), [skills]);
+  const sourceTargets = useMemo(() => targets.filter((t) => queue.rules.some(isOf(t))), [targets, queue.rules]);
 
   /** The commit the price grid of one target uses: it edits that target's own prices and leaves every other target's alone. */
   const commitFor =
@@ -239,19 +258,23 @@ export function ScopedPriceRulesCard() {
                 ) : null}
               </HStack>
 
-              <Field label={scope === "skill" ? "Skill" : "Category"} maxW="460px">
+              {scope === "skill" ? <SkillSetButtons sets={skillSets} usable={skillIdsOffered} onPick={(ids) => pickSet(ids)} label="Add a skill set" testId="scoped-skill-sets" /> : null}
+
+              <Field label={scope === "skill" ? "Skills" : "Category"} maxW="460px">
                 <Combobox.Root
                   key={scope}
                   collection={collection}
-                  value={picked === null ? [] : [picked]}
-                  onValueChange={(e) => setPicked(e.value[0] ?? null)}
+                  multiple={scope === "skill"}
+                  closeOnSelect={scope !== "skill"}
+                  value={picked}
+                  onValueChange={(e) => setPicked(scope === "skill" ? e.value : e.value.slice(0, 1))}
                   onInputValueChange={(e) => filter(e.inputValue)}
                   openOnClick
                   positioning={{ sameWidth: true }}
                   width="full"
                 >
                   <Combobox.Control>
-                    <Combobox.Input placeholder={scope === "skill" ? "Search your skills" : loadingCategories ? "Loading categories" : "Search categories"} aria-label={scope === "skill" ? "Skill" : "Category"} />
+                    <Combobox.Input placeholder={scope === "skill" ? (picked.length ? "Add more skills" : "Search your skills") : loadingCategories ? "Loading categories" : "Search categories"} aria-label={scope === "skill" ? "Skill" : "Category"} />
                     <Combobox.IndicatorGroup>
                       {scope === "category" && loadingCategories ? <Spinner size="xs" /> : null}
                       <Combobox.ClearTrigger />
@@ -281,9 +304,45 @@ export function ScopedPriceRulesCard() {
                 </Combobox.Root>
               </Field>
 
+              {scope === "skill" && picked.length > 0 ? (
+                <Stack gap={1.5} data-testid="scoped-picked">
+                  <HStack justify="space-between" gap={2}>
+                    <Text fontSize="xs" color="fg.muted" className="tabular-nums">
+                      {picked.length} {picked.length === 1 ? "skill" : "skills"} selected
+                    </Text>
+                    <Button type="button" size="2xs" variant="ghost" onClick={() => setPicked([])}>
+                      Clear
+                    </Button>
+                  </HStack>
+                  <Wrap gap={1.5} maxH="132px" overflowY="auto">
+                    {picked.map((v) => (
+                      <Tag.Root key={v} size="sm" variant="subtle" colorPalette="brand">
+                        <Tag.Label>{options.find((o) => o.value === v)?.label ?? v}</Tag.Label>
+                        <Tag.EndElement>
+                          <Tag.CloseTrigger aria-label={`Remove ${options.find((o) => o.value === v)?.label ?? v}`} onClick={() => setPicked((p) => p.filter((x) => x !== v))} />
+                        </Tag.EndElement>
+                      </Tag.Root>
+                    ))}
+                  </Wrap>
+                </Stack>
+              ) : null}
+
+              {sourceTargets.length > 0 ? (
+                <Field label="Start with the prices of" helperText={picked.length > 1 ? "Every skill you add gets a copy of these prices, which you can then change one by one." : "Optional. The new price list starts as a copy of these prices."} maxW="460px">
+                  <AppNativeSelect aria-label="Start with the prices of" value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
+                    <option value="">Nothing, start empty</option>
+                    {sourceTargets.map((t) => (
+                      <option key={targetKey(t)} value={targetKey(t)}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </AppNativeSelect>
+                </Field>
+              ) : null}
+
               <HStack gap={2}>
-                <Button size="sm" colorPalette="brand" disabled={picked === null} onClick={addTarget}>
-                  Add
+                <Button size="sm" colorPalette="brand" disabled={picked.length === 0} onClick={() => void addTargets()}>
+                  {scope === "skill" && picked.length > 1 ? `Add ${picked.length} skills` : "Add"}
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => setAdding(false)}>
                   Cancel

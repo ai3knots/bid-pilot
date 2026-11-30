@@ -62,6 +62,20 @@ type AiAttempt =
   | { ok: false; reason: "NOT_CONFIGURED" | "NO_AI_TEMPLATE" | "FILTERS" }
   | { ok: false; reason: "LLM_BUDGET" | "LLM_ERROR" | "AI_TEMPLATE_UNRESOLVED" | "AI_QUALITY"; detail: string };
 
+/** Why an AI-only account got no AI proposal, in words (it follows "this account bids with AI only, and"). */
+function aiOnlyReason(attempt: Exclude<AiAttempt, { ok: true }>, skillName: string): string {
+  switch (attempt.reason) {
+    case "NOT_CONFIGURED":
+      return "no AI provider is configured";
+    case "NO_AI_TEMPLATE":
+      return `no AI template is written for "${skillName}"`;
+    case "FILTERS":
+      return "the project does not pass the account's AI bid filters";
+    default:
+      return attempt.detail;
+  }
+}
+
 export class BidPlanner {
   constructor(
     private readonly db: Db,
@@ -168,10 +182,14 @@ export class BidPlanner {
     let fallback: { reason: string; detail: string } | undefined;
     let prefetchedBidInfo: FlnBidInfo | undefined = opts.bidInfo;
 
+    // An account set to bid with AI only never gets a template in place of the AI: no AI proposal, no bid. It applies to "auto"
+    // (autobid and quick bids); a person who picks a mode in Customize has made that choice.
+    const aiOnly = mode === "auto" && (await this.repo.getSettings(this.db, account.id)).aiOnly;
+
     if (mode !== "basic") {
       // Overlap Freelancer's bid-info lookup with the LLM call when we already know a template fallback exists,
       // keeping mode="ai" failures and NO_MATCHING_TEMPLATE free of extra bid-info calls.
-      const canParallelBidInfo = mode === "auto" && !prefetchedBidInfo && assembly.templates.some((t) => t.skillIds.includes(selection.skill.id));
+      const canParallelBidInfo = mode === "auto" && !aiOnly && !prefetchedBidInfo && assembly.templates.some((t) => t.skillIds.includes(selection.skill.id));
       const [attempt, fetchedBidInfo] = canParallelBidInfo
         ? await Promise.all([this.tryAi(account, project, client, selection, rng, false), this.readBidInfo(account, project)])
         : [await this.tryAi(account, project, client, selection, rng, mode === "ai"), undefined];
@@ -179,6 +197,8 @@ export class BidPlanner {
 
       if (attempt.ok) {
         proposal = { text: attempt.text, kind: "ai", templateIds: [], ai: attempt.ai, quality: attempt.quality };
+      } else if (aiOnly) {
+        return { ok: false, reason: attempt.reason === "NO_AI_TEMPLATE" ? "NO_AI_TEMPLATE" : "AI_UNAVAILABLE", detail: `this account bids with AI only, and ${aiOnlyReason(attempt, selection.skill.name)}` };
       } else if (mode === "ai") {
         // Asked for AI explicitly: say why it cannot be had, rather than quietly handing back something else.
         return attempt.reason === "NO_AI_TEMPLATE"

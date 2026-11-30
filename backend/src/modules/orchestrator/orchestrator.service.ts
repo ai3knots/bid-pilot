@@ -16,13 +16,17 @@ import type { DecisionListener, WouldBidEvent } from "../ingest/index.js";
 import { REASON, type MatchingService, type Reason } from "../matching/index.js";
 import type { ClientFacts, ProjectFacts, ProjectsService } from "../projects/index.js";
 
-/** FR-072: an early-bid or other retryable error is retried after a minute, at most three times in all. */
-export const MAX_ATTEMPTS = 3;
+/**
+ * A retryable error (a 5xx, a network failure, a 429) is retried once, after a minute: two attempts in all, so at most one
+ * retry. (FR-072 said three; it was cut to one on 2026-12-01 so a struggling send is not repeated.) "Too early" has its own,
+ * longer allowance below.
+ */
+export const MAX_ATTEMPTS = 2;
 /**
  * Freelancer's "too early" refusal (seen live 2026-11-30 on 13 to 18 s old projects, while bids on others of the same age
- * were accepted) is retried every few seconds, up to this many attempts in all, which covers about the first minute.
+ * were accepted) is retried after a few seconds, once: two attempts in all (it was eight until 2026-12-01).
  */
-export const MAX_EARLY_ATTEMPTS = 8;
+export const MAX_EARLY_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 60_000;
 const LOCK_TTL_MS = 120_000;
 const LOCK_BUSY_DELAY_MS = 3_000;

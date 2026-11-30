@@ -78,17 +78,17 @@ export interface DayStats {
 }
 
 export class BidsRepository {
-  /** The account's bid settings; the defaults (nothing sealed) when none were ever saved. */
+  /** The account's bid settings; the defaults (nothing sealed, templates allowed) when none were ever saved. */
   async getSettings(exec: Executor, accountId: number): Promise<BidSettings> {
-    const [row] = await exec.select({ sealedBids: bidSettings.sealedBids }).from(bidSettings).where(eq(bidSettings.accountId, accountId)).limit(1);
-    return { sealedBids: row?.sealedBids ?? false };
+    const [row] = await exec.select({ sealedBids: bidSettings.sealedBids, aiOnly: bidSettings.aiOnly }).from(bidSettings).where(eq(bidSettings.accountId, accountId)).limit(1);
+    return { sealedBids: row?.sealedBids ?? false, aiOnly: row?.aiOnly ?? false };
   }
 
   async saveSettings(exec: Executor, accountId: number, settings: BidSettings): Promise<void> {
     await exec
       .insert(bidSettings)
-      .values({ accountId, sealedBids: settings.sealedBids })
-      .onConflictDoUpdate({ target: bidSettings.accountId, set: { sealedBids: settings.sealedBids, updatedAt: new Date() } });
+      .values({ accountId, sealedBids: settings.sealedBids, aiOnly: settings.aiOnly })
+      .onConflictDoUpdate({ target: bidSettings.accountId, set: { sealedBids: settings.sealedBids, aiOnly: settings.aiOnly, updatedAt: new Date() } });
   }
 
   /**

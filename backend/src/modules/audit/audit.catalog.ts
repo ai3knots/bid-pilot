@@ -91,7 +91,7 @@ const RULES: Record<string, Rule> = {
 
   // Settings
   "filters.updated": { importance: "other", kind: "setting", message: (d) => `${kindLabel(d)} filters changed` },
-  "bid_settings.updated": { importance: "other", kind: "setting", message: (d) => (d["sealedBids"] === true ? "Sealed bids turned on" : "Sealed bids turned off") },
+  "bid_settings.updated": { importance: "other", kind: "setting", message: (d) => [d["sealedBids"] === undefined ? null : d["sealedBids"] === true ? "Sealed bids turned on" : "Sealed bids turned off", d["aiOnly"] === undefined ? null : d["aiOnly"] === true ? "AI-only bidding turned on" : "AI-only bidding turned off"].filter(Boolean).join("; ") },
   "pricing.updated": { importance: "other", kind: "setting", message: () => "Pricing settings changed" },
   "price_rules.replaced": { importance: "other", kind: "setting", message: () => "Price rules changed" },
   "currency_price_rules.replaced": { importance: "other", kind: "setting", message: () => "Prices in other currencies changed" },

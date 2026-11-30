@@ -24,8 +24,10 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { UnitNumberInput } from "@/components/ui/number-input";
+import { AppNativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { toaster } from "@/components/ui/toaster";
+import { useSkillSets } from "@/hooks/useSkillSets";
 
 interface CatalogSkill {
   skillId: number;
@@ -48,6 +50,9 @@ export function SkillsPage() {
   const [searchingCatalog, setSearchingCatalog] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [confirmBulk, setConfirmBulk] = useState<null | boolean>(null);
+  const skillSets = useSkillSets(accountId);
+  const [setChoice, setSetChoice] = useState("");
+  const [setBusy, setSetBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (accountId == null) return;
@@ -137,6 +142,28 @@ export function SkillsPage() {
       toaster.create({ title: e instanceof ApiError ? e.message : "Bulk update failed", type: "error" });
     } finally {
       setBulkBusy(false);
+    }
+  };
+
+  /** Turns every included skill of a skill set on or off in one call. Skills the set holds that the account no longer includes are left out. */
+  const setSkillSetEnabled = async (enabled: boolean) => {
+    const set = skillSets.find((x) => String(x.id) === setChoice);
+    if (accountId == null || !set) return;
+    const includedIds = new Set(included.map((s) => s.skillId));
+    const ids = set.skills.map((x) => x.skillId).filter((id) => includedIds.has(id));
+    if (!ids.length) {
+      toaster.create({ title: `None of the skills in ${set.name} are included skills`, type: "warning" });
+      return;
+    }
+    setSetBusy(true);
+    try {
+      await api(`/accounts/${accountId}/skills`, { method: "PATCH", json: { skillIds: ids, enabled } });
+      await load();
+      toaster.create({ title: `${enabled ? "Enabled" : "Disabled"} ${ids.length} skills from ${set.name}`, type: "success" });
+    } catch (e) {
+      toaster.create({ title: e instanceof ApiError ? e.message : "Update failed", type: "error" });
+    } finally {
+      setSetBusy(false);
     }
   };
 
@@ -289,6 +316,28 @@ export function SkillsPage() {
             Select skills BidPilot should match. Sync refreshes from Freelancer. Enabled:{" "}
             {included.filter((s) => s.enabled).length} / {included.length || 0}. Use priority arrows to control tie-break order.
           </SettingsNotice>
+
+          {skillSets.length > 0 ? (
+            <HStack gap={2} flexWrap="wrap" align="center" data-testid="skill-set-bulk">
+              <AppNativeSelect aria-label="Skill set" value={setChoice} onChange={(e) => setSetChoice(e.target.value)} maxW="320px">
+                <option value="">Choose a skill set</option>
+                {skillSets.map((x) => {
+                  const includedIds = new Set(included.map((i) => i.skillId));
+                  return (
+                    <option key={x.id} value={String(x.id)}>
+                      {x.name} ({x.skills.filter((k) => includedIds.has(k.skillId)).length})
+                    </option>
+                  );
+                })}
+              </AppNativeSelect>
+              <Button size="xs" variant="subtle" colorPalette="green" disabled={!setChoice} loading={setBusy} onClick={() => void setSkillSetEnabled(true)}>
+                Enable its skills
+              </Button>
+              <Button size="xs" variant="subtle" colorPalette="red" disabled={!setChoice} loading={setBusy} onClick={() => void setSkillSetEnabled(false)}>
+                Disable its skills
+              </Button>
+            </HStack>
+          ) : null}
 
           <Field
             label="Minimum matching skills"

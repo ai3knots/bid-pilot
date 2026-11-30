@@ -301,6 +301,101 @@ describe("autobid uses the same path, and AI never blocks a bid", () => {
   });
 });
 
+describe("an account set to bid with AI only", () => {
+  const orchestrator = () => container.bidding!.orchestrator;
+  const job = async (m: { projectId: number }) => {
+    const evaluation = (await one<{ id: string }>("SELECT id FROM project_evaluations WHERE project_id = $1 AND account_id = $2", [m.projectId, accountId])).id;
+    return { accountId, projectId: m.projectId, evaluationId: Number(evaluation) };
+  };
+  const setAiOnly = (aiOnly: boolean) => api.put(`/api/v1/accounts/${accountId}/bids/settings`).send({ aiOnly });
+  const refusal = (freelancerId: number) =>
+    one<{ details: { reason: string; detail: string } }>("SELECT details FROM audit_log WHERE action = 'bid.refused' AND (details->>'freelancerProjectId')::int = $1 ORDER BY id DESC LIMIT 1", [freelancerId]);
+  const bidCount = async (freelancerId: number) => Number((await one<{ n: string }>("SELECT count(*) n FROM bids WHERE account_id = $1 AND freelancer_project_id = $2", [accountId, freelancerId])).n);
+  const autobid = async (m: { projectId: number }) => {
+    await container.coordinator.setNextSlot(accountId, 0);
+    return orchestrator().process(await job(m));
+  };
+
+  beforeAll(async () => {
+    await container.services.accounts.update(userId, accountId, { executionMode: "auto" });
+    await container.services.autobid.update(userId, (await container.services.accounts.findById(accountId))!, { enabled: true, delaySeconds: 0, intervalSeconds: 0, bidsLimit: null, timeLimitMinutes: null });
+    expect((await setAiOnly(true)).body.data).toMatchObject({ aiOnly: true });
+  });
+  afterAll(async () => {
+    await setAiOnly(false);
+    await container.services.filters.replace(userId, accountId, "ai", defaultFilters());
+  });
+
+  it("still places an AI bid when the model answers", async () => {
+    const m = await match();
+    const before = gateway.recorded.length;
+    await autobid(m);
+    expect(gateway.recorded).toHaveLength(before + 1);
+    expect((await bidFor(m.freelancerId)).kind).toBe("ai");
+  });
+
+  it("does not bid when the model is down: no template stands in, and the refusal says why", async () => {
+    const m = await match();
+    llm.script = [llmFailure(503, true)];
+    const before = gateway.recorded.length;
+    await autobid(m);
+    expect(gateway.recorded).toHaveLength(before);
+    expect(await bidCount(m.freelancerId)).toBe(0);
+    expect((await one<{ bid_state: string }>("SELECT bid_state FROM project_evaluations WHERE project_id = $1 AND account_id = $2", [m.projectId, accountId])).bid_state).toBe("failed");
+    const r = (await refusal(m.freelancerId)).details;
+    expect(r.reason).toBe("AI_UNAVAILABLE");
+    expect(r.detail).toContain("AI only");
+  });
+
+  it("does not bid when the model's proposal fails the quality guard", async () => {
+    const m = await match();
+    llm.script = ["As an AI language model, I cannot write proposals."];
+    await autobid(m);
+    expect(await bidCount(m.freelancerId)).toBe(0);
+    expect((await refusal(m.freelancerId)).details.detail).toContain("quality check");
+  });
+
+  it("does not bid on a project whose skill has no AI template, and does not call the model", async () => {
+    const m = await match({ project: { jobs: [{ id: 14, name: "Python" }] } });
+    llm.requests.length = 0;
+    await autobid(m);
+    expect(await bidCount(m.freelancerId)).toBe(0);
+    expect(llm.requests).toHaveLength(0);
+    expect((await refusal(m.freelancerId)).details).toMatchObject({ reason: "NO_AI_TEMPLATE" });
+  });
+
+  it("honours the account's AI bid filters: a project they reject is not bid on, with no model call", async () => {
+    await container.services.filters.replace(userId, accountId, "ai", { ...defaultFilters(), minFixedUsd: 100_000 });
+    const m = await match();
+    llm.requests.length = 0;
+    await autobid(m);
+    expect(await bidCount(m.freelancerId)).toBe(0);
+    expect(llm.requests).toHaveLength(0);
+    expect((await refusal(m.freelancerId)).details.detail).toContain("AI bid filters");
+    await container.services.filters.replace(userId, accountId, "ai", defaultFilters());
+  });
+
+  it("a quick bid is held to the same rule, but a mode the person picks in Customize is their own choice", async () => {
+    const m = await match();
+    llm.script = [llmFailure(503, true)];
+    const quick = await place(m.projectId);
+    expect(quick.status).toBeGreaterThanOrEqual(400);
+    expect(await bidCount(m.freelancerId)).toBe(0);
+    const chosen = await place(m.projectId, { mode: "basic" });
+    expect(chosen.status).toBeLessThan(300);
+    expect((await bidFor(m.freelancerId)).kind).toBe("basic");
+  });
+
+  it("turned off, the template fallback is back", async () => {
+    await setAiOnly(false);
+    const m = await match();
+    llm.script = [llmFailure(503, true)];
+    await autobid(m);
+    expect((await bidFor(m.freelancerId)).kind).toBe("basic");
+    await setAiOnly(true);
+  });
+});
+
 describe("the setup wizard (PRD FR-051)", () => {
   const wizard = (body: object) => api.post(`/api/v1/accounts/${accountId}/ai-templates/wizard`).send(body);
   const answers = { kind: "company", yearsOfExperience: 8, experience: "PHP shops, payment integrations and fast delivery", closingName: "Acme Web", wordCount: 80, portfolioLinks: [PORTFOLIO] };
@@ -383,7 +478,7 @@ describe("limits and secrecy", () => {
     const strict = createContainer({ ...infra.env, BID_MAX_SIMILARITY: 0.85, LLM_MAX_CALLS_PER_HOUR: 1000 }, "strict", { logger: log.logger, readers: fln.factory, gateway, llm, now: () => new Date(clock.ms), rng: seededRng(2) });
     try {
       const account = (await strict.services.accounts.findById(accountId))!;
-      const recent = (await one<{ description: string }>("SELECT description FROM bids WHERE kind = 'ai' LIMIT 1")).description;
+      const recent = (await one<{ description: string }>("SELECT description FROM bids WHERE kind = 'ai' ORDER BY id DESC LIMIT 1")).description;
       const m = await match();
       const project = (await strict.services.projects.facts([m.projectId]))[0]!;
       const client = await strict.services.projects.clientOf(m.projectId);

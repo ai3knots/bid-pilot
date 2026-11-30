@@ -110,7 +110,8 @@ export const bids = pgTable(
 
 /**
  * Settings that apply to every bid an account makes, by autobid or by hand. One row per account; no row means the defaults
- * (nothing sealed). `sealedBids` is the person's answer to "Do you have unlimited sealed bids?": when true, each bid is sent
+ * (nothing sealed, template bids allowed). `aiOnly`: every bid the account makes by itself or with a quick bid must be an
+ * AI proposal; when the AI cannot write one the bid is not made (no template stands in). `sealedBids` is the person's answer to "Do you have unlimited sealed bids?": when true, each bid is sent
  * as a sealed bid. BidPilot cannot check Freelancer's allowance, so it takes the person's word for it.
  */
 export const bidSettings = pgTable("bid_settings", {
@@ -118,6 +119,7 @@ export const bidSettings = pgTable("bid_settings", {
     .primaryKey()
     .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
   sealedBids: boolean("sealed_bids").notNull().default(false),
+  aiOnly: boolean("ai_only").notNull().default(false),
   ...timestamps,
 });
 
