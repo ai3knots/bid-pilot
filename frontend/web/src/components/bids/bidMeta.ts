@@ -14,6 +14,7 @@ export const STATE_ORDER: BidState[] = ["placed", "simulated", "failed", "pendin
 
 export const PRICE_SOURCE_META: Record<BidPriceSource, { label: string; explain: string }> = {
   skill_rule: { label: "Skill price", explain: "A fixed price you set for the skill this proposal is about." },
+  skill_set_rule: { label: "Skill set price", explain: "A fixed price you set for a skill set that holds the skill this proposal is about." },
   category_rule: { label: "Category price", explain: "A fixed price you set for the Freelancer category of that skill." },
   currency_rule: { label: "Fixed price", explain: "An account-wide fixed price for this budget range, in the project's own currency." },
   fixed_rule: { label: "Fixed price (USD)", explain: "An account-wide fixed price for this budget range, matched by converting the budget to USD." },

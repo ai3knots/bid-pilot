@@ -9,10 +9,11 @@ import type { FixedPriceSet, ScopedPriceSets } from "./pricing.engine.js";
 import type { PricingRepository } from "./pricing.repository.js";
 import type { CategoriesView, CategorySource, CurrencyPriceRuleView, PeriodRuleView, PriceRuleView, PricingSettingsView, ScopedPriceRuleView } from "./pricing.types.js";
 
-/** What a person sends for one scoped price: the skill's name comes from them, a category's from the loaded list. */
+/** What a person sends for one scoped price: the skill's name comes from them, a category's from the loaded list, a skill set's from the set. */
 export interface ScopedRuleInput {
-  scope: "skill" | "category";
+  scope: "skill" | "skill_set" | "category";
   skillId?: number | undefined;
+  skillSetId?: number | undefined;
   categoryId?: number | undefined;
   label?: string | undefined;
   projectType: "fixed" | "hourly";
@@ -44,9 +45,10 @@ export class PricingService {
   }
 
   /**
-   * Replaces the whole list of skill and category fixed prices. The same range twice for one skill or category, project type and
-   * currency is ambiguous, so it is refused; a category must be one in the loaded category list (its name is taken from there),
-   * so a rule can never name a category that no skill could ever match.
+   * Replaces the whole list of skill, skill set and category fixed prices. The same range twice for one skill, skill set or category,
+   * project type and currency is ambiguous, so it is refused; a category must be one in the loaded category list (its name is taken
+   * from there), so a rule can never name a category that no skill could ever match; a skill set must be one of this account's own
+   * (not deleted), and its name is taken from the set.
    */
   async replaceScopedRules(actorUserId: number, accountId: number, input: readonly ScopedRuleInput[]): Promise<ScopedPriceRuleView[]> {
     const seen = new Set<string>();
@@ -58,10 +60,13 @@ export class PricingService {
       if (named && r.skillId !== undefined && !skillLabels.has(r.skillId)) skillLabels.set(r.skillId, named);
     }
 
+    const setNames = await this.repo.skillSetNames(this.db, accountId, [...new Set(input.flatMap((r) => (r.scope === "skill_set" && r.skillSetId !== undefined ? [r.skillSetId] : [])))]);
+
     const rules: ScopedPriceRuleView[] = [];
     for (const [i, r] of input.entries()) {
-      const id = r.scope === "skill" ? r.skillId : r.categoryId;
-      if (id === undefined) throw new ValidationError([{ path: `rules.${i}.${r.scope === "skill" ? "skillId" : "categoryId"}`, message: `a ${r.scope} price needs a ${r.scope} id` }]);
+      const idField = r.scope === "skill" ? "skillId" : r.scope === "skill_set" ? "skillSetId" : "categoryId";
+      const id = r[idField];
+      if (id === undefined) throw new ValidationError([{ path: `rules.${i}.${idField}`, message: `a ${r.scope.replace("_", " ")} price needs a ${r.scope.replace("_", " ")} id` }]);
       const key = `${r.scope}:${id}:${r.projectType}:${r.currencyCode}:${r.budgetMin}:${r.budgetMax}`;
       if (seen.has(key)) throw new ValidationError([{ path: `rules.${i}`, message: `there is already a price for this ${r.scope}, project type, currency and range` }]);
       seen.add(key);
@@ -71,18 +76,22 @@ export class PricingService {
         const name = categoryNames.get(id) ?? null;
         if (name === null) throw new ValidationError([{ path: `rules.${i}.categoryId`, message: "is not a known category: load the categories first" }]);
         label = name;
+      } else if (r.scope === "skill_set") {
+        const name = setNames.get(id);
+        if (name === undefined) throw new ValidationError([{ path: `rules.${i}.skillSetId`, message: "is not one of this account's skill sets" }]);
+        label = name;
       } else {
         label = skillLabels.get(id) ?? `Skill #${id}`;
       }
-      rules.push({ scope: r.scope, skillId: r.scope === "skill" ? id : null, categoryId: r.scope === "category" ? id : null, label, projectType: r.projectType, currencyCode: r.currencyCode, budgetMin: r.budgetMin, budgetMax: r.budgetMax, price: r.price });
+      rules.push({ scope: r.scope, skillId: r.scope === "skill" ? id : null, skillSetId: r.scope === "skill_set" ? id : null, categoryId: r.scope === "category" ? id : null, label, projectType: r.projectType, currencyCode: r.currencyCode, budgetMin: r.budgetMin, budgetMax: r.budgetMax, price: r.price });
     }
     await withTransaction(this.db, (tx) => this.repo.replaceScopedRules(tx, accountId, rules));
-    const targets = new Set(rules.map((r) => `${r.scope}:${r.skillId ?? r.categoryId}`));
+    const targets = new Set(rules.map((r) => `${r.scope}:${r.skillId ?? r.skillSetId ?? r.categoryId}`));
     await this.audit.record({
       actorUserId,
       accountId,
       action: "scoped_price_rules.replaced",
-      details: { count: rules.length, skills: new Set(rules.filter((r) => r.scope === "skill").map((r) => r.skillId)).size, categories: new Set(rules.filter((r) => r.scope === "category").map((r) => r.categoryId)).size, targets: targets.size },
+      details: { count: rules.length, skills: new Set(rules.filter((r) => r.scope === "skill").map((r) => r.skillId)).size, skillSets: new Set(rules.filter((r) => r.scope === "skill_set").map((r) => r.skillSetId)).size, categories: new Set(rules.filter((r) => r.scope === "category").map((r) => r.categoryId)).size, targets: targets.size },
     });
     return this.listScopedRules(accountId);
   }
@@ -112,17 +121,21 @@ export class PricingService {
 
   /**
    * What pricing a bid built around each of these skills needs: the account's settings, and for any one of the skills its own
-   * fixed prices and those of its category, in the form the pricing engine takes. One read of the categories and of the rules,
-   * however many skills are asked about. `of(undefined)` (no skill known) has no skill or category prices.
+   * fixed prices, those of the skill sets that hold it right now, and those of its category, in the form the pricing engine takes.
+   * One read of the sets, the categories and the rules, however many skills are asked about. `of(undefined)` (no skill known) has no
+   * skill, skill set or category prices. A skill in several sets with prices is priced by all of their rows together (the narrowest
+   * range that holds the budget wins); rows that tie exactly are settled in favour of the set created first.
    */
   async scopedFor(accountId: number, skillIds: readonly number[]): Promise<{ settings: PricingSettingsView; of: (skillId: number | undefined) => ScopedPriceSets }> {
-    const categories = await this.repo.categoriesOfSkills(this.db, skillIds);
-    const [settings, rules] = await Promise.all([this.getSettings(accountId), this.repo.listScopedRulesFor(this.db, accountId, skillIds, [...new Set(categories.values())])]);
+    const [categories, sets] = await Promise.all([this.repo.categoriesOfSkills(this.db, skillIds), this.repo.skillSetsOfSkills(this.db, accountId, skillIds)]);
+    const [settings, rules] = await Promise.all([this.getSettings(accountId), this.repo.listScopedRulesFor(this.db, accountId, skillIds, [...new Set(categories.values())], [...new Set([...sets.values()].flat())])]);
     const of = (skillId: number | undefined): ScopedPriceSets => {
       if (skillId === undefined) return {};
       const categoryId = categories.get(skillId);
+      const setIds = sets.get(skillId) ?? [];
       return {
         skill: toFixedSet(rules.filter((r) => r.scope === "skill" && r.skillId === skillId)),
+        ...(setIds.length === 0 ? {} : { skillSet: toFixedSet(setIds.flatMap((id) => rules.filter((r) => r.scope === "skill_set" && r.skillSetId === id))) }),
         ...(categoryId === undefined ? {} : { category: toFixedSet(rules.filter((r) => r.scope === "category" && r.categoryId === categoryId)) }),
       };
     };

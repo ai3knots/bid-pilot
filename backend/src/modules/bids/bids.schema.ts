@@ -88,7 +88,7 @@ export const bids = pgTable(
      */
     withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
     /** Which step of the price order set the amount (see the pricing module), or `manual` when the person typed the price. Null for older and imported bids. */
-    priceSource: text("price_source", { enum: ["skill_rule", "category_rule", "currency_rule", "fixed_rule", "formula", "manual"] }),
+    priceSource: text("price_source", { enum: ["skill_rule", "skill_set_rule", "category_rule", "currency_rule", "fixed_rule", "formula", "manual"] }),
     /** The skill the proposal was written around, by value like the profile. Null for older and imported bids, and for a text written by hand. */
     skillId: bigint("skill_id", { mode: "number" }),
     skillName: text("skill_name"),
@@ -103,7 +103,7 @@ export const bids = pgTable(
     check("bids_status_chk", sql`${t.status} in ('pending', 'placed', 'simulated', 'failed')`),
     check("bids_source_chk", sql`${t.source} in ('autobid', 'quick', 'custom_ui', 'external')`),
     check("bids_kind_chk", sql`${t.kind} in ('ai', 'basic')`),
-    check("bids_price_source_chk", sql`${t.priceSource} is null or ${t.priceSource} in ('skill_rule', 'category_rule', 'currency_rule', 'fixed_rule', 'formula', 'manual')`),
+    check("bids_price_source_chk", sql`${t.priceSource} is null or ${t.priceSource} in ('skill_rule', 'skill_set_rule', 'category_rule', 'currency_rule', 'fixed_rule', 'formula', 'manual')`),
     check("bids_amount_chk", sql`${t.amount} > 0 and ${t.periodDays} between 1 and 365`),
   ],
 );

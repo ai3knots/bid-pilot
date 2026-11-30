@@ -65,7 +65,7 @@ export function FixedPricesCard() {
               Fixed prices for all projects
             </Card.Title>
             <Text fontSize="xs" color="fg.muted">
-              Used when no skill or category price applies. Fill in only the ranges you want a set price for: when a project&apos;s whole budget falls inside one, that price is used and no percentage applies.
+              Used when no skill, skill set or category price applies. Fill in only the ranges you want a set price for: when a project&apos;s whole budget falls inside one, that price is used and no percentage applies.
             </Text>
           </Stack>
           <SaveStatus status={queue.status} testId="fixed-prices-status" />

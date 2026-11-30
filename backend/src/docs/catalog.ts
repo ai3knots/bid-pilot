@@ -248,15 +248,15 @@ export const catalog: Record<string, OperationDoc> = {
     returns: "The saved rules.",
   },
   "GET /accounts/{accountId}/pricing/scoped-rules": {
-    summary: "List the fixed prices set for skills and categories",
+    summary: "List the fixed prices set for skills, skill sets and categories",
     description:
-      "Fixed bid prices for a budget range, set for one skill or one Freelancer category, for bids built around that skill or around any skill of that category. Each row has a project type, a currency, a budget range (`budgetMin` to `budgetMax`, in that currency) and a `price`. `label` is the skill or category name saved with the row.",
-    returns: "The rows, by skill or category, then project type, currency and range.",
+      "Fixed bid prices for a budget range, set for one skill, one skill set or one Freelancer category, for bids built around that skill, around any skill that is in that skill set, or around any skill of that category. Each row has a project type, a currency, a budget range (`budgetMin` to `budgetMax`, in that currency) and a `price`. `label` is the skill or category name saved with the row, or the skill set's current name; the rows of a skill set that was deleted are not listed.",
+    returns: "The rows, by skill, skill set or category, then project type, currency and range.",
   },
   "PUT /accounts/{accountId}/pricing/scoped-rules": {
-    summary: "Replace the fixed prices set for skills and categories",
+    summary: "Replace the fixed prices set for skills, skill sets and categories",
     description:
-      "The whole list is replaced. The price of a bid is the first that applies of: (1) a price for the skill the bid is built around, (2) a price for that skill's category, (3) an account-wide fixed price for the budget range (`/price-rules`, `/currency-price-rules`), (4) the formula. A row applies when the project is of its type and its whole budget lies inside the row's range; the narrowest range wins. A row in the project's own currency is used as written; a USD row also matches a project in another currency, by converting its budget with the project's exchange rate. A skill row carries `skillId` and its name as `label`; a category row carries `categoryId`, which must be in the loaded category list (its name is taken from there). The same range twice for one skill or category, project type and currency, a maximum below the minimum, or a price of 0 is refused.",
+      "The whole list is replaced. The price of a bid is the first that applies of: (1) a price for the skill the bid is built around, (2) a price for a skill set that holds that skill (one price list for every skill in the set, read from the set's members at the moment of the bid, so a skill added to the set is priced by it from the next bid), (3) a price for that skill's category, (4) an account-wide fixed price for the budget range (`/price-rules`, `/currency-price-rules`), (5) the formula. A skill that is in several sets with prices is priced by all of their rows together, the narrowest range winning, and rows that tie exactly go to the set created first. A row applies when the project is of its type and its whole budget lies inside the row's range; the narrowest range wins. A row in the project's own currency is used as written; a USD row also matches a project in another currency, by converting its budget with the project's exchange rate. A skill row carries `skillId` and its name as `label`; a skill set row carries `skillSetId`, which must be one of the account's own skill sets (its name is taken from the set); a category row carries `categoryId`, which must be in the loaded category list (its name is taken from there). A row names exactly one of them. The same range twice for one skill, skill set or category, project type and currency, a maximum below the minimum, or a price of 0 is refused.",
     returns: "The saved rows.",
   },
   "GET /accounts/{accountId}/pricing/categories": {

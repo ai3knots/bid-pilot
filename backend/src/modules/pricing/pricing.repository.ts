@@ -1,14 +1,17 @@
-import { and, asc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "../../infra/db/client.js";
 import { numberToNumeric, numericToNumber } from "../../shared/domain/money.js";
+import { skillSetItems, skillSets } from "../skill-sets/skillSets.schema.js";
 import { currencyPriceRules, periodRules, priceRules, pricingSettings, scopedPriceRules, skillCategories } from "./pricing.schema.js";
 import type { CategoriesView, CurrencyPriceRuleView, PeriodRuleView, PriceRuleView, PricingSettingsView, ScopedPriceRuleView } from "./pricing.types.js";
 
-const toScopedView = (r: typeof scopedPriceRules.$inferSelect): ScopedPriceRuleView => ({
+/** `setName` is the skill set's current name, which a skill set's rule shows instead of the label saved with it. */
+const toScopedView = (r: typeof scopedPriceRules.$inferSelect, setName?: string | null): ScopedPriceRuleView => ({
   scope: r.scope,
   skillId: r.skillId,
+  skillSetId: r.skillSetId,
   categoryId: r.categoryId,
-  label: r.label,
+  label: r.scope === "skill_set" ? (setName ?? r.label) : r.label,
   projectType: r.projectType,
   currencyCode: r.currencyCode,
   budgetMin: numericToNumber(r.budgetMin) ?? 0,
@@ -101,21 +104,30 @@ export class PricingRepository {
     }
   }
 
+  /** Every rule of the account. A skill set's rules are listed under the set's current name, and not at all once the set was deleted. */
   async listScopedRules(exec: Executor, accountId: number): Promise<ScopedPriceRuleView[]> {
     const rows = await exec
-      .select()
+      .select({ rule: scopedPriceRules, setName: skillSets.name })
       .from(scopedPriceRules)
-      .where(eq(scopedPriceRules.accountId, accountId))
-      .orderBy(asc(scopedPriceRules.scope), sql`lower(${scopedPriceRules.label})`, asc(scopedPriceRules.projectType), asc(scopedPriceRules.currencyCode), asc(scopedPriceRules.budgetMin), asc(scopedPriceRules.budgetMax));
-    return rows.map(toScopedView);
+      .leftJoin(skillSets, eq(skillSets.id, scopedPriceRules.skillSetId))
+      .where(and(eq(scopedPriceRules.accountId, accountId), or(sql`${scopedPriceRules.scope} <> 'skill_set'`, isNull(skillSets.deletedAt))))
+      .orderBy(asc(scopedPriceRules.scope), sql`lower(coalesce(${skillSets.name}, ${scopedPriceRules.label}))`, asc(scopedPriceRules.projectType), asc(scopedPriceRules.currencyCode), asc(scopedPriceRules.budgetMin), asc(scopedPriceRules.budgetMax));
+    return rows.map((r) => toScopedView(r.rule, r.setName));
   }
 
-  /** Only the rules for these skills and these categories: what pricing a bid (or a feed page) needs, however many rules the account has. */
-  async listScopedRulesFor(exec: Executor, accountId: number, skillIds: readonly number[], categoryIds: readonly number[]): Promise<ScopedPriceRuleView[]> {
-    const wanted = [skillIds.length ? and(eq(scopedPriceRules.scope, "skill"), inArray(scopedPriceRules.skillId, [...skillIds])) : undefined, categoryIds.length ? and(eq(scopedPriceRules.scope, "category"), inArray(scopedPriceRules.categoryId, [...categoryIds])) : undefined].filter((c): c is SQL => c !== undefined);
+  /**
+   * Only the rules for these skills, these skill sets and these categories: what pricing a bid (or a feed page) needs, however many
+   * rules the account has.
+   */
+  async listScopedRulesFor(exec: Executor, accountId: number, skillIds: readonly number[], categoryIds: readonly number[], skillSetIds: readonly number[] = []): Promise<ScopedPriceRuleView[]> {
+    const wanted = [
+      skillIds.length ? and(eq(scopedPriceRules.scope, "skill"), inArray(scopedPriceRules.skillId, [...skillIds])) : undefined,
+      skillSetIds.length ? and(eq(scopedPriceRules.scope, "skill_set"), inArray(scopedPriceRules.skillSetId, [...skillSetIds])) : undefined,
+      categoryIds.length ? and(eq(scopedPriceRules.scope, "category"), inArray(scopedPriceRules.categoryId, [...categoryIds])) : undefined,
+    ].filter((c): c is SQL => c !== undefined);
     if (!wanted.length) return [];
     const rows = await exec.select().from(scopedPriceRules).where(and(eq(scopedPriceRules.accountId, accountId), or(...wanted)));
-    return rows.map(toScopedView);
+    return rows.map((r) => toScopedView(r));
   }
 
   async replaceScopedRules(exec: Executor, accountId: number, rules: readonly ScopedPriceRuleView[]): Promise<void> {
@@ -126,6 +138,7 @@ export class PricingRepository {
           accountId,
           scope: r.scope,
           skillId: r.skillId,
+          skillSetId: r.skillSetId,
           categoryId: r.categoryId,
           label: r.label,
           projectType: r.projectType,
@@ -136,6 +149,27 @@ export class PricingRepository {
         })),
       );
     }
+  }
+
+  /** The ids of the account's live (not deleted) skill sets that hold each of these skills, lowest id first. */
+  async skillSetsOfSkills(exec: Executor, accountId: number, skillIds: readonly number[]): Promise<Map<number, number[]>> {
+    const out = new Map<number, number[]>();
+    if (!skillIds.length) return out;
+    const rows = await exec
+      .select({ skillId: skillSetItems.skillId, setId: skillSets.id })
+      .from(skillSetItems)
+      .innerJoin(skillSets, eq(skillSets.id, skillSetItems.skillSetId))
+      .where(and(eq(skillSets.accountId, accountId), isNull(skillSets.deletedAt), inArray(skillSetItems.skillId, [...skillIds])))
+      .orderBy(asc(skillSets.id));
+    for (const r of rows) out.set(r.skillId, [...(out.get(r.skillId) ?? []), r.setId]);
+    return out;
+  }
+
+  /** The current names of the account's live skill sets among these ids; a set that is deleted or belongs to another account is absent. */
+  async skillSetNames(exec: Executor, accountId: number, ids: readonly number[]): Promise<Map<number, string>> {
+    if (!ids.length) return new Map();
+    const rows = await exec.select({ id: skillSets.id, name: skillSets.name }).from(skillSets).where(and(eq(skillSets.accountId, accountId), isNull(skillSets.deletedAt), inArray(skillSets.id, [...ids])));
+    return new Map(rows.map((r) => [r.id, r.name]));
   }
 
   /** The category of each of these skills, for the skills whose category is known. */

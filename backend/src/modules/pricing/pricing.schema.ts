@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bigint, check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { timestamps } from "../../infra/db/columns.js";
 import { freelancerAccounts } from "../accounts/accounts.schema.js";
+import { skillSets } from "../skill-sets/skillSets.schema.js";
 
 /** Formula pricing and the default bid period, one row per account (PRD FR-102, FR-111). All money is in USD. */
 export const pricingSettings = pgTable(
@@ -91,11 +92,13 @@ export const currencyPriceRules = pgTable(
 );
 
 /**
- * A fixed price for one skill or one category, for a budget range in one currency: the same kind of rule as the account-wide
- * fixed prices, but for bids built around that skill (or around any skill of that category). These are tried before the
- * account-wide fixed prices and the formula, the skill's own first and then its category's. A USD row matches a project of any
- * currency by converting its budget; a row in another currency matches only a project in that currency and is used as written.
- * `label` is the skill or category name when the rule was saved, so the page can show it without a lookup.
+ * A fixed price for one skill, one skill set or one category, for a budget range in one currency: the same kind of rule as the
+ * account-wide fixed prices, but for bids built around that skill, around any skill that is in that skill set right now, or
+ * around any skill of that category. These are tried before the account-wide fixed prices and the formula: the skill's own
+ * first, then its skill set's, then its category's. A skill set's rules follow the set: a skill added to the set is priced by
+ * them from the next bid. A USD row matches a project of any currency by converting its budget; a row in another currency
+ * matches only a project in that currency and is used as written. `label` is the skill or category name when the rule was
+ * saved, so the page can show it without a lookup (a skill set's name is read from the set).
  */
 export const scopedPriceRules = pgTable(
   "scoped_price_rules",
@@ -104,8 +107,9 @@ export const scopedPriceRules = pgTable(
     accountId: bigint("account_id", { mode: "number" })
       .notNull()
       .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
-    scope: text("scope", { enum: ["skill", "category"] }).notNull(),
+    scope: text("scope", { enum: ["skill", "skill_set", "category"] }).notNull(),
     skillId: bigint("skill_id", { mode: "number" }),
+    skillSetId: bigint("skill_set_id", { mode: "number" }).references(() => skillSets.id, { onDelete: "cascade" }),
     categoryId: bigint("category_id", { mode: "number" }),
     label: text("label").notNull(),
     projectType: text("project_type", { enum: ["fixed", "hourly"] }).notNull(),
@@ -118,8 +122,13 @@ export const scopedPriceRules = pgTable(
   (t) => [
     uniqueIndex("scoped_price_rules_skill_uq").on(t.accountId, t.skillId, t.projectType, t.currencyCode, t.budgetMin, t.budgetMax).where(sql`${t.scope} = 'skill'`),
     uniqueIndex("scoped_price_rules_category_uq").on(t.accountId, t.categoryId, t.projectType, t.currencyCode, t.budgetMin, t.budgetMax).where(sql`${t.scope} = 'category'`),
+    uniqueIndex("scoped_price_rules_skill_set_uq").on(t.accountId, t.skillSetId, t.projectType, t.currencyCode, t.budgetMin, t.budgetMax).where(sql`${t.scope} = 'skill_set'`),
     index("scoped_price_rules_account_idx").on(t.accountId, t.scope),
-    check("scoped_price_rules_scope_chk", sql`(${t.scope} = 'skill' and ${t.skillId} is not null and ${t.categoryId} is null) or (${t.scope} = 'category' and ${t.categoryId} is not null and ${t.skillId} is null)`),
+    index("scoped_price_rules_skill_set_idx").on(t.skillSetId).where(sql`${t.scope} = 'skill_set'`),
+    check(
+      "scoped_price_rules_scope_chk",
+      sql`(${t.scope} = 'skill' and ${t.skillId} is not null and ${t.categoryId} is null and ${t.skillSetId} is null) or (${t.scope} = 'category' and ${t.categoryId} is not null and ${t.skillId} is null and ${t.skillSetId} is null) or (${t.scope} = 'skill_set' and ${t.skillSetId} is not null and ${t.skillId} is null and ${t.categoryId} is null)`,
+    ),
     check("scoped_price_rules_type_chk", sql`${t.projectType} in ('fixed', 'hourly')`),
     check("scoped_price_rules_code_chk", sql`${t.currencyCode} ~ '^[A-Z]{3}$'`),
     check("scoped_price_rules_range_chk", sql`${t.budgetMin} >= 0 and ${t.budgetMin} <= ${t.budgetMax} and ${t.price} > 0`),

@@ -149,7 +149,7 @@ export interface BidRow {
 
 export type BidState = "placed" | "simulated" | "failed" | "pending" | "withdrawn" | "vanished";
 export type BidMode = "auto" | "manual" | "external";
-export type BidPriceSource = "skill_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula" | "manual";
+export type BidPriceSource = "skill_rule" | "skill_set_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula" | "manual";
 
 export interface BidAttempt {
   attemptNo: number;
@@ -297,12 +297,14 @@ export interface BidSettings {
 }
 
 /**
- * A fixed price for one skill or one Freelancer category, for a budget range in one currency (`/pricing/scoped-rules`). Tried before
- * the account-wide fixed prices and the formula: the skill's first, then its category's. `label` is the skill or category name.
+ * A fixed price for one skill, one skill set or one Freelancer category, for a budget range in one currency (`/pricing/scoped-rules`).
+ * Tried before the account-wide fixed prices and the formula: the skill's first, then its skill set's (every skill in the set), then its
+ * category's. `label` is the skill, skill set or category name.
  */
 export interface ScopedPriceRule {
-  scope: "skill" | "category";
+  scope: "skill" | "skill_set" | "category";
   skillId: number | null;
+  skillSetId: number | null;
   categoryId: number | null;
   label: string;
   projectType: "fixed" | "hourly";

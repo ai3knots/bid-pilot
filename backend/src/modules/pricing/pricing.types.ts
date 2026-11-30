@@ -27,12 +27,13 @@ export interface CurrencyPriceRuleView {
 }
 
 /**
- * A fixed price for one skill or one category, for a budget range in one currency (amounts are in `currencyCode`; a USD row also
- * matches projects in other currencies by conversion). `label` is the skill or category name.
+ * A fixed price for one skill, one skill set or one category, for a budget range in one currency (amounts are in `currencyCode`; a
+ * USD row also matches projects in other currencies by conversion). `label` is the skill, skill set or category name.
  */
 export interface ScopedPriceRuleView {
-  scope: "skill" | "category";
+  scope: "skill" | "skill_set" | "category";
   skillId: number | null;
+  skillSetId: number | null;
   categoryId: number | null;
   label: string;
   projectType: "fixed" | "hourly";

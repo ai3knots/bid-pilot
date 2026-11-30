@@ -414,7 +414,7 @@ test.describe("BidPilot SPA smoke", () => {
     await expect(page.getByTestId("scoped-rule-form")).toBeHidden();
     const savedPut = () => page.waitForResponse((r) => r.url().includes("/pricing/scoped-rules") && r.request().method() === "PUT" && r.ok());
 
-    await card.getByRole("button", { name: "Add skill or category" }).click();
+    await card.getByRole("button", { name: "Add skill, skill set or category" }).click();
     const form = page.getByTestId("scoped-rule-form");
     await expect(form).toBeVisible();
     await form.getByRole("combobox", { name: "Skill" }).click();

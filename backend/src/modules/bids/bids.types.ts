@@ -226,7 +226,7 @@ export interface BidPlan {
   /** Present when AI was tried and the bid fell back to templates (PRD FR-060): why, in words and as a code. */
   fallback?: { reason: string; detail: string };
   /** Which step of the price order decided it: a skill's price, its category's price, an account-wide fixed price (own currency, then USD), or the formula. */
-  priceSource: "skill_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula";
+  priceSource: "skill_rule" | "skill_set_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula";
   periodSource: "rule" | "default";
   clamped: boolean;
   allowedRange: { minimum: number; maximum: number };

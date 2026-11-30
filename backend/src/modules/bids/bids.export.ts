@@ -48,6 +48,7 @@ const RESULT: Record<BidState, string> = { placed: "Placed", simulated: "Simulat
 /** What decided the amount, in words a person recognises; empty for bids made before it was kept. */
 export const PRICE_SOURCE_LABEL: Readonly<Record<NonNullable<BidRecord["priceSource"]>, string>> = {
   skill_rule: "Skill price",
+  skill_set_rule: "Skill set price",
   category_rule: "Category price",
   currency_rule: "Fixed price (own currency)",
   fixed_rule: "Fixed price (USD)",

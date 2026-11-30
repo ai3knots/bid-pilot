@@ -211,6 +211,23 @@ describe("computeBidPrice: the price order (skill price, category price, account
     expect(price(eur, { skill: set([], [curRow("GBP", 0, 1000, 900)]), category: set([usdRow(0, 1000, 700)]) })).toMatchObject({ source: "category_rule" });
   });
 
+  it("a skill set's price comes after the skill's own price and before the category's", () => {
+    const all = { skill: set([usdRow(0, 1000, 900)]), skillSet: set([usdRow(0, 1000, 800)]), category: set([usdRow(0, 1000, 700)]) };
+    expect(price(usd(250, 750), all)).toMatchObject({ amount: 900, source: "skill_rule" });
+    expect(price(usd(250, 750), { ...all, skill: set() })).toMatchObject({ amount: 800, source: "skill_set_rule" });
+    expect(price(usd(250, 750), { ...all, skill: undefined })).toMatchObject({ amount: 800, source: "skill_set_rule" });
+    // a skill set price for another range or project type does not apply, so the category's does
+    expect(price(usd(250, 750), { skillSet: set([usdRow(1000, 2000, 800)]), category: set([usdRow(0, 1000, 700)]) })).toMatchObject({ amount: 700, source: "category_rule" });
+    expect(price(usd(250, 750), { skillSet: set([usdRow(0, 1000, 800, "hourly")]) })).toMatchObject({ amount: 450, source: "fixed_rule" });
+  });
+
+  it("a skill set's price in the project's own currency is used as written, and the narrowest range among the pooled rows wins", () => {
+    const inr: ProjectBudget = { type: "fixed", min: 12_500, max: 37_500, exchangeRate: 0.012, currencyCode: "INR" };
+    expect(price(inr, { skillSet: set([usdRow(0, 1000, 300)], [curRow("INR", 10_000, 40_000, 30_000)]) })).toMatchObject({ amount: 30_000, source: "skill_set_rule" });
+    // two sets that both hold the skill pool their rows: the tighter range decides
+    expect(price(usd(250, 750), { skillSet: set([usdRow(0, 5000, 100), usdRow(200, 800, 600)]) })).toMatchObject({ amount: 600, source: "skill_set_rule" });
+  });
+
   it("falls to the account-wide fixed price, then the formula, when neither a skill nor a category price applies", () => {
     expect(price(usd(250, 750), { skill: set(), category: set() })).toMatchObject({ amount: 450, source: "fixed_rule" });
     expect(price(usd(250, 750), {})).toMatchObject({ amount: 450, source: "fixed_rule" });

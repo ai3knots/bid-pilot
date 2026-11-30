@@ -134,6 +134,13 @@
       "when": 1796067481452,
       "tag": "0018_third_martin_li",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796069536953,
+      "tag": "0019_legal_ikaris",
+      "breakpoints": true
     }
   ]
 }

@@ -33,9 +33,13 @@ export interface FixedPriceSet {
   currency: readonly CurrencyPriceRule[];
 }
 
-/** The fixed prices set for the skill a bid is built around, and for that skill's category. Either may be absent. */
+/**
+ * The fixed prices set for the skill a bid is built around, for the skill sets that hold that skill (all of their rows pooled), and
+ * for that skill's category. Any may be absent.
+ */
 export interface ScopedPriceSets {
   skill?: FixedPriceSet | undefined;
+  skillSet?: FixedPriceSet | undefined;
   category?: FixedPriceSet | undefined;
 }
 
@@ -57,7 +61,7 @@ export interface BidBounds {
 }
 
 /** Where a price came from, in the order they are tried. */
-export type PriceSource = "skill_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula";
+export type PriceSource = "skill_rule" | "skill_set_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula";
 
 export interface PriceResult {
   /** Amount to bid, in the project's currency, rounded to 2 decimals and inside the allowed bounds. */
@@ -101,10 +105,11 @@ function fixedPriceIn(set: FixedPriceSet, budget: ProjectBudget, minUsd: number,
 /**
  * Picks the price for a project, trying these in order and using the first that applies:
  *  1. A fixed price set for the skill the bid is built around (`scoped.skill`), for a range that contains the project's budget.
- *  2. A fixed price set for that skill's category (`scoped.category`).
- *  3. The account-wide fixed prices: first one written in the project's own currency, then one written in USD.
+ *  2. A fixed price set for a skill set that holds that skill (`scoped.skillSet`): one price list for every skill in the set.
+ *  3. A fixed price set for that skill's category (`scoped.category`).
+ *  4. The account-wide fixed prices: first one written in the project's own currency, then one written in USD.
  *     (The PRD does not define how a project's range is matched to a predefined range; containment is the assumption.)
- *  4. The formula: base is the average of the budget range, and the bid is drawn between base x lowerPct and base x
+ *  5. The formula: base is the average of the budget range, and the bid is drawn between base x lowerPct and base x
  *     higherPct (equal percentages give one exact price).
  * The result is converted back to the project's currency and clamped into the allowed bid range (FR-105).
  */
@@ -125,14 +130,18 @@ export function computeBidPrice(
   const maxUsd = budget.max * budget.exchangeRate;
 
   const viaSkill = scoped.skill ? fixedPriceIn(scoped.skill, budget, minUsd, maxUsd) : null;
-  const viaCategory = viaSkill || !scoped.category ? null : fixedPriceIn(scoped.category, budget, minUsd, maxUsd);
-  const global = viaSkill || viaCategory ? null : fixedPriceIn({ usd: rules, currency: currencyRules }, budget, minUsd, maxUsd);
+  const viaSkillSet = viaSkill || !scoped.skillSet ? null : fixedPriceIn(scoped.skillSet, budget, minUsd, maxUsd);
+  const viaCategory = viaSkill || viaSkillSet || !scoped.category ? null : fixedPriceIn(scoped.category, budget, minUsd, maxUsd);
+  const global = viaSkill || viaSkillSet || viaCategory ? null : fixedPriceIn({ usd: rules, currency: currencyRules }, budget, minUsd, maxUsd);
 
   let amountUsd: number;
   let source: PriceSource;
   if (viaSkill) {
     amountUsd = viaSkill.amountUsd;
     source = "skill_rule";
+  } else if (viaSkillSet) {
+    amountUsd = viaSkillSet.amountUsd;
+    source = "skill_set_rule";
   } else if (viaCategory) {
     amountUsd = viaCategory.amountUsd;
     source = "category_rule";

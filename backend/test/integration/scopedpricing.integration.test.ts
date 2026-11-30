@@ -23,6 +23,13 @@ const refresh = () => w.api.post(`${PRICING()}/categories/refresh`);
 const putRules = (rules: unknown[]) => w.api.put(`${PRICING()}/scoped-rules`).send({ rules });
 /** One fixed price for a skill (a skill row carries the skill's name), USD and a fixed-price project unless said otherwise. */
 const skillPrice = (skill: { id: number; name: string }, min: number, max: number, price: number, over: Record<string, unknown> = {}) => ({ scope: "skill", skillId: skill.id, label: skill.name, projectType: "fixed", currencyCode: "USD", budgetMin: min, budgetMax: max, price, ...over });
+const setPrice = (skillSetId: number, min: number, max: number, price: number, over: Record<string, unknown> = {}) => ({ scope: "skill_set", skillSetId, projectType: "fixed", currencyCode: "USD", budgetMin: min, budgetMax: max, price, ...over });
+const SETS = () => `${A()}/skill-sets`;
+const makeSet = async (name: string, skillIds: number[]) => {
+  const res = await w.api.post(SETS()).send({ name, skillIds });
+  expect(res.status).toBe(201);
+  return res.body.data.id as number;
+};
 const categoryPrice = (categoryId: number, min: number, max: number, price: number, over: Record<string, unknown> = {}) => ({ scope: "category", categoryId, projectType: "fixed", currencyCode: "USD", budgetMin: min, budgetMax: max, price, ...over });
 
 /** What a bid on a project with only these skills would be priced at, and by which step of the price order. */
@@ -53,6 +60,7 @@ beforeEach(async () => {
   w.fln.categoriesFailure = null;
   w.fln.categoryCalls = 0;
   await w.pool.query("DELETE FROM scoped_price_rules WHERE account_id = $1", [w.accountId]);
+  await w.pool.query("DELETE FROM skill_sets WHERE account_id = $1", [w.accountId]);
   await w.pool.query("DELETE FROM price_rules WHERE account_id = $1", [w.accountId]);
   await w.pool.query("DELETE FROM skill_categories");
   // The category call has a small budget of its own (20 a minute); every test starts with it full.
@@ -117,9 +125,9 @@ describe("saving fixed prices for skills and categories", () => {
     const res = await putRules([skillPrice(PYTHON, 250, 750, 700), categoryPrice(1, 250, 750, 600), categoryPrice(1, 0, 100, 90, { currencyCode: "EUR" })]);
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([
-      { scope: "category", skillId: null, categoryId: 1, label: "Websites, IT & Software", projectType: "fixed", currencyCode: "EUR", budgetMin: 0, budgetMax: 100, price: 90 },
-      { scope: "category", skillId: null, categoryId: 1, label: "Websites, IT & Software", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 600 },
-      { scope: "skill", skillId: 14, categoryId: null, label: "Python", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 700 },
+      { scope: "category", skillId: null, skillSetId: null, categoryId: 1, label: "Websites, IT & Software", projectType: "fixed", currencyCode: "EUR", budgetMin: 0, budgetMax: 100, price: 90 },
+      { scope: "category", skillId: null, skillSetId: null, categoryId: 1, label: "Websites, IT & Software", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 600 },
+      { scope: "skill", skillId: 14, skillSetId: null, categoryId: null, label: "Python", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 700 },
     ]);
     expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data).toHaveLength(3);
     expect(await one("SELECT details FROM audit_log WHERE account_id = $1 AND action = 'scoped_price_rules.replaced' ORDER BY id DESC LIMIT 1", [w.accountId])).toMatchObject({ details: { count: 3, skills: 1, categories: 1, targets: 2 } });
@@ -134,7 +142,7 @@ describe("saving fixed prices for skills and categories", () => {
   it("replaces the whole list, so a price left out is removed", async () => {
     await putRules([skillPrice(PHP, 250, 750, 500), skillPrice(PYTHON, 250, 750, 600)]);
     await putRules([skillPrice(PHP, 250, 750, 510)]);
-    expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data).toEqual([{ scope: "skill", skillId: 3, categoryId: null, label: "PHP", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 510 }]);
+    expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data).toEqual([{ scope: "skill", skillId: 3, skillSetId: null, categoryId: null, label: "PHP", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 510 }]);
     expect((await putRules([])).body.data).toEqual([]);
   });
 
@@ -155,7 +163,7 @@ describe("saving fixed prices for skills and categories", () => {
     await putRules([skillPrice(PYTHON, 250, 750, 620)]);
     const res = await putRules(rules());
     expect(res.status).toBe(400);
-    expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data).toEqual([{ scope: "skill", skillId: 14, categoryId: null, label: "Python", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 620 }]);
+    expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data).toEqual([{ scope: "skill", skillId: 14, skillSetId: null, categoryId: null, label: "Python", projectType: "fixed", currencyCode: "USD", budgetMin: 250, budgetMax: 750, price: 620 }]);
   });
 
   it("the same range may be priced for different skills, and for one skill in different currencies", async () => {
@@ -264,5 +272,74 @@ describe("a bid is priced by the skill's price, then its category's, then the ac
     const m = await w.match({ project: { jobs: [PHP] } });
     const item = ((await w.api.get(`${A()}/projects`)).body.data as { freelancerProjectId: number; suggested: { amount: number } | null }[]).find((e) => e.freelancerProjectId === m.freelancerId);
     expect(item?.suggested?.amount).toBe(700);
+  });
+});
+
+describe("skill set prices: one price list for every skill in a set", () => {
+  it("prices every skill in the set, and a skill added to the set later, with no per-skill price", async () => {
+    const web = await makeSet("Web", [PHP.id, MYSQL.id]);
+    expect((await putRules([setPrice(web, 250, 750, 640)])).status).toBe(200);
+    expect(await priced([PHP])).toMatchObject({ amount: 640, source: "skill_set_rule" });
+    expect(await priced([MYSQL])).toMatchObject({ amount: 640, source: "skill_set_rule" });
+    expect(await priced([PYTHON])).toMatchObject({ amount: 500, source: "formula" }); // not in the set yet
+    expect((await w.api.put(`${SETS()}/${web}`).send({ name: "Web", skillIds: [PHP.id, MYSQL.id, PYTHON.id] })).status).toBe(200);
+    expect(await priced([PYTHON])).toMatchObject({ amount: 640, source: "skill_set_rule" });
+    expect((await w.api.put(`${SETS()}/${web}`).send({ name: "Web", skillIds: [PHP.id] })).status).toBe(200);
+    expect(await priced([MYSQL])).toMatchObject({ amount: 500, source: "formula" }); // taken out of the set
+  });
+
+  it("a price on the skill itself beats the set's, and the set's beats the category's and the account-wide price", async () => {
+    loadCategories();
+    await refresh();
+    await w.api.put(`${PRICING()}/price-rules`).send({ rules: [{ projectType: "fixed", budgetMinUsd: 250, budgetMaxUsd: 750, priceUsd: 450 }] });
+    const web = await makeSet("Web", [PHP.id, MYSQL.id]);
+    await putRules([setPrice(web, 250, 750, 640), categoryPrice(WEB_CATEGORY.id, 250, 750, 620), skillPrice(PHP, 250, 750, 700)]);
+    expect(await priced([PHP])).toMatchObject({ amount: 700, source: "skill_rule" });
+    expect(await priced([MYSQL])).toMatchObject({ amount: 640, source: "skill_set_rule" });
+    await putRules([categoryPrice(WEB_CATEGORY.id, 250, 750, 620)]);
+    expect(await priced([MYSQL])).toMatchObject({ amount: 620, source: "category_rule" });
+  });
+
+  it("a skill in two sets is priced by the tighter range of the two, and a tie goes to the set made first", async () => {
+    const wide = await makeSet("Wide", [PHP.id]);
+    const narrow = await makeSet("Narrow", [PHP.id]);
+    await putRules([setPrice(wide, 0, 5000, 400), setPrice(narrow, 200, 800, 650)]);
+    expect(await priced([PHP])).toMatchObject({ amount: 650, source: "skill_set_rule" });
+    await putRules([setPrice(wide, 250, 750, 410), setPrice(narrow, 250, 750, 420)]);
+    expect(await priced([PHP])).toMatchObject({ amount: 410, source: "skill_set_rule" });
+  });
+
+  it("lists a set's prices under the set's current name, and drops them when the set is deleted", async () => {
+    const web = await makeSet("Web", [PHP.id]);
+    await putRules([setPrice(web, 250, 750, 640)]);
+    expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data).toEqual([expect.objectContaining({ scope: "skill_set", skillSetId: web, skillId: null, categoryId: null, label: "Web", price: 640 })]);
+    await w.api.put(`${SETS()}/${web}`).send({ name: "Websites", skillIds: [PHP.id] });
+    expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data[0]).toMatchObject({ label: "Websites" });
+    expect((await w.api.delete(`${SETS()}/${web}`)).status).toBe(200);
+    expect((await w.api.get(`${PRICING()}/scoped-rules`)).body.data).toEqual([]);
+    expect(await priced([PHP])).toMatchObject({ amount: 500, source: "formula" }); // a deleted set prices nothing
+  });
+
+  it("refuses a set that is not this account's, a deleted one, a duplicate range, and a rule that names more than one target", async () => {
+    const other = await w.addSecondUser();
+    const theirs = (await other.agent.post(`/api/v1/accounts/${other.accountId}/skill-sets`).send({ name: "Theirs", skillIds: [PHP.id] })).body.data.id as number;
+    const refused = await putRules([setPrice(theirs, 250, 750, 640)]);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain("not one of this account");
+    const mine = await makeSet("Mine", [PHP.id]);
+    expect((await putRules([setPrice(mine, 250, 750, 640), setPrice(mine, 250, 750, 650)])).status).toBe(400);
+    expect((await putRules([{ ...setPrice(mine, 250, 750, 640), skillId: PHP.id }])).status).toBe(400);
+    await w.api.delete(`${SETS()}/${mine}`);
+    expect((await putRules([setPrice(mine, 250, 750, 640)])).status).toBe(400);
+  });
+
+  it("a bid placed by a skill set's price records where the price came from", async () => {
+    const web = await makeSet("Web", [PHP.id]);
+    await putRules([setPrice(web, 250, 750, 640)]);
+    const m = await w.match({ project: { jobs: [PHP] } });
+    const placed = await w.api.post(`${A()}/projects/${m.projectId}/bids`).send({});
+    expect(placed.status).toBe(201);
+    expect(Number(placed.body.data.bid.amount)).toBe(640);
+    expect((await one<{ price_source: string }>("SELECT price_source FROM bids WHERE freelancer_project_id = $1 AND account_id = $2", [m.freelancerId, w.accountId])).price_source).toBe("skill_set_rule");
   });
 });

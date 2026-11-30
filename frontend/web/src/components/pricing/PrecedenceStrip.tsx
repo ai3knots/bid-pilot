@@ -4,6 +4,7 @@ import { LuChevronRight } from "react-icons/lu";
 
 const STEPS = [
   { label: "Skill price", hint: "set for the bid's skill" },
+  { label: "Skill set price", hint: "set for its skill set" },
   { label: "Category price", hint: "set for its category" },
   { label: "Fixed price", hint: "for all projects" },
   { label: "Default formula", hint: "your lower and higher %" },

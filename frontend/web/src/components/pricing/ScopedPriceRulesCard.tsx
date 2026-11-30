@@ -4,7 +4,6 @@ import { LuLayers, LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 import { useAccount } from "@/account/AccountContext";
 import { api, ApiError } from "@/api/client";
 import type { AccountSkill, BudgetTier, PriceCategories, ScopedPriceRule } from "@/api/types";
-import { SkillSetButtons } from "@/components/skills/SkillSetButtons";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { AppNativeSelect } from "@/components/ui/native-select";
@@ -15,8 +14,12 @@ import { type Commit, type FixedRule, order } from "./fixedPrices";
 import { SaveStatus } from "./SaveStatus";
 import { useSaveQueue } from "./useSaveQueue";
 
+type Scope = "skill" | "skill_set" | "category";
+const SCOPE_WORD: Record<Scope, string> = { skill: "Skill", skill_set: "Skill set", category: "Category" };
+const SCOPE_PALETTE: Record<Scope, string> = { skill: "brand", skill_set: "purple", category: "blue" };
+
 interface Target {
-  scope: "skill" | "category";
+  scope: Scope;
   id: number;
   label: string;
 }
@@ -28,12 +31,14 @@ interface Option {
 }
 
 const targetKey = (t: Pick<Target, "scope" | "id">) => `${t.scope}:${t.id}`;
-const ruleTarget = (r: ScopedPriceRule): Target => ({ scope: r.scope, id: (r.scope === "skill" ? r.skillId : r.categoryId) ?? 0, label: r.label });
-const isOf = (t: Target) => (r: ScopedPriceRule) => r.scope === t.scope && (t.scope === "skill" ? r.skillId : r.categoryId) === t.id;
+const idOfRule = (r: ScopedPriceRule): number | null => (r.scope === "skill" ? r.skillId : r.scope === "skill_set" ? r.skillSetId : r.categoryId);
+const ruleTarget = (r: ScopedPriceRule): Target => ({ scope: r.scope, id: idOfRule(r) ?? 0, label: r.label });
+const isOf = (t: Target) => (r: ScopedPriceRule) => r.scope === t.scope && idOfRule(r) === t.id;
 const toFixed = (r: ScopedPriceRule): FixedRule => ({ projectType: r.projectType, currencyCode: r.currencyCode, min: r.budgetMin, max: r.budgetMax, price: r.price });
 const fromFixed = (f: FixedRule, t: Target): ScopedPriceRule => ({
   scope: t.scope,
   skillId: t.scope === "skill" ? t.id : null,
+  skillSetId: t.scope === "skill_set" ? t.id : null,
   categoryId: t.scope === "category" ? t.id : null,
   label: t.label,
   projectType: f.projectType,
@@ -52,9 +57,10 @@ const normalize = (list: ScopedPriceRule[]): ScopedPriceRule[] => {
 const sortTargets = (a: Target, b: Target) => a.scope.localeCompare(b.scope) || a.label.localeCompare(b.label);
 
 /**
- * Fixed prices for one skill or one Freelancer category: the first two steps of the price order. A skill or category you add gets the
- * same price grid as the fixed prices for all projects; a bid built around that skill (or around any skill of that category) uses it
- * when the project's budget falls inside one of its ranges. Every change is saved as soon as a field is left. Freelancer's
+ * Fixed prices for one skill, one skill set or one Freelancer category: the first three steps of the price order. A skill, skill set or
+ * category you add gets the same price grid as the fixed prices for all projects; a bid built around that skill (or around any skill in
+ * that skill set, or of that category) uses it when the project's budget falls inside one of its ranges. A skill set has one price list
+ * for all of its skills, which follows the set: a skill added to it is priced by it too, and a skill's own price still comes first. Every change is saved as soon as a field is left. Freelancer's
  * categories load by themselves the first time they are needed.
  */
 export function ScopedPriceRulesCard() {
@@ -70,7 +76,7 @@ export function ScopedPriceRulesCard() {
   const [pinned, setPinned] = useState<Target[]>([]); // targets that stay listed even while they hold no price
   const [open, setOpen] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
-  const [scope, setScope] = useState<"skill" | "category">("skill");
+  const [scope, setScope] = useState<Scope>("skill");
   const [picked, setPicked] = useState<string[]>([]); // skill ids or category ids; a category is picked one at a time
   const [copyFrom, setCopyFrom] = useState(""); // a listed target whose prices the new ones start with
   const skillSets = useSkillSets(accountId);
@@ -85,7 +91,7 @@ export function ScopedPriceRulesCard() {
     save: async (next) => {
       const rules = next.map((r) => ({
         scope: r.scope,
-        ...(r.scope === "skill" ? { skillId: r.skillId, label: r.label } : { categoryId: r.categoryId }),
+        ...(r.scope === "skill" ? { skillId: r.skillId, label: r.label } : r.scope === "skill_set" ? { skillSetId: r.skillSetId } : { categoryId: r.categoryId }),
         projectType: r.projectType,
         currencyCode: r.currencyCode,
         budgetMin: r.budgetMin,
@@ -143,13 +149,18 @@ export function ScopedPriceRulesCard() {
   const listed = useMemo(() => new Set(targets.map(targetKey)), [targets]);
 
   const options: Option[] = useMemo(() => {
+    if (scope === "skill_set") {
+      return [...skillSets]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((x) => ({ value: String(x.id), label: x.name, hint: listed.has(`skill_set:${x.id}`) ? "already added" : `${x.skills.length} ${x.skills.length === 1 ? "skill" : "skills"}`, disabled: listed.has(`skill_set:${x.id}`) }));
+    }
     if (scope === "skill") {
       return [...skills]
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((s) => ({ value: String(s.skillId), label: s.name, hint: listed.has(`skill:${s.skillId}`) ? "already added" : "", disabled: listed.has(`skill:${s.skillId}`) }));
     }
     return categories.categories.map((c) => ({ value: String(c.id), label: c.name, hint: listed.has(`category:${c.id}`) ? "already added" : `${c.skillCount} skills`, disabled: listed.has(`category:${c.id}`) }));
-  }, [scope, skills, categories, listed]);
+  }, [scope, skills, skillSets, categories, listed]);
 
   const { contains } = useFilter({ sensitivity: "base" });
   const { collection, filter, set } = useListCollection<Option>({ initialItems: [], filter: contains, itemToString: (o) => o.label, itemToValue: (o) => o.value });
@@ -161,7 +172,7 @@ export function ScopedPriceRulesCard() {
     setPicked([]);
     setCopyFrom("");
   };
-  const chooseScope = (next: "skill" | "category") => {
+  const chooseScope = (next: Scope) => {
     setScope(next);
     setPicked([]);
     if (next === "category" && categories.categories.length === 0 && !loadingCategories && !attemptedCategories.current) void loadCategories(true);
@@ -174,7 +185,7 @@ export function ScopedPriceRulesCard() {
     const fresh = chosen.filter((t) => !listed.has(targetKey(t)));
     const source = copyFrom ? targets.find((t) => targetKey(t) === copyFrom) : undefined;
     setPinned((p) => [...p.filter((x) => !fresh.some((t) => targetKey(t) === targetKey(x))), ...fresh]);
-    setOpen((o) => (fresh.length === 1 ? [...new Set([...o, targetKey(fresh[0]!)])] : o)); // one new target opens; a whole set stays folded
+    setOpen((o) => (fresh.length === 1 ? [...new Set([...o, targetKey(fresh[0]!)])] : o)); // one new target opens; several stay folded
     setAdding(false);
     if (source && fresh.length > 0) {
       await queue.commit((cur) => {
@@ -184,9 +195,7 @@ export function ScopedPriceRulesCard() {
     }
   };
 
-  /** A skill set picked in the form: its skills join the ones already picked, leaving out any that already have a target. */
-  const pickSet = (ids: number[]) => setPicked((p) => [...new Set([...p, ...ids.filter((id) => !listed.has(`skill:${id}`)).map(String)])]);
-  const skillIdsOffered = useMemo(() => new Set(skills.map((x) => x.skillId)), [skills]);
+  const skillCountOf = (t: Target): number | null => (t.scope === "skill_set" ? (skillSets.find((x) => x.id === t.id)?.skills.length ?? null) : null);
   const sourceTargets = useMemo(() => targets.filter((t) => queue.rules.some(isOf(t))), [targets, queue.rules]);
 
   /** The commit the price grid of one target uses: it edits that target's own prices and leaves every other target's alone. */
@@ -217,10 +226,10 @@ export function ScopedPriceRulesCard() {
         <HStack justify="space-between" align="flex-start" flexWrap="wrap" gap={2} w="full">
           <Stack gap={0.5}>
             <Card.Title fontSize="sm" fontWeight="semibold">
-              Skill and category prices
+              Skill, skill set and category prices
             </Card.Title>
             <Text fontSize="xs" color="fg.muted">
-              Set your own fixed prices for a skill or a whole category, for example to bid higher on a specialised skill. These are tried first.
+              Set your own fixed prices for a skill, a whole skill set or a whole category, for example to bid higher on a specialised skill. These are tried first.
             </Text>
           </Stack>
           <HStack gap={3}>
@@ -228,7 +237,7 @@ export function ScopedPriceRulesCard() {
             {adding ? null : (
               <Button size="xs" colorPalette="brand" onClick={openForm}>
                 <LuPlus size={13} />
-                Add skill or category
+                Add skill, skill set or category
               </Button>
             )}
           </HStack>
@@ -240,10 +249,14 @@ export function ScopedPriceRulesCard() {
           {adding ? (
             <Stack gap={4} p={4} borderWidth="1px" borderColor="brand.300" rounded="md" bg="bg.subtle" data-testid="scoped-rule-form">
               <HStack gap={3} flexWrap="wrap" align="center">
-                <SegmentGroup.Root size="sm" value={scope} onValueChange={(d) => (d.value === "skill" || d.value === "category") && chooseScope(d.value)}>
+                <SegmentGroup.Root size="sm" value={scope} onValueChange={(d) => (d.value === "skill" || d.value === "skill_set" || d.value === "category") && chooseScope(d.value)}>
                   <SegmentGroup.Indicator />
                   <SegmentGroup.Item value="skill">
                     <SegmentGroup.ItemText>Skill</SegmentGroup.ItemText>
+                    <SegmentGroup.ItemHiddenInput />
+                  </SegmentGroup.Item>
+                  <SegmentGroup.Item value="skill_set">
+                    <SegmentGroup.ItemText>Skill set</SegmentGroup.ItemText>
                     <SegmentGroup.ItemHiddenInput />
                   </SegmentGroup.Item>
                   <SegmentGroup.Item value="category">
@@ -258,9 +271,7 @@ export function ScopedPriceRulesCard() {
                 ) : null}
               </HStack>
 
-              {scope === "skill" ? <SkillSetButtons sets={skillSets} usable={skillIdsOffered} onPick={(ids) => pickSet(ids)} label="Add a skill set" testId="scoped-skill-sets" /> : null}
-
-              <Field label={scope === "skill" ? "Skills" : "Category"} maxW="460px">
+              <Field label={scope === "skill" ? "Skills" : SCOPE_WORD[scope]} maxW="460px" helperText={scope === "skill_set" ? "One price list for every skill in the set, now and after you add skills to it. A skill with its own price keeps it." : undefined}>
                 <Combobox.Root
                   key={scope}
                   collection={collection}
@@ -274,7 +285,7 @@ export function ScopedPriceRulesCard() {
                   width="full"
                 >
                   <Combobox.Control>
-                    <Combobox.Input placeholder={scope === "skill" ? (picked.length ? "Add more skills" : "Search your skills") : loadingCategories ? "Loading categories" : "Search categories"} aria-label={scope === "skill" ? "Skill" : "Category"} />
+                    <Combobox.Input placeholder={scope === "skill" ? (picked.length ? "Add more skills" : "Search your skills") : scope === "skill_set" ? "Search your skill sets" : loadingCategories ? "Loading categories" : "Search categories"} aria-label={SCOPE_WORD[scope]} />
                     <Combobox.IndicatorGroup>
                       {scope === "category" && loadingCategories ? <Spinner size="xs" /> : null}
                       <Combobox.ClearTrigger />
@@ -284,7 +295,7 @@ export function ScopedPriceRulesCard() {
                   <Portal>
                     <Combobox.Positioner>
                       <Combobox.Content>
-                        <Combobox.Empty>{scope === "category" ? (loadingCategories ? "Loading categories…" : categoriesFailed ? "Could not load categories. Use the reload button." : "No categories match.") : "No skills match."}</Combobox.Empty>
+                        <Combobox.Empty>{scope === "category" ? (loadingCategories ? "Loading categories…" : categoriesFailed ? "Could not load categories. Use the reload button." : "No categories match.") : scope === "skill_set" ? (skillSets.length === 0 ? "No skill sets yet. Create one under Skill Sets." : "No skill sets match.") : "No skills match."}</Combobox.Empty>
                         {collection.items.map((item) => (
                           <Combobox.Item item={item} key={item.value}>
                             <Text flex="1" truncate>
@@ -357,8 +368,8 @@ export function ScopedPriceRulesCard() {
                 <EmptyState.Indicator>
                   <LuLayers />
                 </EmptyState.Indicator>
-                <EmptyState.Title fontSize="sm">No skill or category prices</EmptyState.Title>
-                <EmptyState.Description fontSize="xs">Every bid uses the fixed prices for all projects below, or the default formula. Add a skill or category to price it separately.</EmptyState.Description>
+                <EmptyState.Title fontSize="sm">No skill, skill set or category prices</EmptyState.Title>
+                <EmptyState.Description fontSize="xs">Every bid uses the fixed prices for all projects below, or the default formula. Add a skill, a skill set or a category to price it separately.</EmptyState.Description>
               </EmptyState.Content>
             </EmptyState.Root>
           ) : (
@@ -368,15 +379,16 @@ export function ScopedPriceRulesCard() {
                 return (
                   <Accordion.Item key={targetKey(t)} value={targetKey(t)} data-testid="scoped-target">
                     <Flex align="center" gap={1} pe={2}>
-                      <Accordion.ItemTrigger flex="1" py={3} aria-label={`${t.scope === "skill" ? "Skill" : "Category"} ${t.label}`}>
+                      <Accordion.ItemTrigger flex="1" py={3} aria-label={`${SCOPE_WORD[t.scope]} ${t.label}`}>
                         <HStack gap={3} flex="1" minW={0} textAlign="start">
-                          <Badge size="sm" variant="subtle" colorPalette={t.scope === "skill" ? "brand" : "blue"} flexShrink={0}>
-                            {t.scope === "skill" ? "Skill" : "Category"}
+                          <Badge size="sm" variant="subtle" colorPalette={SCOPE_PALETTE[t.scope]} flexShrink={0}>
+                            {SCOPE_WORD[t.scope]}
                           </Badge>
                           <Text fontSize="sm" fontWeight="medium" truncate>
                             {t.label}
                           </Text>
                           <Text fontSize="xs" color="fg.muted" flexShrink={0} className="tabular-nums">
+                            {skillCountOf(t) === null ? "" : `${skillCountOf(t)} ${skillCountOf(t) === 1 ? "skill" : "skills"} · `}
                             {mine.length === 0 ? "no prices yet" : mine.length === 1 ? "1 price" : `${mine.length} prices`}
                           </Text>
                         </HStack>
@@ -388,13 +400,18 @@ export function ScopedPriceRulesCard() {
                     </Flex>
                     <Accordion.ItemContent>
                       <Accordion.ItemBody pb={5}>
+                        {t.scope === "skill_set" ? (
+                          <Text fontSize="xs" color="fg.muted" mb={3} data-testid="skill-set-target-note">
+                            Applies to every skill in {t.label}, including skills you add to it later. A skill with its own price keeps that price.
+                          </Text>
+                        ) : null}
                         <FixedPriceEditor
                           rules={mine.map(toFixed)}
                           tiers={tiers}
                           loaded={loaded}
                           commit={commitFor(t)}
                           epoch={queue.epoch}
-                          ownRangesHint={`For a budget range that is not one of Freelancer's tiers above, for ${t.label} only.`}
+                          ownRangesHint={`For a budget range that is not one of Freelancer's tiers above, for ${t.scope === "skill_set" ? `every skill in ${t.label}` : `${t.label} only`}.`}
                         />
                       </Accordion.ItemBody>
                     </Accordion.ItemContent>
