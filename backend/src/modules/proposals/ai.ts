@@ -16,6 +16,11 @@ export interface AiPromptInput {
   /** The skill the proposal is built around, and every skill shared by the project and the account. */
   skill: string;
   matchingSkills: readonly string[];
+  /**
+   * Set when an earlier draft for this same project was rejected by the quality guard: the new prompt says what was wrong, so the model
+   * can fix it instead of repeating it (models often write well under the length they are asked for).
+   */
+  revision?: { previousWords: number; problems: readonly string[] };
 }
 
 export interface Prompt {
@@ -76,9 +81,20 @@ export function buildAiPrompt(input: AiPromptInput): Prompt & { unresolved: stri
     resolved.text,
     `portfolio: ${template.portfolioLinks.length ? template.portfolioLinks.join(" ") : "none"}`,
     "</profile>",
+    ...(input.revision ? [revisionNote(input.revision, template.wordCount)] : []),
   ].join("\n");
 
   return { system, user, unresolved: resolved.unresolved };
+}
+
+/** What the model is told when its first draft was rejected. The problems are our own check messages, never text from the project. */
+function revisionNote(revision: { previousWords: number; problems: readonly string[] }, targetWords: number): string {
+  return [
+    "<revision>",
+    `Your previous draft was rejected. It had ${revision.previousWords} words. Problems: ${revision.problems.join(" ")}`,
+    `Write the proposal again from the instructions above, as a new text in full, at least ${Math.ceil(targetWords * 0.8)} words and about ${targetWords}. Do not shorten it, and do not mention this note.`,
+    "</revision>",
+  ].join("\n");
 }
 
 /** Models sometimes wrap the answer in a code fence or quotation marks despite instructions; those are not part of a proposal. */

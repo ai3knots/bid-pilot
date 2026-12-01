@@ -52,8 +52,8 @@ function presentPreview(p: Preview) {
           suggestedByFreelancer: plan.suggestedByFreelancer,
           skill: plan.skill,
           proposal: { text: plan.text, words: plan.text.trim().split(/\s+/).length, kind: plan.kind },
-          // For an AI proposal: which model wrote it and what it cost. When AI was tried and failed, why the bid fell back (FR-060).
-          ai: plan.ai ? { model: plan.ai.model, inputTokens: plan.ai.inputTokens, outputTokens: plan.ai.outputTokens } : null,
+          // For an AI proposal: which model wrote it, how many drafts it took (a second one when the first failed the quality guard) and what they cost. When AI was tried and failed, why the bid fell back (FR-060).
+          ai: plan.ai ? { model: plan.ai.model, inputTokens: plan.ai.inputTokens, outputTokens: plan.ai.outputTokens, drafts: plan.ai.drafts ?? 1 } : null,
           fallback: plan.fallback ?? null,
           quality: plan.quality,
           wouldSend: plan.quality.ok && evaluation?.decision === "would_bid" && !p.alreadyBid,

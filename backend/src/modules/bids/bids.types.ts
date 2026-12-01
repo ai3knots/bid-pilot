@@ -93,6 +93,8 @@ export interface AiUsage {
   model: string;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** How many drafts the model wrote: more than one when the quality guard rejected the first. Tokens are the sum of all drafts. */
+  drafts?: number;
 }
 
 /** How a bid is described to people (PRD FR-152): bids BidPilot made versus bids placed directly on Freelancer. */

@@ -253,6 +253,24 @@ describe("buildAiPrompt", () => {
     expect(system).toMatch(/Only mention links that are listed/i);
   });
 
+  it("a second draft's prompt says what was wrong with the first, with our own words and a length to reach, and is otherwise the same prompt", () => {
+    const first = prompt();
+    const again = buildAiPrompt({
+      project: { title: "Build an online store", description: "We need a shop with payments.", skills: ["PHP", "MySQL", "Shopify"], country: "Canada" },
+      template,
+      skill: "PHP",
+      matchingSkills: ["PHP", "MySQL"],
+      revision: { previousWords: 41, problems: ["41 words is below the minimum of 60."] },
+    });
+    expect(first.user).not.toContain("<revision>");
+    const note = /<revision>([\s\S]*?)<\/revision>/.exec(again.user)?.[1] ?? "";
+    expect(note).toContain("It had 41 words");
+    expect(note).toContain("41 words is below the minimum of 60.");
+    expect(note).toContain("at least 96 words and about 120");
+    expect(again.user.replace(/<revision>[\s\S]*<\/revision>/, "").trimEnd()).toBe(first.user);
+    expect(again.system).toBe(first.system);
+  });
+
   it("puts the project, the focus skill and the resolved instructions in separate delimited blocks", () => {
     const { user, unresolved } = prompt();
     expect(unresolved).toEqual([]);

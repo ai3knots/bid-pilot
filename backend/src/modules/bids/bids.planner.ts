@@ -21,6 +21,14 @@ const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
 /** Proposals compared with a new one for the similarity check. */
 const RECENT_BIDS = 20;
 
+/**
+ * A model that writes a proposal the quality guard rejects (usually one far shorter than asked) is asked once more, told what was
+ * wrong. Two drafts in all. Not for a draft that leaked the prompt or assistant text: that is the model obeying a stranger's
+ * instructions, and asking again would only repeat it.
+ */
+const MAX_AI_DRAFTS = 2;
+const REDRAFTABLE = new Set(["TOO_SHORT", "TOO_LONG", "EMPTY", "UNRESOLVED_WILDCARD", "FOREIGN_LINK", "CONTACT_DETAILS", "TOO_SIMILAR"]);
+
 export interface Quote {
   amount: number;
   amountUsd: number;
@@ -274,30 +282,44 @@ export class BidPlanner {
       if ((await this.matching.recheck(account.id, project, client, now, "ai")).length) return { ok: false, reason: "FILTERS" };
     }
 
-    const prompt = buildAiPrompt({
+    const templateInput = { id: template.id, wordCount: template.wordCount, content: template.content, portfolioLinks: template.portfolioLinks };
+    const base = {
       project: { title: project.title, description: project.description, skills: project.skills.map((s) => s.name), country: client?.countryName ?? null },
-      template: { id: template.id, wordCount: template.wordCount, content: template.content, portfolioLinks: template.portfolioLinks },
+      template: templateInput,
       skill: selection.skill.name,
       matchingSkills: selection.matching.map((s) => s.name),
-    });
-    if (prompt.unresolved.length) return { ok: false, reason: "AI_TEMPLATE_UNRESOLVED", detail: `the AI template has placeholders that could not be filled: ${prompt.unresolved.join(", ")}` };
+    };
+    const recentBids = await this.repo.recentTexts(this.db, account.id, RECENT_BIDS);
 
-    // A ceiling on spend: past it, bids carry on from templates instead of calling the provider.
-    const budget = await this.options.callLimiter?.hit("llm", "global", this.options.maxLlmCallsPerHour, 3600);
-    if (budget && !budget.allowed) return { ok: false, reason: "LLM_BUDGET", detail: `the hourly limit of ${this.options.maxLlmCallsPerHour} AI calls was reached` };
+    let revision: { previousWords: number; problems: string[] } | undefined;
+    let inputTokens: number | null = null;
+    let outputTokens: number | null = null;
+    const add = (total: number | null, n: number | null): number | null => (n === null ? total : (total ?? 0) + n);
+    for (let draft = 1; ; draft++) {
+      const prompt = buildAiPrompt({ ...base, ...(revision ? { revision } : {}) });
+      if (prompt.unresolved.length) return { ok: false, reason: "AI_TEMPLATE_UNRESOLVED", detail: `the AI template has placeholders that could not be filled: ${prompt.unresolved.join(", ")}` };
 
-    let result;
-    try {
-      result = await llm.generate({ system: prompt.system, user: prompt.user, maxOutputTokens: this.options.maxOutputTokens });
-    } catch (err) {
-      if (!(err instanceof LlmError)) throw err; // a bug, not a provider answer
-      return { ok: false, reason: "LLM_ERROR", detail: err.fatal ? `the AI provider rejected the request (HTTP ${err.status ?? "?"}); check the key and the model` : err.message };
+      // A ceiling on spend, counted per call (a second draft is a second call): past it, bids carry on from templates instead of calling the provider.
+      const budget = await this.options.callLimiter?.hit("llm", "global", this.options.maxLlmCallsPerHour, 3600);
+      if (budget && !budget.allowed) return { ok: false, reason: "LLM_BUDGET", detail: `the hourly limit of ${this.options.maxLlmCallsPerHour} AI calls was reached` };
+
+      let result;
+      try {
+        result = await llm.generate({ system: prompt.system, user: prompt.user, maxOutputTokens: this.options.maxOutputTokens });
+      } catch (err) {
+        if (!(err instanceof LlmError)) throw err; // a bug, not a provider answer
+        return { ok: false, reason: "LLM_ERROR", detail: err.fatal ? `the AI provider rejected the request (HTTP ${err.status ?? "?"}); check the key and the model` : err.message };
+      }
+      inputTokens = add(inputTokens, result.usage.inputTokens);
+      outputTokens = add(outputTokens, result.usage.outputTokens);
+
+      const text = cleanModelOutput(result.text);
+      const quality = checkAiProposal(text, { template: templateInput, recentBids, maxSimilarity: this.options.maxSimilarity });
+      if (quality.ok) return { ok: true, text, ai: { templateId: template.id, model: result.usage.model, inputTokens, outputTokens, drafts: draft }, quality: { ok: true, issues: [] } };
+
+      const redraft = draft < MAX_AI_DRAFTS && quality.issues.every((i) => REDRAFTABLE.has(i.code));
+      if (!redraft) return { ok: false, reason: "AI_QUALITY", detail: `the AI proposal failed the quality check${draft > 1 ? ` after ${draft} drafts` : ""}: ${quality.issues.map((i) => i.code).join(", ")}` };
+      revision = { previousWords: text.split(/\s+/).filter(Boolean).length, problems: quality.issues.map((i) => i.message) };
     }
-
-    const text = cleanModelOutput(result.text);
-    const quality = checkAiProposal(text, { template: { id: template.id, wordCount: template.wordCount, content: template.content, portfolioLinks: template.portfolioLinks }, recentBids: await this.repo.recentTexts(this.db, account.id, RECENT_BIDS), maxSimilarity: this.options.maxSimilarity });
-    if (!quality.ok) return { ok: false, reason: "AI_QUALITY", detail: `the AI proposal failed the quality check: ${quality.issues.map((i) => i.code).join(", ")}` };
-
-    return { ok: true, text, ai: { templateId: template.id, model: result.usage.model, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens }, quality: { ok: true, issues: [] } };
   }
 }
