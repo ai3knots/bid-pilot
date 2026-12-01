@@ -72,7 +72,7 @@ const schema = z.object({
     .enum(["true", "false"])
     .default("true")
     .transform((v) => v === "true"),
-  /** Project types to search: "fixed", "hourly" or both. Autobid never bids on hourly projects, but the feed still shows them. */
+  /** Project types to search: "fixed", "hourly" or both. Autobid bids on both types. */
   INGEST_PROJECT_TYPES: z
     .string()
     .default("fixed,hourly")

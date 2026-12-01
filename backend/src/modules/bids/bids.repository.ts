@@ -271,13 +271,18 @@ export class BidsRepository {
     return row?.n ?? 0;
   }
 
-  /** Newest first, keyset-paginated on (created_at, id), narrowed by the filter (dates, state, who made it, a search). */
+  /**
+   * Newest first, keyset-paginated on (created_at to the millisecond, id), narrowed by the filter (dates, state, who made it, a search).
+   * The cursor carries a JavaScript Date, which holds milliseconds while PostgreSQL holds microseconds, so the key is cut to the
+   * millisecond on both sides: with the full value, two bids made in the same millisecond could make a page skip one of them.
+   */
   async list(exec: Executor, accountId: number, limit: number, after?: { createdAt: Date; id: number }, filter: BidFilter = {}): Promise<BidRecord[]> {
+    const at = sql`date_trunc('milliseconds', ${bids.createdAt})`;
     return exec
       .select()
       .from(bids)
-      .where(and(eq(bids.accountId, accountId), ...conditions(filter), after ? sql`(${bids.createdAt}, ${bids.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined))
-      .orderBy(desc(bids.createdAt), desc(bids.id))
+      .where(and(eq(bids.accountId, accountId), ...conditions(filter), after ? sql`(${at}, ${bids.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id})` : undefined))
+      .orderBy(desc(at), desc(bids.id))
       .limit(limit + 1);
   }
 

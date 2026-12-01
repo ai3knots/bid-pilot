@@ -227,7 +227,7 @@ export interface BidPlan {
   fallback?: { reason: string; detail: string };
   /** Which step of the price order decided it: a skill's price, its category's price, an account-wide fixed price (own currency, then USD), or the formula. */
   priceSource: "skill_rule" | "skill_set_rule" | "category_rule" | "currency_rule" | "fixed_rule" | "formula";
-  periodSource: "rule" | "default";
+  periodSource: "rule" | "default" | "freelancer";
   clamped: boolean;
   allowedRange: { minimum: number; maximum: number };
   suggestedByFreelancer: { amount: number | null; periodDays: number | null };

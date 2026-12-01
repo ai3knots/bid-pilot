@@ -8,7 +8,7 @@ import type { ClientFacts, ProjectFacts } from "../projects/index.js";
 import { detectOnSite } from "./matching.onsite.js";
 import { REASON, type MatchProfile, type Reason, type Stage1Result, type Stage2Result } from "./matching.types.js";
 
-/** Project types BidPilot bids on. Hourly bids are unverified and stay off for autobid (see the orchestrator). */
+/** Project types BidPilot bids on. Hourly bids are sent like fixed ones, with an hourly rate as the amount; how Freelancer reads them is unverified. */
 export const SUPPORTED_TYPES = ["fixed", "hourly"] as const;
 
 /**

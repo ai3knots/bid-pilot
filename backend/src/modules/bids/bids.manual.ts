@@ -89,8 +89,7 @@ export class ManualBidService {
 
   private async placeOnce(userId: number, account: AccountRecord, projectId: number, input: ManualBidInput): Promise<ManualBidResult> {
     const project = await this.d.projects.get(projectId);
-    // Hourly bids have never been verified against the live API, so they are not sent from here yet.
-    if (project.type !== "fixed") throw new PreconditionFailedError("Hourly projects cannot be bid on yet: hourly bids have not been verified.", { code: "HOURLY_UNVERIFIED" });
+    if (project.type !== "fixed" && project.type !== "hourly") throw new PreconditionFailedError(`Projects of type "${project.type}" cannot be bid on.`, { code: "TYPE_NOT_SUPPORTED" });
 
     const existing = await this.d.bids.findForProject(account.id, project.freelancerProjectId);
     if (existing && existing.status !== "failed") throw new ConflictError("You have already bid on this project.", { code: "BID_EXISTS" });

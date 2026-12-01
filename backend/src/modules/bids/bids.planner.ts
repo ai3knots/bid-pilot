@@ -27,7 +27,8 @@ export interface Quote {
   periodDays: number;
   /** Which step of the price order decided it: a skill's price, its category's price, an account-wide fixed price, or the formula. */
   priceSource: PriceSource;
-  periodSource: "rule" | "default";
+  /** `freelancer`: an hourly bid takes the period Freelancer itself suggests for the project, because its unit is not documented. */
+  periodSource: "rule" | "default" | "freelancer";
   clamped: boolean;
 }
 
@@ -155,7 +156,10 @@ export class BidPlanner {
         currencyRules,
         sets,
       );
-      const period = resolvePeriod(price.amountUsd, periodRules, scoped.settings.defaultPeriodDays);
+      // The Project Period rules are written for a fixed price's days. An hourly bid's period is not days (the docs only describe days),
+      // so it takes the period Freelancer suggests for that very project, which it is bound to accept; the rules decide only when it gave none.
+      const suggested = bidInfo.defaultPeriodDays;
+      const period = project.type === "hourly" && suggested !== null && Number.isInteger(suggested) && suggested >= 1 && suggested <= 365 ? { days: suggested, source: "freelancer" as const } : resolvePeriod(price.amountUsd, periodRules, scoped.settings.defaultPeriodDays);
       return { amount: price.amount, amountUsd: price.amountUsd, periodDays: period.days, priceSource: price.source, periodSource: period.source, clamped: price.clamped };
     } catch (err) {
       if (err instanceof PricingError) return { ok: false, reason: "BUDGET_UNUSABLE", detail: err.message };

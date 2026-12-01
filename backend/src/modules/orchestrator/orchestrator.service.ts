@@ -57,6 +57,9 @@ export interface OrchestratorDeps {
 
 const DONE: JobResult = { done: true };
 
+/** The project types autobid bids on. Hourly bids are sent like the others; what Freelancer makes of them is not documented, see the pricing and planner notes. */
+const BID_TYPES = ["fixed", "hourly"] as const;
+
 /** The reason recorded on the evaluation when Freelancer refuses a bid for a reason that belongs to the project. */
 function skipReason(code: SkipCode): Reason {
   if (code === "PROJECT_DELETED") return { code: REASON.PROJECT_DELETED, message: "Freelancer says the project was removed" };
@@ -97,14 +100,14 @@ export class Orchestrator implements DecisionListener {
     }
   }
 
-  /** Enqueues the bid job if this account bids by itself, and only for fixed-price projects. Returns whether it was scheduled. */
+  /** Enqueues the bid job if this account bids by itself, for fixed-price and hourly projects. Returns whether it was scheduled. */
   private async schedule(accountId: number, projectId: number, evaluationId: number, postedAt: Date): Promise<boolean> {
     const account = await this.d.accounts.findById(accountId);
     if (!account || account.status !== "active" || account.executionMode !== "auto") return false;
     const settings = await this.d.autobid.get(accountId);
     if (!settings.enabled) return false;
     const [project] = await this.d.projects.facts([projectId]);
-    if (!project || project.type !== "fixed") return false; // hourly bids are unverified: manual only
+    if (!project || !(BID_TYPES as readonly string[]).includes(project.type)) return false;
     if (await this.arrivedBeforeAutobid(accountId, project.firstSeenAt)) return false;
 
     const runAt = Math.max(this.now().getTime(), postedAt.getTime() + settings.delaySeconds * 1000);
@@ -366,7 +369,7 @@ export class Orchestrator implements DecisionListener {
       return { bidState: "none", note: "monthly bid allowance used up" };
     }
 
-    if (project.type !== "fixed") return { bidState: "failed", note: "hourly projects are not bid on automatically" };
+    if (!(BID_TYPES as readonly string[]).includes(project.type)) return { bidState: "failed", note: `projects of type "${project.type}" are not bid on` };
     const tooOldMs = (this.d.maxProjectAgeSeconds * 2 + settings.delaySeconds) * 1000;
     if (now.getTime() - project.postedAt.getTime() > tooOldMs) {
       return { bidState: "failed", reasons: [{ code: REASON.TOO_OLD, message: "the project got too old before the bid could be made" }], note: "project too old" };

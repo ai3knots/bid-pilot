@@ -164,7 +164,7 @@ describe("refreshing the profiles from Freelancer", () => {
     const row = await one<{ details: Record<string, unknown> }>("SELECT details FROM audit_log WHERE account_id = $1 AND action = 'profiles.synced' ORDER BY id DESC LIMIT 1", [w.accountId]);
     expect(row.details).toMatchObject({ subProfiles: 1 });
     expect(JSON.stringify(row.details)).not.toContain(BLURB);
-    const feed = (await w.api.get(`${A()}/activity?month=${new Date(w.clock.ms).toISOString().slice(0, 7)}`)).body.data;
+    const feed = (await w.api.get(`${A()}/activity?month=${new Date().toISOString().slice(0, 7)}`)).body.data;
     expect(JSON.stringify(feed)).toMatch(/Profiles refreshed from Freelancer/);
   });
 });

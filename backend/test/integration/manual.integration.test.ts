@@ -71,6 +71,7 @@ const place = (projectId: number, body?: object, key?: string) => {
   if (key) r.set("Idempotency-Key", key);
   return body === undefined ? r : r.send(body);
 };
+const preview = (projectId: number, body: object = {}) => api.post(`/api/v1/accounts/${accountId}/projects/${projectId}/preview-bid`).send(body);
 const clearKeys = async (pattern: string) => {
   const keys = await container.redis.keys(pattern);
   if (keys.length) await container.redis.del(...keys);
@@ -333,14 +334,30 @@ describe("a double click, or two people, never means two bids", () => {
   });
 });
 
-describe("what is refused before anything is sent", () => {
-  it("hourly projects, because hourly bids have never been verified", async () => {
+describe("an hourly project", () => {
+  it("can be bid on by hand: an hourly rate inside the range, the period Freelancer suggests, and the preview says so", async () => {
     const m = await match({ project: { type: "hourly", budget: { minimum: 10, maximum: 30 } } });
+    fln.bidInfo.set(m.freelancerId, { minimum_bid: 10, maximum_bid: 30, default_bid: { amount: 20, period: 12 } });
+    const shown = (await preview(m.projectId)).body.data.plan;
+    expect(shown).toMatchObject({ ok: true, amount: 20, periodDays: 12, periodSource: "freelancer" });
+    const before = gateway.recorded.length;
     const res = await place(m.projectId);
-    expect(res.status).toBe(412);
-    expect(res.body.error.details).toMatchObject({ code: "HOURLY_UNVERIFIED" });
+    expect(res.status).toBe(201);
+    expect(await bidFor(m.freelancerId)).toMatchObject({ status: "simulated", source: "quick", period_days: 12 });
+    expect(Number((await bidFor(m.freelancerId)).amount)).toBe(20);
+    expect(gateway.recorded).toHaveLength(before + 1);
+    expect(gateway.recorded.at(-1)?.bid).toMatchObject({ freelancerProjectId: m.freelancerId, amount: 20, periodDays: 12 });
   });
 
+  it("is still refused when the rate typed by hand is outside what Freelancer allows", async () => {
+    const m = await match({ project: { type: "hourly", budget: { minimum: 10, maximum: 30 } } });
+    const res = await place(m.projectId, { amount: 500 });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await count("SELECT count(*) n FROM bids WHERE freelancer_project_id = $1", [m.freelancerId])).toBe(0);
+  });
+});
+
+describe("what is refused before anything is sent", () => {
   it("an account whose plan allowance is used up (PRD FR-081)", async () => {
     await container.services.accounts.update(userId, accountId, { bidAllowancePerMonth: 1 });
     const filler = await match();

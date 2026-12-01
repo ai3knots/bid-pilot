@@ -135,13 +135,19 @@ describe("scheduling", () => {
     expect((await evaluation(m.evaluationId)).bid_state).toBe("scheduled");
   });
 
-  it("hourly projects are never scheduled: bidding on them is manual only", async () => {
+  it("hourly projects are scheduled like fixed ones", async () => {
     await container.bidding!.queue.clear();
     const m = await match({ project: { type: "hourly", budget: { minimum: 10, maximum: 30 } } });
     expect((await evaluation(m.evaluationId)).decision).toBe("would_bid");
-    expect((await evaluation(m.evaluationId)).bid_state).toBe("none");
+    expect((await evaluation(m.evaluationId)).bid_state).toBe("scheduled");
+    expect(await container.bidding!.queue.depth()).toMatchObject({ waiting: 1 });
+  });
+
+  it("a project of any other type is not scheduled, and processing a job for one refuses it", async () => {
+    await container.bidding!.queue.clear();
+    const m = await match({ project: { type: "contest", budget: { minimum: 10, maximum: 30 } } });
+    expect((await evaluation(m.evaluationId)).decision).toBe("skip"); // matching does not accept it
     expect(await container.bidding!.queue.depth()).toMatchObject({ waiting: 0, delayed: 0 });
-    // Even if a job existed, processing refuses it.
     expect(await orchestrator.process(m.job)).toEqual({ done: true });
     expect(await count("SELECT count(*) n FROM bids WHERE freelancer_project_id = $1", [m.freelancerId])).toBe(0);
   });
@@ -793,3 +799,41 @@ function depsFor() {
     rng: seededRng(11),
   };
 }
+
+describe("hourly projects", () => {
+  it("are bid on at an hourly rate inside Freelancer's range, with the period Freelancer itself suggests", async () => {
+    const m = await match({ project: { type: "hourly", budget: { minimum: 10, maximum: 30 } } });
+    fln.bidInfo.set(m.freelancerId, { minimum_bid: 10, maximum_bid: 30, default_bid: { amount: 20, period: 12 } });
+    const before = gateway.recorded.length;
+    expect(await orchestrator.process(m.job)).toEqual({ done: true });
+    const bid = await bidFor(m.freelancerId);
+    expect(bid).toMatchObject({ status: "simulated", source: "autobid", period_days: 12 }); // not the account's 7-day default
+    expect(Number(bid.amount)).toBe(20); // 100% of the midpoint of 10 to 30
+    expect(gateway.recorded).toHaveLength(before + 1);
+    expect(gateway.recorded.at(-1)?.bid).toMatchObject({ freelancerProjectId: m.freelancerId, amount: 20, periodDays: 12 });
+    expect(await evaluation(m.evaluationId)).toMatchObject({ bid_state: "done" });
+    expect((await container.services.bids.history(accountId, { limit: 1 })).items[0]).toMatchObject({ freelancerProjectId: m.freelancerId, projectType: "hourly", periodUnit: "hr_week", amount: 20, periodDays: 12 });
+  });
+
+  it("keep the rate inside the range Freelancer allows, and fall back to the account's period when Freelancer suggests none", async () => {
+    const m = await match({ project: { type: "hourly", budget: { minimum: 10, maximum: 30 } } });
+    fln.bidInfo.set(m.freelancerId, { minimum_bid: 25, maximum_bid: 30 }); // the allowed range sits above the formula's 20
+    expect(await orchestrator.process(m.job)).toEqual({ done: true });
+    const bid = await bidFor(m.freelancerId);
+    expect(Number(bid.amount)).toBe(25);
+    expect(bid.period_days).toBe(7);
+  });
+
+  it("use a fixed price set for hourly projects", async () => {
+    await container.services.pricing.replacePriceRules(userId, accountId, [{ projectType: "hourly", budgetMinUsd: 5, budgetMaxUsd: 50, priceUsd: 18 }]);
+    try {
+      const m = await match({ project: { type: "hourly", budget: { minimum: 10, maximum: 30 } } });
+      fln.bidInfo.set(m.freelancerId, { minimum_bid: 10, maximum_bid: 30, default_bid: { amount: 20, period: 12 } });
+      expect(await orchestrator.process(m.job)).toEqual({ done: true });
+      expect(Number((await bidFor(m.freelancerId)).amount)).toBe(18);
+      expect((await one<{ price_source: string }>("SELECT price_source FROM bids WHERE freelancer_project_id = $1", [m.freelancerId])).price_source).toBe("fixed_rule");
+    } finally {
+      await container.services.pricing.replacePriceRules(userId, accountId, []);
+    }
+  });
+});
