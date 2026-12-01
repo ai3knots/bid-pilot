@@ -38,7 +38,7 @@ Uses `storageState` auth (`e2e/auth.setup.ts`) and covers every main screen. Fre
 ## Notes
 
 - Session cookie `bp_sid` is sent with `credentials: "include"`.
-- Bids stay `simulated` until the API has `BIDS_LIVE=true`.
+- Bids stay `simulated` until the API has `BIDS_LIVE=true` (set for one run in the shell that runs compose: see "Bid for real from local Docker" in `backend/README.md`).
 - `frontend/reference-frontend/` is a Bidman scrape for UX reference only; it is not this app.
 - Information architecture mirrors Bidman (topbar: My Bids / Search Projects / Bid History; settings rail for skills, templates, filters, pricing, autobid, account). Branding stays BidPilot.
 

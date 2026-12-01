@@ -4,7 +4,7 @@ TypeScript (strict), Express 5, PostgreSQL + Drizzle, Redis. Architecture and ph
 
 **Status: the API for the front end.** Beyond ingestion, matching and the bid pipeline, the backend now has what the screens need: a feed with suggested prices and filters, bid history with detail, stats and a spreadsheet export, an activity log, autobid schedules, a skill catalog, import of bids placed by hand on freelancer.com, remember-me and two-factor sign-in. Everything is described, with its errors, at `/api/v1/docs`.
 
-**No real bid can be placed unless `BIDS_LIVE` is exactly `true`.** By default the bid gateway only records what it would have sent (status `simulated`). No Compose file sets it to true, and the live gateway has never been run against Freelancer. Reads from Freelancer are always real: the poller makes read-only calls with the stored token.
+**No real bid can be placed unless `BIDS_LIVE` is exactly `true`.** By default the bid gateway only records what it would have sent (status `simulated`). No Compose file sets it to true: both pass the value from the shell that runs compose, defaulting to false (see "Bid for real from local Docker" below). Reads from Freelancer are always real: the poller makes read-only calls with the stored token.
 
 ## API documentation (Swagger)
 
@@ -51,6 +51,72 @@ With the stack up and an admin created:
 By default the poller borrows the first active account's token, so polling spends that account's rate budget and stops if the account does. To avoid that, give it a **system token** that belongs to no connected account: put `INGEST_FLN_TOKEN=<token>` in `backend/.env.ingest` (git-ignored; Compose gives that file to `worker-ingest` only, never to the API) and restart the worker. In production Compose set `INGEST_FLN_TOKEN` in the environment; only `worker-ingest` receives it. With a system token set the poller uses it and nothing else: if Freelancer refuses it the poll fails (recorded as `HTTP_401`), no account's token is borrowed, and the administrator sees it on Account & Security and in the top bar. Replace the token and restart the worker. Use a token from a separate Freelancer user if you can: whether Freelancer counts limits per token or per user is unverified. Every call made with it is counted under its own budget (`system:ingest`).
 
 After adding a dependency, refresh the development `node_modules` volume: `docker volume rm bidpilot_backend_node_modules`, then `docker compose up -d --build`.
+
+## Local Docker: update, run and test
+
+The development stack is `docker-compose.yml` (the production override is a separate file). `BIDS_LIVE` comes from the shell that runs compose and defaults to `false`, so a plain `docker compose up` records bids as `simulated` and sends nothing. To bid for real from this machine see "Bid for real from local Docker" below.
+
+| Service | What it is | Starts with |
+|---|---|---|
+| `postgres` (host 5433), `redis` (6379) | data, queues, kill switch, sessions | `docker compose up -d` |
+| `migrate` | applies the migrations, then exits | `docker compose up -d` |
+| `api` (3000, hot reload) | HTTP API and Swagger | `docker compose up -d` |
+| `worker-ingest` | the poller: **real read-only Freelancer calls** with the stored token | `--profile ingest` |
+| `worker-bid`, `worker-ops` | bid queue, housekeeping (the ops worker also reads your account's bids from Freelancer every 5 minutes) | `--profile bidding` |
+
+The three workers are never restarted automatically, not even when Docker Desktop starts, so nothing reaches Freelancer unless you start it. The SPA is not a container: run it with `npm run dev` in `frontend/web`.
+
+### Update after pulling new code
+
+```
+docker compose --profile ingest --profile bidding down         # removes containers, keeps the database (never add -v)
+docker volume rm bidpilot_backend_node_modules                 # only when package.json or package-lock.json changed
+docker compose --profile ingest --profile bidding build        # rebuilds every backend image
+docker compose up -d                                           # starts postgres, redis, migrate (runs new migrations) and the API
+```
+
+Check it worked: `docker compose ps` shows `api` healthy, `docker compose logs migrate` ends with "migrations up to date", and http://localhost:3000/health/ready answers 200. Edits under `backend/src` reload the API by themselves; the workers do not reload, so after changing worker-side code run `docker compose restart worker-bid` (and `worker-ops` / `worker-ingest` if they are running). `docker compose down -v` deletes the database and Redis data: use it only to start from nothing.
+
+### Run it
+
+1. `docker compose up -d`, then the first-time setup below if the database is new (secrets files, `create-admin`, `seed-account`).
+2. `cd frontend/web && npm install && npm run dev`, open http://localhost:5173 and sign in.
+3. To see projects arrive, start the poller and the bid workers, and stop them when you are done:
+   ```
+   docker compose --profile ingest --profile bidding up -d worker-ingest worker-bid worker-ops
+   docker compose --profile ingest --profile bidding stop worker-ingest worker-bid worker-ops
+   ```
+   The poller spends the Freelancer token's rate budget. Do not run it locally at the same time as the production poller with the same token (whether Freelancer counts limits per token or per user is unverified).
+4. To try autobid end to end: set the account to `auto`, turn autobid on (Settings > Autobidding) and wait for a match that arrives after you turned it on. The bid shows up in Bid History as `simulated`.
+
+### Bid for real from local Docker
+
+Only the processes that send bids need the flag: the **API** (manual bids: Place Bid, a skill link, Customize) and **worker-bid** (autobid). Set it for one run in the shell, recreate those services, and unset it when you are done:
+
+```
+$env:BIDS_LIVE = "true"                                               # PowerShell; this shell only
+docker compose --profile bidding up -d --force-recreate api           # manual bids are now real
+docker compose --profile bidding up -d --force-recreate worker-bid    # only if you want autobid to send for real too
+docker compose exec api printenv BIDS_LIVE                            # must print: true
+Remove-Item Env:BIDS_LIVE                                             # unset it in this shell
+docker compose up -d --force-recreate api                             # back to simulated (the next plain "up" does the same)
+```
+
+The API log says which gateway it uses ("live" or "recording only"), and a bid placed for real has the status `placed` instead of `simulated`. What to know before you do:
+
+- Your local database holds an account with its own encrypted Freelancer token, so a real bid goes out from **that** account. Check the account label in the top bar first.
+- If production bids from the same account, do not turn autobid on in both places. Before sending, the live gateway asks Freelancer whether the account already has a bid on the project, so a second bid on the same project is stopped, but two stacks racing each other still waste bids and the monthly allowance. Prefer manual bids locally, and keep autobid on in one place only.
+- The kill switch is per stack (it lives in each stack's Redis); turning it on in production does not stop the local one.
+
+### Test it
+
+- **Automated, no Docker:** `npm run verify` in `backend/` (typecheck, lint, layer rules, unit tests). **With Docker running**, from PowerShell: `npm run test:integration` (real PostgreSQL and Redis through Testcontainers, its own database, so it never touches your local data). Frontend: `npm run lint` and `npm run build` in `frontend/web`.
+- **By hand, per feature:**
+  - *Skill set prices:* Settings > Skill Sets (make a set), then Settings > Bid Price > Add skill, skill set or category > Skill set; set one price. `Search Projects` > Preview on a project with one of its skills: the plan's price source is "Skill set price". Add a skill to the set and preview again: it applies there too.
+  - *AI only:* Settings > AI Bids Settings > "Bid with AI only". It needs an AI provider (`LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL` in `backend/.env.keys`, then `docker compose --profile bidding up -d --force-recreate api worker-bid` so they read it); with none, no automatic or quick bid is made, by design. Preview with `{ "mode": "ai" }` in Swagger to read a draft.
+  - *On-site filter:* covered by `test/unit/onsite.test.ts`; in the feed, a skipped project lists "the project seems to need physical presence" among its reasons.
+  - *Retries and refusals:* the local gateway never fails, so these are tested by the integration suite (`test/integration/bidding.integration.test.ts`), not by hand.
+- **End to end in the browser:** `npm run test:e2e` in `frontend/web` needs the API on :3000 and the SPA on :5173, and an admin that has an account (credentials from `E2E_EMAIL`/`E2E_PASSWORD`).
 
 ## First-time setup (development)
 

@@ -21,7 +21,10 @@ x-backend-env: &backend-env
   LOG_LEVEL: ${LOG_LEVEL:-info}
   DATABASE_URL: postgres://bidpilot:${POSTGRES_PASSWORD:-bidpilot_dev_only}@postgres:5432/bidpilot
   REDIS_URL: redis://redis:6379
-  BIDS_LIVE: "false"
+  # Real bids leave BidPilot only when this is exactly "true". It is read from the shell that runs compose and defaults to "false", so a plain
+  # `docker compose up` is always simulated. To bid for real on this machine, set it for that run only (PowerShell: $env:BIDS_LIVE = "true"),
+  # recreate the services that should send, and unset it afterwards. Never write "true" into this file or into a committed file.
+  BIDS_LIVE: ${BIDS_LIVE:-false}
   # Browser SPA origin (credentials + CSRF origin check). Empty disables CORS.
   CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
   # Poller interval & search size: 10s poll (floor) with all active skills in one query when <= 400.
@@ -131,11 +134,13 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    restart: unless-stopped
+    # Not restarted automatically (also not when Docker Desktop starts): the poller makes real read-only Freelancer calls, so it should only
+    # run when you start it. Production sets its own restart policy in docker-compose.prod.yml.
+    restart: "no"
     profiles: ["ingest"] # off by default: it makes real read-only calls to Freelancer. Start with: docker compose --profile ingest up -d worker-ingest
 
-  # Runs the bid queue. BIDS_LIVE is "false" here, so even with autobid switched on the gateway only records what it would
-  # have sent. There is deliberately no way to turn it on from this file: see docker-compose.prod.yml and the README.
+  # Runs the bid queue. Unless BIDS_LIVE=true is set in the shell that runs compose, the gateway only records what it would have sent,
+  # even with autobid switched on. See the note on BIDS_LIVE at the top of this file and the README.
   worker-bid:
     build:
       context: ./backend
@@ -155,7 +160,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    restart: unless-stopped
+    # Not restarted automatically (also not when Docker Desktop starts): the poller makes real read-only Freelancer calls, so it should only
+    # run when you start it. Production sets its own restart policy in docker-compose.prod.yml.
+    restart: "no"
     profiles: ["bidding"]
 
   # Re-creates lost bid jobs, closes abandoned reservations, switches off expired autobid limits. One active copy.
@@ -178,7 +185,9 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    restart: unless-stopped
+    # Not restarted automatically (also not when Docker Desktop starts): the poller makes real read-only Freelancer calls, so it should only
+    # run when you start it. Production sets its own restart policy in docker-compose.prod.yml.
+    restart: "no"
     profiles: ["bidding"]
 
 volumes:
