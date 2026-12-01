@@ -24,7 +24,7 @@ export interface SendRequest {
 }
 
 export type SendResult =
-  | { kind: "sent"; simulated: boolean; freelancerBidId: number | null }
+  | { kind: "sent"; simulated: boolean; freelancerBidId: number | null; /** Present when sealing was asked for and the bid really went out: whether Freelancer confirmed it sealed. */ sealed?: boolean }
   | { kind: "failed"; failure: BidFailure; attempts: number };
 
 const errorCodeOf = failureCode;
@@ -69,9 +69,12 @@ export class BidSender {
       const outcome = await this.gateway.place(account.id, { ...request, bidderId: account.freelancerUserId });
       const simulated = outcome.kind === "simulated";
       const freelancerBidId = outcome.kind === "placed" ? outcome.freelancerBidId : null;
-      await this.bids.finish(bidId, { status: simulated ? "simulated" : "placed", freelancerBidId, placedAt: this.now() });
+      const seal = outcome.kind === "placed" ? outcome.seal : undefined;
+      // `bids.sealed` was reserved as what was asked for; for a bid that really went out it becomes what Freelancer confirmed.
+      await this.bids.finish(bidId, { status: simulated ? "simulated" : "placed", freelancerBidId, placedAt: this.now(), ...(seal ? { sealed: seal.sealed } : {}) });
       await this.bids.addAttempt({ bidId, durationMs: Date.now() - started, httpStatus: simulated ? null : 200, errorCode: null, retryable: false, outcome: simulated ? "simulated" : "success" });
-      return { kind: "sent", simulated, freelancerBidId };
+      if (seal && !seal.sealed) await this.audit.record({ accountId: account.id, action: "bid.seal_failed", details: { bidId, freelancerProjectId: request.freelancerProjectId, error: seal.error ?? "unknown" } });
+      return { kind: "sent", simulated, freelancerBidId, ...(seal ? { sealed: seal.sealed } : {}) };
     } catch (err) {
       const failure = classifyBidError(err); // rethrows anything that is not a Freelancer answer: that is a bug
       const status = (err as { status?: number | null }).status ?? null;

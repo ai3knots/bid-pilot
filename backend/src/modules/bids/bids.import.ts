@@ -56,6 +56,22 @@ export function judgeVanished(input: {
 }
 
 /**
+ * Which of BidPilot's own placed bids Freelancer holds with a different `sealed` flag than the one recorded. Pure. The list is the
+ * truth: a bid asked to be sealed that Freelancer holds open is recorded open, and the other way round.
+ */
+export function judgeSealed(input: { listed: readonly Pick<FlnMyBid, "bidId" | "sealed">[]; mine: readonly { id: number; freelancerBidId: number; sealed: boolean }[] }): { nowSealed: number[]; nowOpen: number[] } {
+  const byId = new Map(input.listed.map((b) => [b.bidId, b.sealed]));
+  const nowSealed: number[] = [];
+  const nowOpen: number[] = [];
+  for (const bid of input.mine) {
+    const actual = byId.get(bid.freelancerBidId);
+    if (actual === undefined || actual === bid.sealed) continue;
+    (actual ? nowSealed : nowOpen).push(bid.id);
+  }
+  return { nowSealed, nowOpen };
+}
+
+/**
  * Which of BidPilot's own placed bids the bidder has retracted, and which marked ones are active again. Pure. A retracted bid is
  * still listed by Freelancer (flagged), which is why it is not "vanished"; it is shown as withdrawn instead.
  */
@@ -144,6 +160,10 @@ export class ExternalBidImporter {
     const { withdraw, reinstated: active } = judgeWithdrawn({ listed, retractedBidIds, mine });
     await this.repo.markWithdrawn(this.db, active, null);
     await this.repo.markWithdrawn(this.db, withdraw, now);
+    const { nowSealed, nowOpen } = judgeSealed({ listed, mine });
+    await this.repo.setSealed(this.db, nowSealed, true);
+    await this.repo.setSealed(this.db, nowOpen, false);
+    if (nowSealed.length || nowOpen.length) this.logger.info({ accountId: account.id, nowSealed: nowSealed.length, nowOpen: nowOpen.length }, "bids' sealed flags updated to what Freelancer holds");
     for (const id of vanish) {
       const bid = mine.find((m) => m.id === id);
       await this.audit?.record({ accountId: account.id, action: "bid.vanished", details: { bidId: id, freelancerBidId: bid?.freelancerBidId ?? null } });

@@ -84,7 +84,7 @@ export function SealedBidsPage() {
               </Switch>
               <Text fontSize="xs" color="fg.muted" mt={1}>
                 {draft
-                  ? "Every bid this account makes, by autobid or by hand, is sent as a sealed bid: its amount is hidden from other bidders."
+                  ? "Every bid this account makes, by autobid or by hand, is sealed right after it is placed: its amount is hidden from other bidders. If Freelancer does not seal one, the bid still stands and Activity says so."
                   : "Bids are sent as ordinary, open bids."}
               </Text>
               <SaveBar dirty={dirty} loading={busy} onSave={() => void save()} onReset={() => setDraft(saved.sealedBids)} />

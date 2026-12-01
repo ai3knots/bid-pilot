@@ -20,16 +20,21 @@ export interface BidRequest {
   /** The Freelancer profile to bid with. Sent as `profile_id` only when set. Verified live 2026-11-26: Freelancer accepts it on creation and the stored bid keeps it. */
   profileId?: number | null | undefined;
   /**
-   * Send the bid sealed (the amount is hidden from other bidders). Sent as `sealed: true` and left out otherwise. NOT in the
-   * documented request schema (project_id, bidder_id, amount, period, milestone_percentage, description, profile_id). Freelancer
-   * accepts the field without an error; whether the bid really comes out sealed has varied (verified live 2026-11-30: two bids
-   * sent this way are sealed and two others are open), so what Freelancer reports back is the truth, not this flag. The docs
-   * price sealing as a bid upgrade (`GET /projects/0.1/bids/fees/`, `bid_sealed_price`).
+   * Seal the bid (the amount is hidden from other bidders). Done in two steps, because Freelancer ignores a `sealed` field on
+   * creation (verified live 2026-12-01: none of 46 bids created with `sealed: true` came out sealed, while the 18 sealed bids on the
+   * account were all placed by hand on the website): the bid is created, then sealed with `PUT /projects/0.1/bids/{id}/` and a
+   * form body `action=seal` (verified live 2026-12-01: HTTP 200 `{"status":"success"}` and the bid then read back `sealed: true`,
+   * amount and period unchanged). That action is not in Freelancer's documentation, which lists accept, deny, retract, highlight and
+   * sponsor for the bid owner. Freelancer priced it at 0 USD (`GET /projects/0.1/bids/fees/`: `bid_sealed_price` 0, highlight 1).
    */
   sealed?: boolean | undefined;
 }
 
-export type BidOutcome = { kind: "placed"; freelancerBidId: number | null } | { kind: "simulated" };
+/**
+ * What the gateway did. `seal` is present only when sealing was asked for: `sealed` is whether Freelancer confirmed it (the seal
+ * call answered 200, or the bid was already sealed), and `error` says why not. A bid that could not be sealed is still placed.
+ */
+export type BidOutcome = { kind: "placed"; freelancerBidId: number | null; seal?: { sealed: boolean; error?: string } } | { kind: "simulated" };
 
 export interface BidGateway {
   /** Throws FlnError when Freelancer refuses or cannot be reached. Never returns "placed" unless Freelancer accepted the bid. */
@@ -74,8 +79,13 @@ export class LiveBidGateway implements BidGateway {
     const listSlot = await this.options.budget.acquire(subject, "list_bids");
     if (!listSlot.allowed) throw new LocalRateLimitError("list_bids", listSlot.retryAfterMs);
     const existing = await this.request(token, "GET", `/api/projects/0.1/bids/?projects%5B%5D=${bid.freelancerProjectId}&bidders%5B%5D=${bid.bidderId}&limit=1`, "list_bids");
-    const found = (existing as { result?: { bids?: { id?: unknown }[] } } | null)?.result?.bids?.[0]?.id;
-    if (typeof found === "number") return { kind: "placed", freelancerBidId: found };
+    const first = (existing as { result?: { bids?: { id?: unknown; sealed?: unknown }[] } } | null)?.result?.bids?.[0];
+    const found = first?.id;
+    if (typeof found === "number") {
+      // A retry after a lost answer: the bid exists. If sealing was asked for and it is still open, seal it now.
+      const seal = bid.sealed === true ? await this.seal(token, subject, found, first?.sealed === true) : undefined;
+      return { kind: "placed", freelancerBidId: found, ...(seal ? { seal } : {}) };
+    }
 
     const slot = await this.options.budget.acquire(subject, "bids");
     if (!slot.allowed) throw new LocalRateLimitError("bids", slot.retryAfterMs);
@@ -92,21 +102,46 @@ export class LiveBidGateway implements BidGateway {
         milestone_percentage: 100,
         description: bid.description,
         ...(bid.profileId ? { profile_id: bid.profileId } : {}),
-        ...(bid.sealed === true ? { sealed: true } : {}),
       },
     );
-    const id = (created as { result?: { id?: unknown } } | null)?.result?.id;
-    return { kind: "placed", freelancerBidId: typeof id === "number" ? id : null };
+    const result = (created as { result?: { id?: unknown; sealed?: unknown } } | null)?.result;
+    const id = typeof result?.id === "number" ? result.id : null;
+    // The bid is placed from here on. Sealing it is a second call that must never turn a placed bid into a failed one.
+    const seal = bid.sealed === true ? (id === null ? { sealed: false, error: "NO_BID_ID" } : await this.seal(token, subject, id, result?.sealed === true)) : undefined;
+    return { kind: "placed", freelancerBidId: id, ...(seal ? { seal } : {}) };
+  }
+
+  /** Seals one placed bid. Never throws: the bid stands whatever happens here. */
+  private async seal(token: string, subject: string, bidId: number, alreadySealed: boolean): Promise<{ sealed: boolean; error?: string }> {
+    if (alreadySealed) return { sealed: true };
+    try {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const slot = await this.options.budget.acquire(subject, "bids");
+        if (!slot.allowed) return { sealed: false, error: "LOCAL_RATE_LIMIT" };
+        try {
+          await this.request(token, "PUT", `/api/projects/0.1/bids/${bidId}/`, "bids", undefined, "action=seal");
+          return { sealed: true };
+        } catch (err) {
+          if (!(err instanceof FlnError)) throw err;
+          // A call that never reached Freelancer is tried once more; anything it answered is final.
+          if (err.status === null && attempt === 1) continue;
+          return { sealed: false, error: err.status === null ? err.message : `HTTP ${err.status}${err.errorCode ? ` ${err.errorCode}` : ""}` };
+        }
+      }
+    } catch {
+      /* the budget store or something unforeseen failed: the bid is placed all the same */
+    }
+    return { sealed: false, error: "UNEXPECTED" };
   }
 
   /** Errors carry the status and the API's own error fields only: never the token, the URL or the request body. */
-  private async request(token: string, method: "GET" | "POST", path: string, bucket: RateBucket, json?: unknown): Promise<unknown> {
+  private async request(token: string, method: "GET" | "POST" | "PUT", path: string, bucket: RateBucket, json?: unknown, form?: string): Promise<unknown> {
     let res: Response;
     try {
       res = await this.#fetch(new URL(path, this.options.baseUrl), {
         method,
-        headers: { "freelancer-oauth-v1": token, ...(json === undefined ? {} : { "content-type": "application/json" }) },
-        ...(json === undefined ? {} : { body: JSON.stringify(json) }),
+        headers: { "freelancer-oauth-v1": token, ...(json === undefined ? {} : { "content-type": "application/json" }), ...(form === undefined ? {} : { "content-type": "application/x-www-form-urlencoded" }) },
+        ...(json === undefined ? (form === undefined ? {} : { body: form }) : { body: JSON.stringify(json) }),
         signal: AbortSignal.timeout(this.options.timeoutMs ?? 30_000),
       });
     } catch (e) {

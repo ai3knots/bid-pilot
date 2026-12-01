@@ -4,8 +4,32 @@ import type { FreelancerReader } from "../../src/infra/freelancer/reader.js";
 import { toXlsx } from "../../src/infra/files/xlsx.js";
 import { fetchMyBids } from "../../src/infra/freelancer/projectsApi.js";
 import { EXPORT_HEADERS, exportRows, localStamp } from "../../src/modules/bids/bids.export.js";
+import { judgeSealed } from "../../src/modules/bids/bids.import.js";
 import type { BidRecord } from "../../src/modules/bids/index.js";
 import { seoPathFromLink } from "../../src/modules/projects/index.js";
+
+describe("judgeSealed: the list from Freelancer is the truth about which bids are sealed", () => {
+  const mine = [
+    { id: 1, freelancerBidId: 11, sealed: true },
+    { id: 2, freelancerBidId: 12, sealed: false },
+    { id: 3, freelancerBidId: 13, sealed: true },
+    { id: 4, freelancerBidId: 14, sealed: false },
+    { id: 5, freelancerBidId: 15, sealed: true },
+  ];
+  it("records a bid asked to be sealed but held open as open, a sealed one as sealed, and leaves the agreeing and the unlisted alone", () => {
+    const listed = [
+      { bidId: 11, sealed: false }, // asked sealed, held open
+      { bidId: 12, sealed: true }, // recorded open, held sealed
+      { bidId: 13, sealed: true }, // agrees
+      { bidId: 14, sealed: false }, // agrees
+      // 15 is not on the list: no judgement
+    ];
+    expect(judgeSealed({ listed, mine })).toEqual({ nowSealed: [2], nowOpen: [1] });
+  });
+  it("judges nothing for an empty list", () => {
+    expect(judgeSealed({ listed: [], mine })).toEqual({ nowSealed: [], nowOpen: [] });
+  });
+});
 
 describe("seoPathFromLink", () => {
   it("takes the path out of a freelancer.com project address, however it was pasted", () => {

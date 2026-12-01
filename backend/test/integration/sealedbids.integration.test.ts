@@ -1,8 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { RecordingBidGateway } from "../../src/infra/freelancer/bidGateway.js";
+import { RecordingBidGateway, type BidOutcome, type BidRequest } from "../../src/infra/freelancer/bidGateway.js";
 import { startWorld, type World } from "../helpers/world.js";
 
-const gateway = new RecordingBidGateway();
+/** Records like the recording gateway; with `next` set it answers as the live one would (placed, with what sealing did). */
+class SealingGateway extends RecordingBidGateway {
+  next: BidOutcome | undefined;
+  override place(accountId: number, bid: BidRequest): Promise<BidOutcome> {
+    const simulated = super.place(accountId, bid);
+    return this.next ? Promise.resolve(this.next) : simulated;
+  }
+}
+const gateway = new SealingGateway();
 let w: World;
 const A = () => `/api/v1/accounts/${w.accountId}`;
 const one = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await w.pool.query(sql, params)).rows[0] as T;
@@ -28,6 +36,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   gateway.recorded.length = 0;
+  gateway.next = undefined;
   await setSealed(false);
   await w.container.redis.del(`bp:bid:slot:${w.accountId}`);
 });
@@ -130,5 +139,53 @@ describe("sealed bids reach Freelancer only when the setting is on", () => {
     await processJob(job);
     expect(gateway.recorded[0]?.bid.sealed ?? false).toBe(false);
     expect(await bidRow(m.freelancerId)).toMatchObject({ sealed: false });
+  });
+});
+
+describe("what Freelancer did about sealing is what the bid records (verified live 2026-12-01: the seal is a second call)", () => {
+  const placed = (seal?: { sealed: boolean; error?: string }): BidOutcome => ({ kind: "placed", freelancerBidId: 555, ...(seal ? { seal } : {}) });
+  const sealFailures = async () => Number((await one<{ n: string }>("SELECT count(*) n FROM audit_log WHERE account_id = $1 AND action = 'bid.seal_failed'", [w.accountId])).n);
+
+  it("a bid Freelancer confirmed sealed is recorded sealed, and the bid is placed", async () => {
+    await setSealed(true);
+    gateway.next = placed({ sealed: true });
+    const m = await w.match();
+    const res = await w.api.post(`${A()}/projects/${m.projectId}/bids`).send({});
+    expect(res.status).toBe(201);
+    expect(await bidRow(m.freelancerId)).toMatchObject({ status: "placed", sealed: true });
+    expect(res.body.data.bid.sealed).toBe(true);
+  });
+
+  it("a bid that could not be sealed is still placed, is recorded open (not as asked for), and the failure is audited", async () => {
+    await setSealed(true);
+    const before = await sealFailures();
+    gateway.next = placed({ sealed: false, error: "HTTP 400 SOMETHING" });
+    const m = await w.match();
+    const res = await w.api.post(`${A()}/projects/${m.projectId}/bids`).send({});
+    expect(res.status).toBe(201);
+    expect(await bidRow(m.freelancerId)).toMatchObject({ status: "placed", sealed: false });
+    expect(res.body.data.bid.sealed).toBe(false);
+    expect(await sealFailures()).toBe(before + 1);
+    const audit = await one<{ details: { error: string; freelancerProjectId: number } }>("SELECT details FROM audit_log WHERE account_id = $1 AND action = 'bid.seal_failed' ORDER BY id DESC LIMIT 1", [w.accountId]);
+    expect(audit.details).toMatchObject({ error: "HTTP 400 SOMETHING", freelancerProjectId: m.freelancerId });
+  });
+
+  it("autobid records it the same way", async () => {
+    await setSealed(true);
+    gateway.next = placed({ sealed: true });
+    const m = await w.match();
+    expect(await processJob(await autobidJob(m))).toEqual({ done: true });
+    expect(await bidRow(m.freelancerId)).toMatchObject({ status: "placed", sealed: true });
+  });
+
+  it("with the setting off nothing is asked, nothing is reported, and a failed-seal audit is never written", async () => {
+    const before = await sealFailures();
+    gateway.next = placed();
+    const m = await w.match();
+    const res = await w.api.post(`${A()}/projects/${m.projectId}/bids`).send({});
+    expect(res.status).toBe(201);
+    expect(gateway.recorded.at(-1)?.bid.sealed ?? false).toBe(false);
+    expect(await bidRow(m.freelancerId)).toMatchObject({ status: "placed", sealed: false });
+    expect(await sealFailures()).toBe(before);
   });
 });

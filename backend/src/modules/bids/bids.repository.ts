@@ -157,7 +157,7 @@ export class BidsRepository {
     return row ?? null;
   }
 
-  async finish(exec: Executor, id: number, outcome: { status: BidStatus; freelancerBidId?: number | null | undefined; errorCode?: string | null | undefined; placedAt?: Date | null | undefined }): Promise<void> {
+  async finish(exec: Executor, id: number, outcome: { status: BidStatus; freelancerBidId?: number | null | undefined; errorCode?: string | null | undefined; placedAt?: Date | null | undefined; sealed?: boolean | undefined }): Promise<void> {
     await exec.update(bids).set(compact(outcome)).where(eq(bids.id, id));
   }
 
@@ -242,12 +242,18 @@ export class BidsRepository {
   }
 
   /** The bids BidPilot placed (not read back from Freelancer) since a moment that have a Freelancer bid id, to check they still exist there. */
-  async placedWithFreelancerIdSince(exec: Executor, accountId: number, since: Date): Promise<{ id: number; freelancerBidId: number; placedAt: Date; vanishedAt: Date | null; withdrawnAt: Date | null }[]> {
+  async placedWithFreelancerIdSince(exec: Executor, accountId: number, since: Date): Promise<{ id: number; freelancerBidId: number; placedAt: Date; vanishedAt: Date | null; withdrawnAt: Date | null; sealed: boolean }[]> {
     const rows = await exec
-      .select({ id: bids.id, freelancerBidId: bids.freelancerBidId, placedAt: bids.placedAt, vanishedAt: bids.vanishedAt, withdrawnAt: bids.withdrawnAt })
+      .select({ id: bids.id, freelancerBidId: bids.freelancerBidId, placedAt: bids.placedAt, vanishedAt: bids.vanishedAt, withdrawnAt: bids.withdrawnAt, sealed: bids.sealed })
       .from(bids)
       .where(and(eq(bids.accountId, accountId), eq(bids.status, "placed"), sql`${bids.source} <> 'external'`, isNotNull(bids.freelancerBidId), isNotNull(bids.placedAt), gte(bids.placedAt, since)));
-    return rows.flatMap((r) => (r.freelancerBidId !== null && r.placedAt !== null ? [{ id: r.id, freelancerBidId: r.freelancerBidId, placedAt: r.placedAt, vanishedAt: r.vanishedAt, withdrawnAt: r.withdrawnAt }] : []));
+    return rows.flatMap((r) => (r.freelancerBidId !== null && r.placedAt !== null ? [{ id: r.id, freelancerBidId: r.freelancerBidId, placedAt: r.placedAt, vanishedAt: r.vanishedAt, withdrawnAt: r.withdrawnAt, sealed: r.sealed }] : []));
+  }
+
+  /** Sets `sealed` on these bids to what Freelancer says, so the history shows what happened and not what was asked for. */
+  async setSealed(exec: Executor, ids: readonly number[], sealed: boolean): Promise<void> {
+    if (!ids.length) return;
+    await exec.update(bids).set({ sealed }).where(inArray(bids.id, [...ids]));
   }
 
   async markVanished(exec: Executor, ids: readonly number[], at: Date | null): Promise<void> {

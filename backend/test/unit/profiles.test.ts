@@ -184,9 +184,9 @@ describe("reading the model's answer", () => {
 });
 
 describe("the live bid gateway and the profile", () => {
-  const sent: { method: string; url: string; body: Record<string, unknown> | null }[] = [];
+  const sent: { method: string; url: string; body: Record<string, unknown> | null; raw: string | null }[] = [];
   const fakeFetch = ((url: URL, init: RequestInit) => {
-    sent.push({ method: String(init.method), url: String(url), body: typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null });
+    sent.push({ method: String(init.method), url: String(url), body: typeof init.body === "string" && init.method === "POST" ? (JSON.parse(init.body) as Record<string, unknown>) : null, raw: typeof init.body === "string" ? init.body : null });
     return Promise.resolve(new Response(JSON.stringify(init.method === "POST" ? { result: { id: 77 } } : { result: { bids: [] } }), { status: 200 }));
   }) as unknown as typeof fetch;
   const gateway = new LiveBidGateway({ baseUrl: "https://example.invalid", tokenFor: () => Promise.resolve("t"), budget: { acquire: () => Promise.resolve({ allowed: true, retryAfterMs: 0 }), observe: () => Promise.resolve() } as never, fetchImpl: fakeFetch });
@@ -206,14 +206,17 @@ describe("the live bid gateway and the profile", () => {
     }
   });
 
-  it("sends sealed: true only when the bid is to be sealed, and no sealed field otherwise", async () => {
+  it("never sends a sealed field with the bid (Freelancer ignores it); a bid to be sealed is sealed by a second call, and no other bid is", async () => {
     sent.length = 0;
     await gateway.place(1, { ...bid, sealed: true });
-    expect(sent.find((s) => s.method === "POST")?.body).toMatchObject({ project_id: 5, sealed: true });
+    expect(Object.keys(sent.find((s) => s.method === "POST")?.body ?? {})).not.toContain("sealed");
+    const put = sent.find((s) => s.method === "PUT");
+    expect(put?.url).toBe("https://example.invalid/api/projects/0.1/bids/77/");
+    expect(put?.raw).toBe("action=seal");
     for (const sealed of [undefined, false]) {
       sent.length = 0;
       await gateway.place(1, { ...bid, ...(sealed === undefined ? {} : { sealed }) });
-      expect(Object.keys(sent.find((s) => s.method === "POST")?.body ?? {})).not.toContain("sealed");
+      expect(sent.some((s) => s.method === "PUT")).toBe(false);
     }
   });
 });

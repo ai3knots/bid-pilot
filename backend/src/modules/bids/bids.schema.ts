@@ -45,8 +45,9 @@ export const bids = pgTable(
     /** Employer review count (entire history) at bid time; null when Freelancer did not send one. */
     clientReviewCount: integer("client_review_count"),
     /**
-     * A sealed bid (Freelancer hides its amount from other bidders). For bids BidPilot makes it records what was asked for
-     * when the bid was made (the account's `bid_settings.sealed_bids`); for imported bids it is what Freelancer says.
+     * A sealed bid (Freelancer hides its amount from other bidders). Reserved as what the account's `bid_settings.sealed_bids` asked
+     * for; once the bid really went out it becomes what Freelancer confirmed (the seal call answered 200), and the bid import keeps
+     * it equal to the `sealed` flag on Freelancer's own list. A simulated bid keeps what was asked for. For imported bids it is what Freelancer says.
      */
     sealed: boolean("sealed").notNull().default(false),
     /**
@@ -111,8 +112,8 @@ export const bids = pgTable(
 /**
  * Settings that apply to every bid an account makes, by autobid or by hand. One row per account; no row means the defaults
  * (nothing sealed, template bids allowed). `aiOnly`: every bid the account makes by itself or with a quick bid must be an
- * AI proposal; when the AI cannot write one the bid is not made (no template stands in). `sealedBids` is the person's answer to "Do you have unlimited sealed bids?": when true, each bid is sent
- * as a sealed bid. BidPilot cannot check Freelancer's allowance, so it takes the person's word for it.
+ * AI proposal; when the AI cannot write one the bid is not made (no template stands in). `sealedBids`: when true, each bid is sealed
+ * right after it is placed (a second call to Freelancer, free according to its fee list).
  */
 export const bidSettings = pgTable("bid_settings", {
   accountId: bigint("account_id", { mode: "number" })

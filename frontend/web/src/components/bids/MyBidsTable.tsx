@@ -153,7 +153,7 @@ export function MyBidsTable({ rows, onViewBid }: { rows: BidRow[]; onViewBid: (i
                         {kind.label}
                       </Badge>
                       {b.sealed ? (
-                        <Badge size="sm" variant="subtle" colorPalette="purple" title="Sent as a sealed bid. This records what was asked for; Freelancer decides whether it was sealed.">
+                        <Badge size="sm" variant="subtle" colorPalette="purple" title="Sealed: the amount is hidden from other bidders.">
                           Sealed
                         </Badge>
                       ) : null}

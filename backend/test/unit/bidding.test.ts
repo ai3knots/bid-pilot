@@ -201,6 +201,95 @@ describe("LiveBidGateway (with a fake fetch: nothing here reaches Freelancer)", 
     await expect(g.place(7, REQUEST)).rejects.toBeInstanceOf(LocalRateLimitError);
     expect(calls).toHaveLength(0);
   });
+
+  describe("sealing: the bid is created, then sealed with PUT action=seal (verified live 2026-12-01)", () => {
+    const SEALED = { ...REQUEST, sealed: true };
+    const created = (init: RequestInit) => (init.method === "GET" ? json(200, { result: { bids: [] } }) : json(200, { result: { id: 777, sealed: false } }));
+
+    it("posts the bid WITHOUT a sealed field, then seals it with a form body, and says it is sealed", async () => {
+      const { calls, gateway: g } = gateway((_u, init) => (init.method === "PUT" ? json(200, { status: "success" }) : created(init)));
+      expect(await g.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 777, seal: { sealed: true } });
+      expect(calls.map((c) => c.init.method)).toEqual(["GET", "POST", "PUT"]);
+      expect(JSON.parse(calls[1]?.init.body as string)).not.toHaveProperty("sealed");
+      expect(calls[2]?.url.pathname).toBe("/api/projects/0.1/bids/777/");
+      expect(calls[2]?.init.body).toBe("action=seal");
+      const headers = calls[2]?.init.headers as Record<string, string>;
+      expect(headers["content-type"]).toBe("application/x-www-form-urlencoded");
+      expect(headers["freelancer-oauth-v1"]).toBe(TOKEN);
+    });
+
+    it("does not seal when it was not asked to, and reports nothing about sealing", async () => {
+      const { calls, gateway: g } = gateway((_u, init) => created(init));
+      expect(await g.place(7, REQUEST)).toEqual({ kind: "placed", freelancerBidId: 777 });
+      expect(calls.map((c) => c.init.method)).toEqual(["GET", "POST"]);
+    });
+
+    it("a refused seal never fails the bid: it is placed, open, and the reason is reported", async () => {
+      const { gateway: g } = gateway((_u, init) => (init.method === "PUT" ? json(400, { error_code: "ProjectExceptionCodes.SOMETHING", message: "no" }) : created(init)));
+      expect(await g.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 777, seal: { sealed: false, error: "HTTP 400 ProjectExceptionCodes.SOMETHING" } });
+    });
+
+    it("a seal call that never reached Freelancer is tried once more, then reported; the bid still stands", async () => {
+      let puts = 0;
+      const { gateway: g } = gateway((_u, init) => {
+        if (init.method !== "PUT") return created(init);
+        puts++;
+        throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+      });
+      const out = await g.place(7, SEALED);
+      expect(puts).toBe(2);
+      expect(out).toMatchObject({ kind: "placed", freelancerBidId: 777, seal: { sealed: false, error: expect.stringContaining("ECONNRESET") } });
+    });
+
+    it("a second try that works seals the bid", async () => {
+      let puts = 0;
+      const { gateway: g } = gateway((_u, init) => {
+        if (init.method !== "PUT") return created(init);
+        if (++puts === 1) throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+        return json(200, { status: "success" });
+      });
+      expect(await g.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 777, seal: { sealed: true } });
+    });
+
+    it("our own budget running out after the bid was placed leaves it open without failing it", async () => {
+      let acquired = 0;
+      const limited = { acquire: () => Promise.resolve({ allowed: ++acquired <= 2, retryAfterMs: 1000 }), observe: () => Promise.resolve() } as unknown as RateBudget;
+      const calls: string[] = [];
+      const fetchImpl = ((_u: URL, init: RequestInit) => (calls.push(init.method ?? ""), Promise.resolve(created(init)))) as unknown as typeof fetch;
+      const g = new LiveBidGateway({ baseUrl: "https://example.test", tokenFor: () => Promise.resolve(TOKEN), budget: limited, fetchImpl });
+      expect(await g.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 777, seal: { sealed: false, error: "LOCAL_RATE_LIMIT" } });
+      expect(calls).toEqual(["GET", "POST"]);
+    });
+
+    it("anything unforeseen while sealing (the budget store down) still leaves a placed bid", async () => {
+      let acquired = 0;
+      const broken = { acquire: () => (++acquired <= 2 ? Promise.resolve({ allowed: true, retryAfterMs: 0 }) : Promise.reject(new Error("redis is down"))), observe: () => Promise.resolve() } as unknown as RateBudget;
+      const fetchImpl = ((_u: URL, init: RequestInit) => Promise.resolve(created(init))) as unknown as typeof fetch;
+      const g = new LiveBidGateway({ baseUrl: "https://example.test", tokenFor: () => Promise.resolve(TOKEN), budget: broken, fetchImpl });
+      expect(await g.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 777, seal: { sealed: false, error: "UNEXPECTED" } });
+    });
+
+    it("a bid Freelancer already returns as sealed is not sealed again", async () => {
+      const { calls, gateway: g } = gateway((_u, init) => (init.method === "GET" ? json(200, { result: { bids: [] } }) : json(200, { result: { id: 778, sealed: true } })));
+      expect(await g.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 778, seal: { sealed: true } });
+      expect(calls.map((c) => c.init.method)).toEqual(["GET", "POST"]);
+    });
+
+    it("a retry that finds the bid already placed seals it if it is still open, and leaves it if it is sealed", async () => {
+      const open = gateway((_u, init) => (init.method === "PUT" ? json(200, { status: "success" }) : json(200, { result: { bids: [{ id: 123, sealed: false }] } })));
+      expect(await open.gateway.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 123, seal: { sealed: true } });
+      expect(open.calls.map((c) => c.init.method)).toEqual(["GET", "PUT"]);
+      const done = gateway(() => json(200, { result: { bids: [{ id: 123, sealed: true }] } }));
+      expect(await done.gateway.place(7, SEALED)).toEqual({ kind: "placed", freelancerBidId: 123, seal: { sealed: true } });
+      expect(done.calls.map((c) => c.init.method)).toEqual(["GET"]);
+    });
+
+    it("never puts the token, the proposal or the URL in what it reports about a failed seal", async () => {
+      const { gateway: g } = gateway((_u, init) => (init.method === "PUT" ? json(403, { error_code: "X", message: `secret ${TOKEN}` }) : created(init)));
+      const out = await g.place(7, SEALED);
+      expect(JSON.stringify(out)).not.toMatch(new RegExp(`${TOKEN}|A proposal text|example\\.test`));
+    });
+  });
 });
 
 describe("allowance window", () => {

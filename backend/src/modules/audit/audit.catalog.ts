@@ -86,6 +86,7 @@ const RULES: Record<string, Rule> = {
   // What Freelancer answered to a bid that is about the account, or about what was sent (not about one project)
   "bid.account_stopped": { importance: "important", kind: "login-fail", message: (d) => `Auto bidding stopped: Freelancer refused a bid because of the account${text(d["code"]) ? ` (${text(d["code"])})` : ""}` },
   "bid.rejected_content": { importance: "important", kind: "login-fail", message: (d) => `Freelancer rejected what a bid contained${text(d["code"]) ? ` (${text(d["code"])})` : ""}; check the templates` },
+  "bid.seal_failed": { importance: "important", kind: "bidding", message: (d) => `A bid was placed but could not be sealed${text(d["error"]) ? ` (${text(d["error"])})` : ""}; it stands as an open bid` },
   "bid.vanished": { importance: "other", kind: "bidding", message: () => "A placed bid is no longer on Freelancer (its project was deleted)" },
   "token.expired": { importance: "important", kind: "expiring", message: () => "Freelancer token expired" },
 
