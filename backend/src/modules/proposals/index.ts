@@ -1,4 +1,6 @@
 export { assembleProposal, selectSkill } from "./assemble.js";
+export { pickAiTemplate } from "./pick.js";
+export type { AiPick, CoveringTemplate } from "./pick.js";
 export type { AccountSkill, AssembleInput, AssembleResult, CategoryInput, ProjectSkill, SkillSelection, TemplateInput } from "./assemble.js";
 export { buildAiPrompt, buildWizardDraft, checkAiProposal, cleanModelOutput, neutralise } from "./ai.js";
 export type { AiCheckOptions, AiPromptInput, AiTemplateInput, Prompt, WizardAnswers, WizardDraft } from "./ai.js";

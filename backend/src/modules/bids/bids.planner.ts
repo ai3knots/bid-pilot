@@ -6,11 +6,11 @@ import { LlmError, type LlmGateway } from "../../infra/llm/gateway.js";
 import { seededRng, type Rng } from "../../shared/domain/random.js";
 import { UpstreamError } from "../../shared/errors/appError.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
-import type { AiTemplatesService } from "../ai-templates/index.js";
+import type { AiTemplateView, AiTemplatesService } from "../ai-templates/index.js";
 import type { MatchingService } from "../matching/index.js";
 import { PricingError, computeBidPrice, resolvePeriod, type PriceSource, type PricingService } from "../pricing/index.js";
 import type { ClientFacts, ProjectFacts, SuggestedBid } from "../projects/index.js";
-import { assembleProposal, buildAiPrompt, checkAiProposal, checkProposalQuality, cleanModelOutput, selectSkill, type AccountSkill } from "../proposals/index.js";
+import { assembleProposal, buildAiPrompt, checkAiProposal, checkProposalQuality, cleanModelOutput, pickAiTemplate, selectSkill, type AccountSkill } from "../proposals/index.js";
 import type { SkillsService } from "../skills/index.js";
 import type { TemplatesService } from "../templates/index.js";
 import type { BidsRepository } from "./bids.repository.js";
@@ -72,12 +72,12 @@ type AiAttempt =
   | { ok: false; reason: "LLM_BUDGET" | "LLM_ERROR" | "AI_TEMPLATE_UNRESOLVED" | "AI_QUALITY"; detail: string };
 
 /** Why an AI-only account got no AI proposal, in words (it follows "this account bids with AI only, and"). */
-function aiOnlyReason(attempt: Exclude<AiAttempt, { ok: true }>, skillName: string): string {
+function aiOnlyReason(attempt: Exclude<AiAttempt, { ok: true }>, noAiTemplate: string): string {
   switch (attempt.reason) {
     case "NOT_CONFIGURED":
       return "no AI provider is configured";
     case "NO_AI_TEMPLATE":
-      return `no AI template is written for "${skillName}"`;
+      return noAiTemplate;
     case "FILTERS":
       return "the project does not pass the account's AI bid filters";
     default:
@@ -124,10 +124,12 @@ export class BidPlanner {
     // same pick the real bid makes, seeded by the project so a card shows the same price every time; an account with no
     // priority order picks at random when it really bids, so this is an estimate.
     const accountSkills = (await this.skills.list(accountId)).map((s): AccountSkill => ({ id: s.skillId, name: s.name, state: s.state, enabled: s.enabled, priority: s.priority }));
+    const aiTemplates = await this.aiTemplatesFor(accountId);
     const focusOf = new Map<number, number | undefined>();
     for (const project of list) {
       const picked = selectSkill(project.skills, accountSkills, seededRng(project.freelancerProjectId));
-      focusOf.set(project.freelancerProjectId, picked.ok ? picked.skill.id : undefined);
+      const ai = picked.ok ? pickAiTemplate(aiTemplates, picked.matching, accountSkills, seededRng(project.freelancerProjectId)) : null;
+      focusOf.set(project.freelancerProjectId, picked.ok ? (ai?.skill.id ?? picked.skill.id) : undefined);
     }
     const [scoped, priceRules, currencyRules, periodRules] = await Promise.all([this.pricing.scopedFor(accountId, [...focusOf.values()].filter((v): v is number => v !== undefined)), this.pricing.listPriceRules(accountId), this.pricing.listCurrencyPriceRules(accountId), this.pricing.listPeriodRules(accountId)]);
     return list.map((project) => {
@@ -187,8 +189,13 @@ export class BidPlanner {
     const skillView: AccountSkill[] = accountSkills.map((s) => ({ id: s.skillId, name: s.name, state: s.state, enabled: s.enabled, priority: s.priority }));
 
     // One skill drives the bid, chosen once so an AI attempt and a template fallback talk about the same thing.
-    const selection = selectSkill(project.skills, skillView, rng, opts.skillId);
-    if (!selection.ok) return { ok: false, reason: selection.reason === "excluded_skill" ? "EXCLUDED_SKILL" : "NO_MATCHING_SKILL", detail: selection.detail };
+    const drawn = selectSkill(project.skills, skillView, rng, opts.skillId);
+    if (!drawn.ok) return { ok: false, reason: drawn.reason === "excluded_skill" ? "EXCLUDED_SKILL" : "NO_MATCHING_SKILL", detail: drawn.detail };
+    // When AI may write the bid, the template is chosen first: the one covering the most of the project's skills, with the focus
+    // skill taken from inside it, so a draw can never land on a skill without a template while another skill has one.
+    const aiPick = mode === "basic" ? null : pickAiTemplate(await this.aiTemplatesFor(account.id), drawn.matching, skillView, rng, opts.skillId);
+    let selection = aiPick ? { ...drawn, skill: aiPick.skill } : drawn;
+    const noAiTemplate = opts.skillId === undefined ? "no AI template is written for any of the project's skills" : `no AI template is written for "${drawn.skill.name}"`;
 
     let proposal: { text: string; kind: "ai" | "basic"; templateIds: number[]; ai?: AiUsage; quality: { ok: boolean; issues: { code: string; message: string }[] } } | undefined;
     let fallback: { reason: string; detail: string } | undefined;
@@ -203,18 +210,18 @@ export class BidPlanner {
       // keeping mode="ai" failures and NO_MATCHING_TEMPLATE free of extra bid-info calls.
       const canParallelBidInfo = mode === "auto" && !aiOnly && !prefetchedBidInfo && assembly.templates.some((t) => t.skillIds.includes(selection.skill.id));
       const [attempt, fetchedBidInfo] = canParallelBidInfo
-        ? await Promise.all([this.tryAi(account, project, client, selection, rng, false), this.readBidInfo(account, project)])
-        : [await this.tryAi(account, project, client, selection, rng, mode === "ai"), undefined];
+        ? await Promise.all([this.tryAi(account, project, client, selection, aiPick?.template, false), this.readBidInfo(account, project)])
+        : [await this.tryAi(account, project, client, selection, aiPick?.template, mode === "ai"), undefined];
       if (fetchedBidInfo) prefetchedBidInfo = fetchedBidInfo;
 
       if (attempt.ok) {
         proposal = { text: attempt.text, kind: "ai", templateIds: [], ai: attempt.ai, quality: attempt.quality };
       } else if (aiOnly) {
-        return { ok: false, reason: attempt.reason === "NO_AI_TEMPLATE" ? "NO_AI_TEMPLATE" : "AI_UNAVAILABLE", detail: `this account bids with AI only, and ${aiOnlyReason(attempt, selection.skill.name)}` };
+        return { ok: false, reason: attempt.reason === "NO_AI_TEMPLATE" ? "NO_AI_TEMPLATE" : "AI_UNAVAILABLE", detail: `this account bids with AI only, and ${aiOnlyReason(attempt, noAiTemplate)}` };
       } else if (mode === "ai") {
         // Asked for AI explicitly: say why it cannot be had, rather than quietly handing back something else.
         return attempt.reason === "NO_AI_TEMPLATE"
-          ? { ok: false, reason: "NO_AI_TEMPLATE", detail: `no AI template is written for "${selection.skill.name}"` }
+          ? { ok: false, reason: "NO_AI_TEMPLATE", detail: noAiTemplate }
           : { ok: false, reason: "AI_UNAVAILABLE", detail: "detail" in attempt ? attempt.detail : "AI proposals are not available for this project" };
       } else if ("detail" in attempt) {
         fallback = { reason: attempt.reason, detail: attempt.detail }; // AI was tried and failed: the bid still goes out, from templates
@@ -222,6 +229,11 @@ export class BidPlanner {
     }
 
     if (!proposal) {
+      // The AI's skill may have no basic template. Rather than refuse, write the template bid around a skill that has one.
+      if (opts.skillId === undefined && !assembly.templates.some((t) => t.skillIds.includes(selection.skill.id))) {
+        const withTemplate = selectSkill(project.skills, skillView, rng, undefined, new Set(assembly.templates.flatMap((t) => t.skillIds)));
+        if (withTemplate.ok) selection = withTemplate;
+      }
       const assembled = assembleProposal({
         categories: assembly.categories,
         templates: assembly.templates,
@@ -262,19 +274,21 @@ export class BidPlanner {
     };
   }
 
+  /** The account's AI templates, or none when AI proposals are not configured (the skill draw is then left as it always was). */
+  private async aiTemplatesFor(accountId: number): Promise<AiTemplateView[]> {
+    if (!this.options.llm) return [];
+    return (await this.aiTemplates.list(accountId, { sort: "createdAt", order: "asc", page: 1, pageSize: 100 })).rows;
+  }
+
   /**
    * One attempt at an AI proposal. It is skipped quietly when it does not apply (not configured, no AI template for the
    * skill, or the project does not meet the account's AI filters, PRD FR-120) and reported as a failure when it was tried
    * and did not work (a provider error, the hourly ceiling, an unfilled placeholder, a proposal that failed the guard).
    * `explicit` is true when the person asked for AI: the account's AI filters then do not decide, the person did.
    */
-  private async tryAi(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, selection: { skill: { id: number; name: string }; matching: { id: number; name: string }[] }, rng: Rng, explicit: boolean): Promise<AiAttempt> {
+  private async tryAi(account: AccountRecord, project: ProjectFacts, client: ClientFacts | null, selection: { skill: { id: number; name: string }; matching: { id: number; name: string }[] }, template: AiTemplateView | undefined, explicit: boolean): Promise<AiAttempt> {
     const llm = this.options.llm;
     if (!llm) return { ok: false, reason: "NOT_CONFIGURED" };
-
-    const candidates = await this.aiTemplates.forSkill(account.id, selection.skill.id);
-    if (!candidates.length) return { ok: false, reason: "NO_AI_TEMPLATE" };
-    const template = candidates[Math.floor(rng() * candidates.length)] ?? candidates[0];
     if (!template) return { ok: false, reason: "NO_AI_TEMPLATE" };
 
     if (!explicit) {

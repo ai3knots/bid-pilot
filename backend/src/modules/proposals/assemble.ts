@@ -42,8 +42,10 @@ export type SkillSelection =
  *  - Eligible skills are the project's skills that are included and enabled on the account (FR-018: one is enough).
  *  - The highest-priority eligible skill is used when any has a priority; otherwise one is picked at random (FR-016).
  *  - When the user clicks a specific skill (PRD section 3.14), that skill is used if it is one of the eligible ones.
+ *  - `prefer` narrows the draw to those skills when any eligible skill is among them (the ones there is a template for); with
+ *    none among them it changes nothing. `matching` always lists every eligible skill.
  */
-export function selectSkill(projectSkills: readonly ProjectSkill[], accountSkills: readonly AccountSkill[], rng: Rng = Math.random, chosenSkillId?: number): SkillSelection {
+export function selectSkill(projectSkills: readonly ProjectSkill[], accountSkills: readonly AccountSkill[], rng: Rng = Math.random, chosenSkillId?: number, prefer?: ReadonlySet<number>): SkillSelection {
   const excluded = new Set(accountSkills.filter((s) => s.state === "excluded").map((s) => s.id));
   const blocked = projectSkills.filter((s) => excluded.has(s.id));
   if (blocked.length) return { ok: false, reason: "excluded_skill", detail: blocked.map((s) => s.name).join(", ") };
@@ -58,8 +60,10 @@ export function selectSkill(projectSkills: readonly ProjectSkill[], accountSkill
     return { ok: true, skill: chosen, matching };
   }
 
-  const prioritised = matching.filter((s) => usable.get(s.id)?.priority != null);
-  let pool = matching;
+  const preferred = prefer ? matching.filter((s) => prefer.has(s.id)) : [];
+  const drawFrom = preferred.length ? preferred : matching;
+  const prioritised = drawFrom.filter((s) => usable.get(s.id)?.priority != null);
+  let pool = drawFrom;
   if (prioritised.length) {
     const best = Math.min(...prioritised.map((s) => usable.get(s.id)?.priority ?? Infinity));
     pool = prioritised.filter((s) => usable.get(s.id)?.priority === best);
