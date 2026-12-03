@@ -231,6 +231,8 @@ export interface SearchQuery {
   maxPages?: number | undefined;
   /** Only projects last updated at or after this moment (`from_time`). */
   updatedSince?: Date | undefined;
+  /** Only projects carrying one of these upgrades (`project_upgrades[]`, for example "NDA"; verified live 2026-12-03 with no skill filter). */
+  upgrades?: readonly string[] | undefined;
   /** Restrict to these project types (`project_types[]`). Leave out, or pass both, for no restriction. */
   projectTypes?: readonly ("fixed" | "hourly")[] | undefined;
 }
@@ -262,6 +264,7 @@ export async function searchActiveProjects(reader: FreelancerReader, query: Sear
       compact: true,
       ...(query.updatedSince ? { from_time: Math.floor(query.updatedSince.getTime() / 1000) } : {}),
       ...(onlyType ? { project_types: onlyType } : {}),
+      ...(query.upgrades?.length ? { project_upgrades: query.upgrades } : {}),
     });
     pages++;
     rateLimitRemaining = res.rateLimit.remaining;

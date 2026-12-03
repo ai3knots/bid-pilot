@@ -42,6 +42,8 @@ async function main(): Promise<void> {
     else if (token.generatedAt === null) logger.info("the poller's system token has no known generation date (set INGEST_FLN_TOKEN_GENERATED_AT to get an expiry warning)");
   };
   warnAboutSystemToken();
+  // Say at once whether the NDA alert mail will work, rather than when the first alert fails.
+  void services.ndaAlerts?.checkMail();
   const tokenWarning = setInterval(warnAboutSystemToken, 6 * 3_600_000);
   tokenWarning.unref();
 

@@ -126,6 +126,10 @@ export class BidsController {
     sendData(res, await this.service.updateSettings(getAuth(res).userId, getAccount(res).id, body));
   };
 
+  ndaSigner = async (_req: Request, res: Response): Promise<void> => {
+    sendData(res, { signer: await this.service.ndaSigner(getAccount(res).id) });
+  };
+
   allowance = async (_req: Request, res: Response): Promise<void> => {
     sendData(res, await this.service.allowance(getAccount(res)));
   };
@@ -146,6 +150,6 @@ export class BidsController {
       key = parsed.data;
     }
     const result = await this.manual.place(getAuth(res).userId, getAccount(res), params.projectId, body, key);
-    sendData(res, { bid: result.bid, simulated: result.simulated, replayed: result.replayed }, {}, result.replayed ? 200 : 201);
+    sendData(res, { bid: result.bid, simulated: result.simulated, replayed: result.replayed, nda: result.nda ?? null }, {}, result.replayed ? 200 : 201);
   };
 }

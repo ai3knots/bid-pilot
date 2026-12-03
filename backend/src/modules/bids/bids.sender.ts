@@ -1,4 +1,4 @@
-import type { BidGateway } from "../../infra/freelancer/bidGateway.js";
+import type { BidGateway, NdaOutcome, NdaSignature } from "../../infra/freelancer/bidGateway.js";
 import { classifyBidError, failureCode, failureMessage, type BidFailure } from "../../infra/freelancer/classify.js";
 import type { AccountRecord, AccountsService } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
@@ -61,6 +61,11 @@ export class BidSender {
     now?: () => Date,
   ) {
     this.now = now ?? (() => new Date());
+  }
+
+  /** Passes a signature a person asked for to Freelancer (or to the recorder while bids are simulated). */
+  signNda(accountId: number, signature: NdaSignature): Promise<NdaOutcome> {
+    return this.gateway.signNda(accountId, signature);
   }
 
   async send(account: AccountRecord, bidId: number, request: SendRequest): Promise<SendResult> {

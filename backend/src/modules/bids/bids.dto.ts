@@ -64,6 +64,24 @@ export const projectParams = z.object({ projectId: z.coerce.number().int().posit
 const mode = z.enum(["auto", "ai", "basic"]);
 export const previewBody = z.object({ skillId: z.number().int().positive().optional(), mode: mode.optional() }).optional().default({});
 
+const signerText = (min: number, max: number) => z.string().trim().min(min).max(max);
+
+/**
+ * Signs the project's NDA in the account's name before bidding. `accept` must be the literal true: the person's statement
+ * that they read the NDA and agree to sign it.
+ */
+const ndaSignature = z
+  .object({
+    accept: z.literal(true),
+    fullName: signerText(2, 100),
+    address: signerText(3, 200),
+    city: signerText(2, 100),
+    state: signerText(1, 100),
+    phone: z.string().trim().regex(/^\+?[0-9][0-9 ()./-]{4,28}[0-9]$/, "must be a phone number"),
+    country: signerText(2, 60),
+  })
+  .strict();
+
 /**
  * Place Bid sends `{}`; a skill link sends `skillId`; Customize sends the text and/or price it edited. Anything left out
  * is generated from the account's templates and pricing rules. Prices are in the project's own currency.
@@ -75,6 +93,7 @@ export const placeBidBody = z
     periodDays: z.number().int().min(1).max(365).optional(),
     text: z.string().trim().min(1).max(5000).optional(),
     mode: mode.optional(),
+    nda: ndaSignature.optional(),
   })
   .optional()
   .default({});

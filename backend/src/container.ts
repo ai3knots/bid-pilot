@@ -13,6 +13,7 @@ import { createLlmGateway } from "./infra/llm/factory.js";
 import type { LlmGateway } from "./infra/llm/gateway.js";
 import type { Closer } from "./infra/http/shutdown.js";
 import { createLogger, type Logger } from "./infra/logging/logger.js";
+import { SmtpMailer, type Mailer } from "./infra/mail/mailer.js";
 import { BidQueue } from "./infra/queue/bidQueue.js";
 import { AttemptLimiter } from "./infra/redis/attemptLimiter.js";
 import { BidCoordinator } from "./infra/redis/bidCoordinator.js";
@@ -35,6 +36,7 @@ import { FiltersRepository, FiltersService } from "./modules/filters/index.js";
 import { HealthService } from "./modules/health/index.js";
 import { IngestRepository, IngestService, type DecisionListener, type IngestSettings } from "./modules/ingest/index.js";
 import { MatchingRepository, MatchingService } from "./modules/matching/index.js";
+import { NdaAlertService, NdaAlertsRepository } from "./modules/nda-alerts/index.js";
 import { NotificationService, SseHub } from "./modules/notifications/index.js";
 import { Orchestrator } from "./modules/orchestrator/index.js";
 import { PricingRepository, PricingService } from "./modules/pricing/index.js";
@@ -71,6 +73,8 @@ export interface Services {
   externalBids: ExternalBidImporter;
   notifications: NotificationService;
   admin: AdminService;
+  /** Present only in a process given NDA_ALERT_EMAIL and the SMTP settings (the ingest worker). */
+  ndaAlerts: NdaAlertService | undefined;
 }
 
 export interface Container {
@@ -102,6 +106,8 @@ export interface ContainerOverrides {
   readers?: ReaderFactory;
   /** Tests inject a recorder or a fake gateway. */
   gateway?: BidGateway;
+  /** Tests inject a mailbox. Production builds an SMTP mailer from SMTP_HOST. */
+  mailer?: Mailer;
   /** Tests inject a scripted language model. Production builds one from LLM_PROVIDER (none by default). */
   llm?: LlmGateway;
   /** Receives every project that passes both matching stages, in addition to the orchestrator when it is present. */
@@ -291,6 +297,17 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     },
   };
 
+  // Email about NDA projects: on only where someone to tell and a way to send are both configured.
+  const mailer =
+    overrides.mailer ??
+    (env.SMTP_HOST ? new SmtpMailer({ host: env.SMTP_HOST, port: env.SMTP_PORT, username: env.SMTP_USERNAME, password: env.SMTP_PASSWORD, from: env.SMTP_FROM ?? env.SMTP_USERNAME ?? "" }) : undefined);
+  const ndaAlerts =
+    mailer && env.NDA_ALERT_EMAIL.length
+      ? new NdaAlertService({ db, repo: new NdaAlertsRepository(), mailer, settings: { recipients: env.NDA_ALERT_EMAIL, searchEverySeconds: env.NDA_ALERT_SEARCH_SECONDS, maxAgeMinutes: env.NDA_ALERT_MAX_AGE_MINUTES }, logger, ...clock })
+      : undefined;
+  // A send under way is let finish before the database closes.
+  if (ndaAlerts) closers.unshift({ name: "nda-alerts", close: () => ndaAlerts.idle() });
+
   const ingest = new IngestService({
     db,
     repo: new IngestRepository(),
@@ -301,10 +318,12 @@ export function createContainer(env: Env, service: string, overrides: ContainerO
     logger,
     systemReader,
     listener,
+    watch: ndaAlerts,
     ...clock,
   });
 
   const services: Services = {
+    ndaAlerts,
     users,
     auth,
     audit,

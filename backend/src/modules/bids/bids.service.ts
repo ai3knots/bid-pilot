@@ -16,7 +16,7 @@ import { EXPORT_HEADERS, EXPORT_WIDTHS, exportRows } from "./bids.export.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidsRepository, DayStats } from "./bids.repository.js";
 import { stateOf, type BidFilter } from "./bids.state.js";
-import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidSettings, type BidSettingsPatch, type BidStats, type BidSummary, type BidView, type DateRange, type NewBid } from "./bids.types.js";
+import { sourceLabel, type BidDetail, type BidPlan, type BidPlanRefusal, type BidRecord, type BidSettings, type BidSettingsPatch, type BidStats, type BidSummary, type BidView, type DateRange, type NdaSigner, type NewBid } from "./bids.types.js";
 
 /** The most bids one spreadsheet holds. */
 export const EXPORT_MAX_ROWS = 5000;
@@ -119,6 +119,14 @@ export class BidsService {
       details: { ...(patch.sealedBids === undefined ? {} : { sealedBids: patch.sealedBids }), ...(patch.aiOnly === undefined ? {} : { aiOnly: patch.aiOnly }) },
     });
     return this.getSettings(accountId);
+  }
+
+  ndaSigner(accountId: number): Promise<NdaSigner | null> {
+    return this.repo.getNdaSigner(this.db, accountId);
+  }
+
+  saveNdaSigner(accountId: number, signer: NdaSigner): Promise<void> {
+    return this.repo.saveNdaSigner(this.db, accountId, signer);
   }
 
   /** Whether a bid made now is sent sealed. Read at the moment of bidding, so a change made during an autobid delay applies. */

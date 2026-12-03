@@ -6,7 +6,7 @@ import { likePattern } from "../../shared/http/pagination.js";
 import { bidAttempts, bidSettings, bids } from "./bids.schema.js";
 import { withinRange } from "../../infra/db/dateRange.js";
 import { BID_STATES, SOURCES_OF_MODE, type BidFilter, type BidState } from "./bids.state.js";
-import type { BidRecord, BidSettings, BidStatus, BidSummary, DateRange, NewBid } from "./bids.types.js";
+import type { BidRecord, BidSettings, BidStatus, BidSummary, DateRange, NdaSigner, NewBid } from "./bids.types.js";
 
 const num = (v: number | null): string | null => (v === null ? null : numberToNumeric(v));
 
@@ -89,6 +89,18 @@ export class BidsRepository {
       .insert(bidSettings)
       .values({ accountId, sealedBids: settings.sealedBids, aiOnly: settings.aiOnly })
       .onConflictDoUpdate({ target: bidSettings.accountId, set: { sealedBids: settings.sealedBids, aiOnly: settings.aiOnly, updatedAt: new Date() } });
+  }
+
+  async getNdaSigner(exec: Executor, accountId: number): Promise<NdaSigner | null> {
+    const [row] = await exec.select({ ndaSigner: bidSettings.ndaSigner }).from(bidSettings).where(eq(bidSettings.accountId, accountId)).limit(1);
+    return row?.ndaSigner ?? null;
+  }
+
+  async saveNdaSigner(exec: Executor, accountId: number, signer: NdaSigner): Promise<void> {
+    await exec
+      .insert(bidSettings)
+      .values({ accountId, ndaSigner: signer })
+      .onConflictDoUpdate({ target: bidSettings.accountId, set: { ndaSigner: signer, updatedAt: new Date() } });
   }
 
   /**

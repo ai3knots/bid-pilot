@@ -40,6 +40,10 @@ export class FakeFreelancer {
 
   /** Raw search results, newest first, as the API would return them. */
   searchResults: unknown[] = [];
+  /** Make the search narrow by the `jobs` asked for, as the real one does. Off by default: most tests put a project and expect it back. */
+  searchBySkill = false;
+  /** Answer a search that asks for upgrades with this error instead. */
+  upgradeSearchFailure: Error | null = null;
   /** Raw details by Freelancer project id. A project with no entry is simply not returned. */
   readonly details = new Map<number, unknown>();
   readonly bidInfo = new Map<number, unknown>();
@@ -112,9 +116,15 @@ export class FakeFreelancer {
         }
         if (path === "/api/projects/0.1/projects/active/") {
           // Like the real call: `limit` and `offset` page the results and `total_count` says how many matched.
-          const limit = typeof p?.["limit"] === "number" ? p["limit"] : this.searchResults.length;
+          const upgrades = (p?.["project_upgrades"] as string[] | undefined) ?? [];
+          if (upgrades.length && this.upgradeSearchFailure) return Promise.reject(this.upgradeSearchFailure);
+          const wanted = (p?.["jobs"] as number[] | undefined) ?? [];
+          const matching = (this.searchResults as { upgrades?: Record<string, boolean>; jobs?: { id: number }[] }[]).filter(
+            (r) => (!upgrades.length || upgrades.some((u) => r.upgrades?.[u] === true)) && (!this.searchBySkill || !wanted.length || (r.jobs ?? []).some((j) => wanted.includes(j.id))),
+          );
+          const limit = typeof p?.["limit"] === "number" ? p["limit"] : matching.length;
           const offset = typeof p?.["offset"] === "number" ? p["offset"] : 0;
-          return ok({ status: "success", result: { total_count: this.searchResults.length, projects: this.searchResults.slice(offset, offset + limit) } });
+          return ok({ status: "success", result: { total_count: matching.length, projects: matching.slice(offset, offset + limit) } });
         }
         if (path === "/api/projects/0.1/projects/") {
           if (this.failDetailsTimes > 0) {

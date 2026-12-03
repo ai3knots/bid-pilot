@@ -22,6 +22,7 @@ import type { AccountSkill, FeedProject } from "@/api/types";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ProjectReportModal } from "@/components/projects/ProjectReportModal";
 import { ProjectSearchCard, type PreviewState } from "@/components/projects/ProjectSearchCard";
+import { SignNdaModal, type SignNdaTarget } from "@/components/projects/SignNdaModal";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CardSkeleton } from "@/components/ui/loading-skeleton";
 import { toaster } from "@/components/ui/toaster";
@@ -62,6 +63,7 @@ export function FeedPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportLink, setReportLink] = useState("");
+  const [ndaTarget, setNdaTarget] = useState<SignNdaTarget | null>(null);
 
   const projectType = fixedOn === hourlyOn ? "" : fixedOn ? "fixed" : "hourly";
   const activeFilterCount = (fixedOn ? 1 : 0) + (hourlyOn ? 1 : 0) + (decision !== "all" ? 1 : 0) + listings.length;
@@ -435,10 +437,15 @@ export function FeedPage() {
               preview &&
               void placeBid(p.id, { text: preview.text, amount: preview.amount, periodDays: preview.periodDays })
             }
+            onSignNda={(skillId) =>
+              setNdaTarget({ projectId: p.id, title: p.title, currency: p.currency, type: p.projectType || p.type || "", link: p.link ?? null, ...(skillId !== undefined ? { skillId } : {}) })
+            }
             onViewReport={() => openReport(p.link)}
           />
         ))}
       </Stack>
+
+      {ndaTarget ? <SignNdaModal key={ndaTarget.projectId} accountId={accountId} target={ndaTarget} onClose={() => setNdaTarget(null)} onPlaced={() => void load()} /> : null}
 
       <ProjectReportModal open={reportOpen} initialLink={reportLink} onClose={() => setReportOpen(false)} />
 

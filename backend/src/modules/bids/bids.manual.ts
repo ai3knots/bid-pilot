@@ -4,8 +4,9 @@ import type { BidCoordinator } from "../../infra/redis/bidCoordinator.js";
 import type { IdempotencyStore } from "../../infra/redis/idempotency.js";
 import { bindContext } from "../../shared/domain/context.js";
 import type { Rng } from "../../shared/domain/random.js";
-import { failureMessage } from "../../infra/freelancer/classify.js";
-import { ConflictError, PreconditionFailedError, RateLimitedError, UpstreamError, ValidationError } from "../../shared/errors/appError.js";
+import { classifyBidError, failureMessage } from "../../infra/freelancer/classify.js";
+import { FlnError } from "../../infra/freelancer/reader.js";
+import { AppError, ConflictError, PreconditionFailedError, RateLimitedError, UpstreamError, ValidationError } from "../../shared/errors/appError.js";
 import type { AccountRecord } from "../accounts/index.js";
 import type { AuditService } from "../audit/index.js";
 import type { MatchingService } from "../matching/index.js";
@@ -14,7 +15,7 @@ import { checkProposalQuality } from "../proposals/index.js";
 import type { BidPlanner, ProposalMode } from "./bids.planner.js";
 import type { BidSender } from "./bids.sender.js";
 import type { BidsService } from "./bids.service.js";
-import { snapshotOf, type AiUsage, type BidEvents, type BidPriceSource, type BidSource, type BidView } from "./bids.types.js";
+import { snapshotOf, type AiUsage, type BidEvents, type BidPriceSource, type BidSource, type BidView, type NdaResult, type NdaSigner } from "./bids.types.js";
 
 const LOCK_TTL_MS = 120_000;
 const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"')\]]+/gi;
@@ -29,6 +30,8 @@ export interface ManualBidInput {
   text?: string | undefined;
   /** Which kind of proposal to generate: "auto" (the account's rules decide, the default), "ai" or "basic". */
   mode?: ProposalMode | undefined;
+  /** Sign NDA and bid: sign the project's NDA with these details first. `accept` is the person's own agreement. */
+  nda?: (NdaSigner & { accept: true }) | undefined;
 }
 
 export interface ManualBidResult {
@@ -37,6 +40,8 @@ export interface ManualBidResult {
   simulated: boolean;
   /** True when this answers a repeated request with the same Idempotency-Key. */
   replayed: boolean;
+  /** What happened to the NDA, when signing was asked for. */
+  nda?: NdaResult | undefined;
 }
 
 export interface ManualBidDeps {
@@ -59,6 +64,10 @@ export interface ManualBidDeps {
  * the autobid limit, FR-078). The rules that protect the account and the data still do: one bid per project (FR-140),
  * the plan's monthly allowance, the range Freelancer allows, and one bid in flight per account. The same sender records
  * the outcome and applies the same account policy as autobid.
+ *
+ * Only here can a project's NDA be signed, and only when the person sends their details with `accept: true`. Everything
+ * that can refuse a bid (the checks above, the proposal, the price) runs before the signature, so an NDA is not signed for
+ * a bid that was never going to be sent.
  */
 export class ManualBidService {
   private readonly rng: Rng;
@@ -90,6 +99,11 @@ export class ManualBidService {
   private async placeOnce(userId: number, account: AccountRecord, projectId: number, input: ManualBidInput): Promise<ManualBidResult> {
     const project = await this.d.projects.get(projectId);
     if (project.type !== "fixed" && project.type !== "hourly") throw new PreconditionFailedError(`Projects of type "${project.type}" cannot be bid on.`, { code: "TYPE_NOT_SUPPORTED" });
+
+    if (input.nda) {
+      const client = await this.d.projects.clientOf(project.id);
+      if (project.upgrades["NDA"] !== true && client?.upgrades["NDA"] !== true) throw new PreconditionFailedError("This project does not ask for an NDA, so nothing was signed.", { code: "NOT_AN_NDA_PROJECT" });
+    }
 
     const existing = await this.d.bids.findForProject(account.id, project.freelancerProjectId);
     if (existing && existing.status !== "failed") throw new ConflictError("You have already bid on this project.", { code: "BID_EXISTS" });
@@ -163,6 +177,7 @@ export class ManualBidService {
     const source: BidSource = input.text !== undefined ? "custom_ui" : "quick";
     const profile = await this.d.bids.profileLinkFor(account.id, project, focusSkillId);
     const sealed = await this.d.bids.sealedFor(account.id);
+    const nda = input.nda ? await this.signNda(userId, account, project.freelancerProjectId, input.nda) : undefined;
     const reserved = await this.d.bids.reserve({
       accountId: account.id,
       projectId: project.id,
@@ -195,7 +210,13 @@ export class ManualBidService {
       // Protecting the account must not hide the answer the person is waiting for: if the policy itself fails, say so in the
       // log and still tell them what Freelancer said.
       await this.d.sender.applyAccountPolicy(account, sent.failure, project.freelancerProjectId).catch((err: unknown) => this.d.logger.error({ err, accountId: account.id }, "could not apply the account policy after a failed bid"));
-      this.fail(sent.failure);
+      try {
+        this.fail(sent.failure);
+      } catch (err) {
+        // The person must know the agreement now stands even though the bid does not.
+        if (err instanceof AppError && (nda === "signed" || nda === "already_signed")) err.message = `The NDA is signed, but the bid was not placed. ${err.message}`;
+        throw err;
+      }
     }
     if (sent.kind !== "sent") throw new Error("unreachable"); // `fail` always throws
 
@@ -208,7 +229,32 @@ export class ManualBidService {
       details: { bidId: reserved.id, source, manual: true, freelancerProjectId: project.freelancerProjectId, amount, periodDays },
     });
     await this.d.events?.bidResult(account.id, { bidId: reserved.id, freelancerProjectId: project.freelancerProjectId, title: project.title, status: sent.simulated ? "simulated" : "placed", source, amount, currency: project.currencyCode }).catch(() => undefined);
-    return { bid: await this.d.bids.getView(reserved.id), simulated: sent.simulated, replayed: false };
+    return { bid: await this.d.bids.getView(reserved.id), simulated: sent.simulated, replayed: false, ...(nda ? { nda } : {}) };
+  }
+
+  /**
+   * Signs the NDA and keeps the details for next time. The audit log gets the project and the outcome, never the details.
+   * Any failure ends the request before a bid is reserved or sent.
+   */
+  private async signNda(userId: number, account: AccountRecord, freelancerProjectId: number, input: NdaSigner & { accept: true }): Promise<NdaResult> {
+    const signer: NdaSigner = { fullName: input.fullName, address: input.address, city: input.city, state: input.state, phone: input.phone, country: input.country };
+    let outcome: NdaResult;
+    try {
+      outcome = (await this.d.sender.signNda(account.id, { freelancerProjectId, ...signer })).kind;
+    } catch (err) {
+      if (err instanceof LocalRateLimitError) throw new RateLimitedError("BidPilot is close to Freelancer's rate limit. Nothing was signed and no bid was placed; try again shortly.", Math.ceil(err.retryAfterMs / 1000));
+      if (!(err instanceof FlnError)) throw err;
+      await this.d.audit.record({ actorUserId: userId, accountId: account.id, action: "nda.sign_failed", details: { freelancerProjectId, error: err.errorCode ?? (err.status === null ? "NETWORK" : `HTTP ${err.status}`) } });
+      if (err.status === 401) {
+        await this.d.sender.applyAccountPolicy(account, classifyBidError(err), freelancerProjectId);
+        throw new PreconditionFailedError("Freelancer no longer accepts this account's token. Enter a new token.", { code: "TOKEN_EXPIRED" });
+      }
+      if (err.status === null || err.status >= 500) throw new UpstreamError("Freelancer did not confirm the signature, so it is not known whether the NDA was signed. No bid was placed. Trying again is safe: an NDA already signed is accepted.", { code: "NDA_SIGN_UNCONFIRMED", retryable: true });
+      throw new PreconditionFailedError(`Freelancer did not sign the NDA (${err.errorCode ?? `HTTP ${err.status}`}). No bid was placed.`, { code: "NDA_SIGN_FAILED", freelancerCode: err.errorCode });
+    }
+    await this.d.bids.saveNdaSigner(account.id, signer);
+    await this.d.audit.record({ actorUserId: userId, accountId: account.id, action: outcome === "simulated" ? "nda.simulated" : "nda.signed", details: { freelancerProjectId, outcome } });
+    return outcome;
   }
 
   /** What the person is told when Freelancer says no. Messages say what happened and what to do, never internals. */

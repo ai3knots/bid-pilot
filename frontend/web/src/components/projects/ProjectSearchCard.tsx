@@ -80,6 +80,7 @@ export function ProjectSearchCard({
   onPlaceSkill,
   onPreviewChange,
   onPlaceCustom,
+  onSignNda,
   onViewReport,
 }: {
   project: FeedProject;
@@ -92,6 +93,8 @@ export function ProjectSearchCard({
   onPlaceSkill: (skillId: number) => void;
   onPreviewChange: (next: PreviewState) => void;
   onPlaceCustom: () => void;
+  /** For a project that asks for an NDA: opens the form that signs it and bids. */
+  onSignNda: (skillId?: number) => void;
   onViewReport?: () => void;
 }) {
   const isHourly = (p.projectType || p.type || "").toLowerCase() === "hourly";
@@ -218,7 +221,7 @@ export function ProjectSearchCard({
                       colorPalette="brand"
                       disabled={Boolean(p.myBid) || busy}
                       title={`Bid using ${s.name}`}
-                      onClick={() => onPlaceSkill(s.id)}
+                      onClick={() => (listing?.nda ? onSignNda(s.id) : onPlaceSkill(s.id))}
                     >
                       {s.name}
                     </Button>
@@ -302,20 +305,22 @@ export function ProjectSearchCard({
                 colorPalette="brand"
                 disabled={Boolean(p.myBid)}
                 loading={busy}
-                onClick={onPlace}
+                onClick={() => (listing?.nda ? onSignNda() : onPlace())}
                 flex={{ base: "1", lg: "unset" }}
               >
-                Bid Now
+                {listing?.nda ? "Sign NDA and bid" : "Bid Now"}
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                loading={busy}
-                onClick={() => onPreview()}
-                flex={{ base: "1", lg: "unset" }}
-              >
-                Preview
-              </Button>
+              {listing?.nda ? null : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={busy}
+                  onClick={() => onPreview()}
+                  flex={{ base: "1", lg: "unset" }}
+                >
+                  Preview
+                </Button>
+              )}
               {p.link ? (
                 <Button asChild size="xs" variant="ghost" colorPalette="gray">
                   <ChakraLink href={p.link} target="_blank" rel="noreferrer">

@@ -141,6 +141,13 @@
       "when": 1796069536953,
       "tag": "0019_legal_ikaris",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796321504487,
+      "tag": "0020_orange_silver_fox",
+      "breakpoints": true
     }
   ]
 }

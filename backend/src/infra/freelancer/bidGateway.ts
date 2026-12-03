@@ -1,4 +1,4 @@
-// The only code that can place a bid on Freelancer. Everything else in BidPilot is read-only.
+// The only code that can place a bid, or sign a project's NDA, on Freelancer. Everything else in BidPilot is read-only.
 //
 // Two implementations behind one port:
 //   RecordingBidGateway  makes no network call at all. It is the default, and what runs unless BIDS_LIVE is "true".
@@ -36,17 +36,39 @@ export interface BidRequest {
  */
 export type BidOutcome = { kind: "placed"; freelancerBidId: number | null; seal?: { sealed: boolean; error?: string } } | { kind: "simulated" };
 
+/** What a person gives to sign a project's NDA in the account's name: the fields of Freelancer's `sign_nda` action. */
+export interface NdaSignature {
+  freelancerProjectId: number;
+  fullName: string;
+  address: string;
+  city: string;
+  state: string;
+  phone: string;
+  country: string;
+}
+
+export type NdaOutcome = { kind: "signed" } | { kind: "already_signed" } | { kind: "simulated" };
+
 export interface BidGateway {
   /** Throws FlnError when Freelancer refuses or cannot be reached. Never returns "placed" unless Freelancer accepted the bid. */
   place(accountId: number, bid: BidRequest): Promise<BidOutcome>;
+  /** Signs a project's NDA: a legal agreement, so only ever on a person's explicit request. Throws FlnError like `place`. */
+  signNda(accountId: number, signature: NdaSignature): Promise<NdaOutcome>;
 }
 
 export class RecordingBidGateway implements BidGateway {
   /** Everything that would have been sent. Tests read this to prove what the pipeline decided. */
   readonly recorded: { accountId: number; bid: BidRequest }[] = [];
+  /** Every NDA that would have been signed. */
+  readonly signed: { accountId: number; signature: NdaSignature }[] = [];
 
   place(accountId: number, bid: BidRequest): Promise<BidOutcome> {
     this.recorded.push({ accountId, bid });
+    return Promise.resolve({ kind: "simulated" });
+  }
+
+  signNda(accountId: number, signature: NdaSignature): Promise<NdaOutcome> {
+    this.signed.push({ accountId, signature });
     return Promise.resolve({ kind: "simulated" });
   }
 }
@@ -109,6 +131,32 @@ export class LiveBidGateway implements BidGateway {
     // The bid is placed from here on. Sealing it is a second call that must never turn a placed bid into a failed one.
     const seal = bid.sealed === true ? (id === null ? { sealed: false, error: "NO_BID_ID" } : await this.seal(token, subject, id, result?.sealed === true)) : undefined;
     return { kind: "placed", freelancerBidId: id, ...(seal ? { seal } : {}) };
+  }
+
+  /**
+   * `PUT /projects/0.1/projects/{id}/` with `action: "sign_nda"` and the signer's details, as Freelancer documents it (scope
+   * `fln:project_manage`). Not yet run against the live service. An NDA already signed counts as done.
+   */
+  async signNda(accountId: number, s: NdaSignature): Promise<NdaOutcome> {
+    const token = await this.options.tokenFor(accountId);
+    const slot = await this.options.budget.acquire(`account:${accountId}`, "bids");
+    if (!slot.allowed) throw new LocalRateLimitError("bids", slot.retryAfterMs);
+    try {
+      await this.request(token, "PUT", `/api/projects/0.1/projects/${s.freelancerProjectId}/`, "bids", {
+        project_id: s.freelancerProjectId,
+        action: "sign_nda",
+        fullname: s.fullName,
+        address: s.address,
+        city: s.city,
+        state: s.state,
+        phone: s.phone,
+        country: s.country,
+      });
+    } catch (err) {
+      if (err instanceof FlnError && err.errorCode === "ProjectExceptionCodes.PROJECT_NDA_ALREADY_SIGNED") return { kind: "already_signed" };
+      throw err;
+    }
+    return { kind: "signed" };
   }
 
   /** Seals one placed bid. Never throws: the bid stands whatever happens here. */

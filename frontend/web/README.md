@@ -49,7 +49,7 @@ These Bidman surfaces are intentionally **not** cloned in BidPilot:
 - **Purchase / billing / subscription** flows from the scrape
 - **In-app Guide / tour** content
 - **OAuth login to Freelancer** — BidPilot connects via encrypted personal API token (`POST /accounts`, `PUT /accounts/:id/token`)
-- **NDA / sealed project bidding** — matching already blocks NDA/sealed upgrades; no UI to opt into them
+- **Sealed project bidding** — matching blocks the sealed upgrade; no UI to opt into it (NDA projects have a manual **Sign NDA and bid** button in Search Projects; autobid never bids on them)
 - Scraped personal identifiable content from the reference frontend
 
 If a Bidman screen exists only for those areas, BidPilot keeps API-backed equivalents (or omits them) instead of pixel-cloning.

@@ -87,6 +87,9 @@ const RULES: Record<string, Rule> = {
   "bid.account_stopped": { importance: "important", kind: "login-fail", message: (d) => `Auto bidding stopped: Freelancer refused a bid because of the account${text(d["code"]) ? ` (${text(d["code"])})` : ""}` },
   "bid.rejected_content": { importance: "important", kind: "login-fail", message: (d) => `Freelancer rejected what a bid contained${text(d["code"]) ? ` (${text(d["code"])})` : ""}; check the templates` },
   "bid.seal_failed": { importance: "important", kind: "bidding", message: (d) => `A bid was placed but could not be sealed${text(d["error"]) ? ` (${text(d["error"])})` : ""}; it stands as an open bid` },
+  "nda.signed": { importance: "important", kind: "bidding", message: (d) => `${d["outcome"] === "already_signed" ? "An NDA was already signed" : "An NDA was signed in the account's name"}${typeof d["freelancerProjectId"] === "number" ? ` (project ${d["freelancerProjectId"]})` : ""}` },
+  "nda.simulated": { importance: "other", kind: "bidding", message: () => "Signing an NDA was simulated; nothing was sent to Freelancer" },
+  "nda.sign_failed": { importance: "important", kind: "bidding", message: (d) => `An NDA could not be signed${text(d["error"]) ? ` (${text(d["error"])})` : ""}; no bid was placed` },
   "bid.vanished": { importance: "other", kind: "bidding", message: () => "A placed bid is no longer on Freelancer (its project was deleted)" },
   "token.expired": { importance: "important", kind: "expiring", message: () => "Freelancer token expired" },
 

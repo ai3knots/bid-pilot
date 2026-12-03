@@ -1,3 +1,21 @@
+import type { FlnProject } from "../../infra/freelancer/projectsApi.js";
+import type { FreelancerReader } from "../../infra/freelancer/reader.js";
+
+/**
+ * Something that watches for one kind of project whatever the accounts' skills and filters say (NDA projects, to email
+ * about them). The poller reads the extra projects it asks for, which are then stored and evaluated like any other, and
+ * shows it everything it read. Nothing it does may fail a poll.
+ */
+export interface ProjectWatch {
+  /** Extra projects to read in this poll; none when it is not yet time to look again. */
+  extraProjects(reader: FreelancerReader, now: Date): Promise<FlnProject[]>;
+  /** Everything this poll read. Must only record: slow work belongs in `flush`. */
+  observe(projects: readonly FlnProject[], now: Date): Promise<unknown>;
+  /** Starts delivering what was recorded, without holding up the poll. */
+  flush(): void;
+  purge(now: Date): Promise<number>;
+}
+
 export interface IngestSettings {
   pollIntervalSeconds: number;
   searchLimit: number;

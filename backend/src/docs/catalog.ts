@@ -312,6 +312,8 @@ export const catalog: Record<string, OperationDoc> = {
       '- `{ "skillId": 14 }`: a skill link. Generated with that skill.',
       '- `{ "text", "amount", "periodDays" }`: Customize. Anything you leave out is generated. Your own text is never marked as AI.',
       "",
+      'Add `nda` (`accept: true`, `fullName`, `address`, `city`, `state`, `phone`, `country`) for **Sign NDA and bid**: the project must carry the NDA upgrade; the proposal and price are checked first, then the NDA is signed in that name (`PUT /projects/0.1/projects/{id}/`, `action: sign_nda`; an NDA already signed is accepted), then the bid is sent. A signature is a legal agreement and cannot be undone here. Autobid never signs. The response\'s `nda` is `signed`, `already_signed`, `simulated` or null.',
+      "",
       "The price must be inside the range Freelancer allows for the project. One bid per project per account. Manual bids do not count toward the autobid limit, and the kill switch does not stop them. Hourly projects are refused for now (`HOURLY_UNVERIFIED`).",
       "",
       "**While the server's `BIDS_LIVE` is off, nothing is sent to Freelancer: the bid is recorded with status `simulated`.**",
@@ -320,9 +322,9 @@ export const catalog: Record<string, OperationDoc> = {
     headers: [idempotency],
     errors: {
       409: "`BID_EXISTS` (already bid on this project), `BID_IN_FLIGHT` (another bid for this account is being placed) or `IN_PROGRESS` (the same Idempotency-Key is still running). See `error.details.code`.",
-      412: "A precondition failed. `error.details.code` is one of `TOKEN_EXPIRED`, `RESTRICTED`, `TYPE_NOT_SUPPORTED`, `ALLOWANCE_USED`, `PREFERRED_ONLY`, `PROJECT_DELETED`, `QUALITY_FAILED`, or the reason a proposal or price could not be built.",
+      412: "A precondition failed. `error.details.code` is one of `NOT_AN_NDA_PROJECT`, `NDA_SIGN_FAILED`, `TOKEN_EXPIRED`, `RESTRICTED`, `TYPE_NOT_SUPPORTED`, `ALLOWANCE_USED`, `PREFERRED_ONLY`, `PROJECT_DELETED`, `QUALITY_FAILED`, or the reason a proposal or price could not be built.",
       429: "BidPilot is close to Freelancer's rate limit. `Retry-After` says when to retry. Nothing was sent.",
-      502: "Freelancer could not be reached (`TRANSIENT`, nothing was sent) or refused the bid for a reason BidPilot does not recognise (`REFUSED`, recorded).",
+      502: "Freelancer could not be reached (`TRANSIENT`, nothing was sent), did not confirm an NDA signature (`NDA_SIGN_UNCONFIRMED`, no bid placed), or refused the bid for a reason BidPilot does not recognise (`REFUSED`, recorded).",
     },
   },
   "GET /accounts/{accountId}/bids": {
@@ -388,6 +390,12 @@ export const catalog: Record<string, OperationDoc> = {
     description:
       "Send `sealedBids`, `aiOnly` or both; what is left out keeps its value. `aiOnly: true` makes every bid this account makes by autobid or a quick bid an AI proposal, and when the AI cannot write one (no provider, no AI template for the skill, the project fails the AI bid filters, a provider error or the quality check) the bid is not made and the reason is recorded, instead of a template standing in. A bid built by hand in Customize is the person's own choice and is not blocked. `sealedBids: true` seals every bid (its amount is hidden from other bidders) right after it is placed: BidPilot places the bid, then makes a second call to Freelancer (`PUT /bids/{id}/` with `action=seal`, which Freelancer's documentation does not list but which was verified live on 2026-12-01; Freelancer's fee list prices it at 0). A `sealed` field sent with the bid itself is ignored by Freelancer, so none is sent. If sealing fails the bid stays placed and open, its `sealed` is recorded false, and the Activity log says so. BidPilot cannot see an allowance of free sealed bids, so turn it on only if you are content for Freelancer to see sealed bids from this account. The setting is read at the moment of each bid, so a change applies to bids still waiting out the autobid delay. A bid's `sealed` in the history is what Freelancer confirmed (or, for a simulated bid, what was asked for), and the bid import keeps it equal to Freelancer's own list.",
     returns: "The saved settings.",
+  },
+
+  "GET /accounts/{accountId}/bids/nda-signer": {
+    summary: "The details last used to sign an NDA",
+    description: "The signer's name, address, city, state, phone and country as last used by Sign NDA and bid on this account, to fill the form in. Null until an NDA was signed (or its signing simulated).",
+    returns: "`signer`, or null.",
   },
 
   // Activity

@@ -44,6 +44,15 @@ services:
       # The day that token was generated on Freelancer (YYYY-MM-DD). A personal token lasts 30 days from then; with it the poller
       # warns before the token stops working. Not a secret. Empty: the expiry is unknown.
       INGEST_FLN_TOKEN_GENERATED_AT: ${INGEST_FLN_TOKEN_GENERATED_AT:-}
+      # Email about new projects that require an NDA. Only this service gets the mail password. Empty NDA_ALERT_EMAIL: no alerts.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      NDA_ALERT_EMAIL: ${NDA_ALERT_EMAIL:-}
+      NDA_ALERT_SEARCH_SECONDS: ${NDA_ALERT_SEARCH_SECONDS:-60}
+      NDA_ALERT_MAX_AGE_MINUTES: ${NDA_ALERT_MAX_AGE_MINUTES:-60}
     volumes: !reset []
     restart: unless-stopped
     deploy:

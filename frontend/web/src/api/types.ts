@@ -48,6 +48,18 @@ export interface Account {
   token?: { expiresAt?: string | null; daysLeft?: number; expired?: boolean; expiringSoon?: boolean } | null;
 }
 
+/** Who signs a project's NDA for the account (GET /bids/nda-signer, and `nda` on POST /projects/:id/bids). */
+export interface NdaSigner {
+  fullName: string;
+  address: string;
+  city: string;
+  state: string;
+  phone: string;
+  country: string;
+}
+
+export type NdaResult = "signed" | "already_signed" | "simulated";
+
 export interface FeedListing {
   featured: boolean;
   sealed: boolean;

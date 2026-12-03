@@ -121,6 +121,8 @@ export const bidSettings = pgTable("bid_settings", {
     .references(() => freelancerAccounts.id, { onDelete: "cascade" }),
   sealedBids: boolean("sealed_bids").notNull().default(false),
   aiOnly: boolean("ai_only").notNull().default(false),
+  /** The details last used to sign an NDA for this account, so the form can be filled in. Null until one was signed. */
+  ndaSigner: jsonb("nda_signer").$type<{ fullName: string; address: string; city: string; state: string; phone: string; country: string }>(),
   ...timestamps,
 });
 

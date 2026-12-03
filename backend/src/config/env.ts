@@ -104,6 +104,33 @@ const schema = z.object({
   /** A ceiling on provider calls per hour across all accounts, so a bug or a flood of projects cannot run up a bill. */
   LLM_MAX_CALLS_PER_HOUR: z.coerce.number().int().min(1).max(100_000).default(200),
 
+  /**
+   * Outgoing email over SMTP, used for the NDA alerts. Only the ingest worker needs these. SMTP_PASSWORD is a secret (for
+   * Gmail an "app password"). Port 465 speaks TLS from the start; any other port must upgrade with STARTTLS.
+   */
+  SMTP_HOST: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).max(200).optional()),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_USERNAME: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).max(200).optional()),
+  SMTP_PASSWORD: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).max(200).optional()),
+  /** The sender address. Defaults to SMTP_USERNAME. */
+  SMTP_FROM: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(3).max(200).optional()),
+  /** Who is emailed about every new project that requires an NDA (one address, or several separated by commas). Empty: no alerts. */
+  NDA_ALERT_EMAIL: z
+    .string()
+    .default("")
+    .transform((v, ctx) => {
+      const list = [...new Set(v.split(",").map((s) => s.trim()).filter(Boolean))];
+      if (!list.every((address) => z.email().safeParse(address).success)) {
+        ctx.addIssue({ code: "custom", message: "must be an email address, or several separated by commas" });
+        return z.NEVER;
+      }
+      return list;
+    }),
+  /** How often the poller asks for NDA projects outside the accounts' skills. Search and details share 1000 calls per hour per token. */
+  NDA_ALERT_SEARCH_SECONDS: z.coerce.number().int().min(30).max(3600).default(60),
+  /** A project posted longer ago than this is not emailed about. */
+  NDA_ALERT_MAX_AGE_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
+
   /** Idle lifetime of a login session (sliding). */
   SESSION_TTL_SECONDS: z.coerce.number().int().min(60).max(30 * 86_400).default(12 * 3600),
   /** Idle lifetime of a session when "remember me" is ticked at login. */
@@ -141,6 +168,15 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   if (LLM_PROVIDER !== "none") {
     const missing = [LLM_API_KEY ? null : "LLM_API_KEY", LLM_MODEL ? null : "LLM_MODEL"].filter((v): v is string => v !== null);
     if (missing.length) throw new ConfigError(missing.map((name) => `${name}: required when LLM_PROVIDER is "${LLM_PROVIDER}"`));
+  }
+  // Alerts that cannot be sent would be silent: say at start-up what is missing, by variable name only.
+  const { NDA_ALERT_EMAIL, SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM } = parsed.data;
+  if (NDA_ALERT_EMAIL.length) {
+    const problems: string[] = [];
+    if (!SMTP_HOST) problems.push("SMTP_HOST: required when NDA_ALERT_EMAIL is set");
+    if (Boolean(SMTP_USERNAME) !== Boolean(SMTP_PASSWORD)) problems.push(`${SMTP_USERNAME ? "SMTP_PASSWORD" : "SMTP_USERNAME"}: SMTP_USERNAME and SMTP_PASSWORD go together`);
+    if (!SMTP_FROM && !SMTP_USERNAME) problems.push("SMTP_FROM: required when there is no SMTP_USERNAME");
+    if (problems.length) throw new ConfigError(problems);
   }
   return parsed.data;
 }

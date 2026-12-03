@@ -9,7 +9,7 @@ import type { AccountsService } from "../accounts/index.js";
 import { MatchingService, type MatchProfile } from "../matching/index.js";
 import type { ProjectsService } from "../projects/index.js";
 import type { IngestRepository } from "./ingest.repository.js";
-import { noopListener, type DecisionListener, type IngestSettings, type PollSummary, type WouldBidEvent } from "./ingest.types.js";
+import { noopListener, type DecisionListener, type IngestSettings, type PollSummary, type ProjectWatch, type WouldBidEvent } from "./ingest.types.js";
 
 const chunk = <T>(items: readonly T[], size: number): T[][] => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
 
@@ -28,6 +28,8 @@ export interface IngestDeps {
    */
   systemReader?: FreelancerReader | undefined;
   listener?: DecisionListener;
+  /** Watches for projects the team wants to hear about whatever the accounts' settings say. Absent: nothing extra is read. */
+  watch?: ProjectWatch | undefined;
   now?: () => Date;
 }
 
@@ -86,6 +88,9 @@ export class IngestService {
       const code = err instanceof LocalRateLimitError ? "LOCAL_RATE_LIMIT" : err instanceof FlnError ? (err.status ? `HTTP_${err.status}` : (err.errorCode ?? "NETWORK")) : "INTERNAL";
       await record(err instanceof LocalRateLimitError ? "throttled" : "error", progress, code).catch((e: unknown) => this.deps.logger.error({ err: e }, "could not record the poll run"));
       throw err;
+    } finally {
+      // Whatever the poll did, what is waiting to be delivered is sent, beside the poll.
+      this.deps.watch?.flush();
     }
   }
 
@@ -118,6 +123,14 @@ export class IngestService {
         logger.warn({ pages: result.pages, limit: settings.searchLimit, totalCount: result.totalCount }, "search ran out of pages while they were still full; some matching projects may not have been read");
       }
     }
+    const watch = this.deps.watch;
+    if (watch) {
+      try {
+        for (const p of await watch.extraProjects(reader, startedAt)) if (!found.has(p.freelancerProjectId)) found.set(p.freelancerProjectId, p);
+      } catch (err) {
+        logger.warn({ err: err instanceof FlnError ? { message: err.message, status: err.status, code: err.errorCode } : err }, "the extra project search failed; the poll goes on");
+      }
+    }
     progress.returned = found.size;
     progress.malformed = malformed;
     progress.rateRemaining = reader.lowestRemaining;
@@ -129,6 +142,7 @@ export class IngestService {
       maxAgeSeconds: settings.maxProjectAgeSeconds,
       observedSince,
     });
+    if (watch) await watch.observe([...found.values()], startedAt).catch((err: unknown) => logger.error({ err }, "could not record what the project watch found"));
     const fresh = synced.inserted;
     progress.newProjects = fresh.length;
     progress.staleProjects = fresh.filter((p) => p.stale).length;
@@ -225,6 +239,7 @@ export class IngestService {
     const now = this.now();
     const projects = await this.deps.projects.purge(this.deps.settings.retentionDays, now);
     const pollRuns = await this.deps.repo.deleteStartedBefore(this.deps.db, new Date(now.getTime() - 7 * 86_400_000));
+    await this.deps.watch?.purge(now);
     if (projects || pollRuns) this.deps.logger.info({ projects, pollRuns }, "housekeeping removed old rows");
     return { projects, pollRuns };
   }

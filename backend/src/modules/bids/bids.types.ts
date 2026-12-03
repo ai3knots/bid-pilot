@@ -74,6 +74,19 @@ export interface NewBid extends BidSnapshot, BidBasis {
   ai?: AiUsage | undefined;
 }
 
+/** Who signs an NDA for the account: their legal name and contact details, kept to fill the form in next time. */
+export interface NdaSigner {
+  fullName: string;
+  address: string;
+  city: string;
+  state: string;
+  phone: string;
+  country: string;
+}
+
+/** What the person told about the NDA of a bid: signed now, signed before, or only recorded because bids are simulated. */
+export type NdaResult = "signed" | "already_signed" | "simulated";
+
 /** What an account has chosen for all its bids. */
 export interface BidSettings {
   /** Send every bid as a sealed bid. The person's own statement that they have free sealed bids: BidPilot cannot check. */

@@ -13,6 +13,7 @@ export function bidsRoutes(controller: BidsController): Router {
   router.get("/export", validate({ query: exportQuery }), controller.export);
   router.get("/settings", controller.getSettings);
   router.put("/settings", validate({ body: bidSettingsBody }), controller.updateSettings);
+  router.get("/nda-signer", controller.ndaSigner);
   router.get("/:id", validate({ params: bidIdParam }), controller.detail);
   return router;
 }
